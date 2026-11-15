@@ -9,23 +9,23 @@ const LoanCalculatorPage = () => {
     const [activeTab, setActiveTab] = useState<'standard' | 'incentive' | 'monthly'>('standard');
 
     // Standard Calculator State
-    const [principal, setPrincipal] = useState<number>(50000);
+    const [principal, setPrincipal] = useState<number | ''>(50000);
     const [startDate, setStartDate] = useState('2022-04-01');
     const [endDate, setEndDate] = useState(format(new Date(), 'yyyy-MM-dd'));
     const [result, setResult] = useState<{ interest: number; breakdown: string[] } | null>(null);
 
     // Incentive Calculator State
-    const [incPrincipal, setIncPrincipal] = useState<number>(10000);
+    const [incPrincipal, setIncPrincipal] = useState<number | ''>(10000);
     const [incStartDate, setIncStartDate] = useState('2025-07-15');
     const [incEndDate, setIncEndDate] = useState('2026-06-30'); // Extended Default Date
     const [incResult, setIncResult] = useState<{ days: number; product: number; incentive: number } | null>(null);
 
     // Monthly / Rural Interest Calculator State
-    const [monthlyPrincipal, setMonthlyPrincipal] = useState<number>(100);
-    const [monthlyRate, setMonthlyRate] = useState<number>(5); // e.g. 5 Rs per 100 per month (5%)
+    const [monthlyPrincipal, setMonthlyPrincipal] = useState<number | ''>(100);
+    const [monthlyRate, setMonthlyRate] = useState<number | ''>(5); // e.g. 5 Rs per 100 per month (5%)
     const [durationMode, setDurationMode] = useState<'months_days' | 'dates'>('months_days');
-    const [inputMonths, setInputMonths] = useState<number>(1);
-    const [inputDays, setInputDays] = useState<number>(0);
+    const [inputMonths, setInputMonths] = useState<number | ''>(1);
+    const [inputDays, setInputDays] = useState<number | ''>('');
     const [mStartDate, setMStartDate] = useState(format(subMonths(new Date(), 1), 'yyyy-MM-dd'));
     const [mEndDate, setMEndDate] = useState(format(new Date(), 'yyyy-MM-dd'));
     const [monthlyResult, setMonthlyResult] = useState<{
@@ -54,8 +54,9 @@ const LoanCalculatorPage = () => {
 
     const handleCalculate = (e: React.FormEvent) => {
         e.preventDefault();
+        const p = Number(principal) || 0;
         const res = calculateLoanInterest(
-            principal,
+            p,
             startDate,
             endDate,
             settings.financialYearStart,
@@ -71,12 +72,13 @@ const LoanCalculatorPage = () => {
     const handleIncentiveCalculate = (e: React.FormEvent) => {
         e.preventDefault();
 
+        const p = Number(incPrincipal) || 0;
         const start = new Date(incStartDate);
         const end = new Date(incEndDate);
         const diffTime = Math.abs(end.getTime() - start.getTime());
         const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
 
-        const product = incPrincipal * diffDays;
+        const product = p * diffDays;
         // Formula: (Product * 3) / 36500
         const incentive = Math.round((product * 3) / 36500);
 
@@ -89,6 +91,9 @@ const LoanCalculatorPage = () => {
 
     const handleMonthlyCalculate = (e?: React.FormEvent) => {
         if (e) e.preventDefault();
+
+        const p = Math.max(0, Number(monthlyPrincipal) || 0);
+        const r = Math.max(0, Number(monthlyRate) || 0);
 
         let computedMonths = 0;
         let computedDays = 0;
@@ -121,14 +126,14 @@ const LoanCalculatorPage = () => {
             computedDays = Math.max(0, Math.round((end.getTime() - tempDate.getTime()) / (1000 * 60 * 60 * 24)));
         }
 
-        const mInterest = (monthlyPrincipal * monthlyRate) / 100;
+        const mInterest = (p * r) / 100;
         const dInterest = mInterest / 30;
         const totInterest = Math.round(((computedMonths * mInterest) + (computedDays * dInterest)) * 100) / 100;
-        const totAmount = Math.round((monthlyPrincipal + totInterest) * 100) / 100;
+        const totAmount = Math.round((p + totInterest) * 100) / 100;
 
         setMonthlyResult({
-            principal: monthlyPrincipal,
-            rate: monthlyRate,
+            principal: p,
+            rate: r,
             months: computedMonths,
             days: computedDays,
             totalDays: computedTotalDays,
@@ -136,7 +141,7 @@ const LoanCalculatorPage = () => {
             dailyInterest: Math.round(dInterest * 100) / 100,
             totalInterest: totInterest,
             totalAmount: totAmount,
-            annualRate: monthlyRate * 12
+            annualRate: r * 12
         });
     };
 
@@ -186,8 +191,10 @@ const LoanCalculatorPage = () => {
                                     <IndianRupee className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={18} />
                                     <input
                                         type="number"
-                                        value={principal}
-                                        onChange={(e) => setPrincipal(Number(e.target.value))}
+                                        value={principal === '' || principal === 0 ? '' : principal}
+                                        onChange={(e) => setPrincipal(e.target.value === '' ? '' : Number(e.target.value))}
+                                        onFocus={(e) => e.target.select()}
+                                        placeholder="0"
                                         className="w-full pl-10 p-3 border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-700 text-slate-900 dark:text-white focus:ring-2 focus:ring-blue-500 outline-none font-bold"
                                         min="0"
                                     />
@@ -235,7 +242,7 @@ const LoanCalculatorPage = () => {
 
                             <div className="flex justify-between items-center mb-4 p-4 bg-blue-50 dark:bg-blue-900/20 rounded-lg border border-blue-100 dark:border-blue-800">
                                 <span className="text-blue-800 dark:text-blue-300 font-medium">Total Amount (Prin + Int)</span>
-                                <span className="text-2xl font-bold text-blue-700 dark:text-blue-400">₹{(principal + result.interest).toLocaleString()}</span>
+                                <span className="text-2xl font-bold text-blue-700 dark:text-blue-400">₹{((Number(principal) || 0) + result.interest).toLocaleString()}</span>
                             </div>
 
                             <div className="space-y-2">
@@ -270,8 +277,10 @@ const LoanCalculatorPage = () => {
                                     <IndianRupee className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={18} />
                                     <input
                                         type="number"
-                                        value={incPrincipal}
-                                        onChange={(e) => setIncPrincipal(Number(e.target.value))}
+                                        value={incPrincipal === '' || incPrincipal === 0 ? '' : incPrincipal}
+                                        onChange={(e) => setIncPrincipal(e.target.value === '' ? '' : Number(e.target.value))}
+                                        onFocus={(e) => e.target.select()}
+                                        placeholder="0"
                                         className="w-full pl-10 p-3 border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-700 text-slate-900 dark:text-white focus:ring-2 focus:ring-amber-500 outline-none font-bold"
                                         min="0"
                                     />
@@ -355,12 +364,15 @@ const LoanCalculatorPage = () => {
                                     <IndianRupee className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={18} />
                                     <input
                                         type="number"
-                                        value={monthlyPrincipal}
-                                        onChange={(e) => setMonthlyPrincipal(Number(e.target.value))}
+                                        value={monthlyPrincipal === '' || monthlyPrincipal === 0 ? '' : monthlyPrincipal}
+                                        onChange={(e) => {
+                                            const val = e.target.value;
+                                            setMonthlyPrincipal(val === '' ? '' : Number(val));
+                                        }}
+                                        onFocus={(e) => e.target.select()}
+                                        placeholder="0"
                                         className="w-full pl-10 p-3 border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-700 text-slate-900 dark:text-white focus:ring-2 focus:ring-emerald-500 outline-none font-bold text-lg"
                                         min="0"
-                                        placeholder="रक्कम टाका (उदा. 100)"
-                                        required
                                     />
                                 </div>
                                 <div className="flex flex-wrap gap-1.5">
@@ -391,12 +403,15 @@ const LoanCalculatorPage = () => {
                                     <input
                                         type="number"
                                         step="0.1"
-                                        value={monthlyRate}
-                                        onChange={(e) => setMonthlyRate(Number(e.target.value))}
+                                        value={monthlyRate === '' || monthlyRate === 0 ? '' : monthlyRate}
+                                        onChange={(e) => {
+                                            const val = e.target.value;
+                                            setMonthlyRate(val === '' ? '' : Number(val));
+                                        }}
+                                        onFocus={(e) => e.target.select()}
+                                        placeholder="0"
                                         className="w-full pl-10 p-3 border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-700 text-slate-900 dark:text-white focus:ring-2 focus:ring-emerald-500 outline-none font-bold text-lg"
                                         min="0"
-                                        placeholder="उदा. 5"
-                                        required
                                     />
                                 </div>
                                 <div className="flex flex-wrap gap-1.5 items-center">
@@ -457,8 +472,13 @@ const LoanCalculatorPage = () => {
                                                 </label>
                                                 <input
                                                     type="number"
-                                                    value={inputMonths}
-                                                    onChange={(e) => setInputMonths(Number(e.target.value))}
+                                                    value={inputMonths === '' || inputMonths === 0 ? '' : inputMonths}
+                                                    onChange={(e) => {
+                                                        const val = e.target.value;
+                                                        setInputMonths(val === '' ? '' : Number(val));
+                                                    }}
+                                                    onFocus={(e) => e.target.select()}
+                                                    placeholder="0"
                                                     className="w-full p-2.5 border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-700 text-slate-900 dark:text-white font-bold outline-none focus:ring-2 focus:ring-emerald-500"
                                                     min="0"
                                                 />
@@ -469,8 +489,13 @@ const LoanCalculatorPage = () => {
                                                 </label>
                                                 <input
                                                     type="number"
-                                                    value={inputDays}
-                                                    onChange={(e) => setInputDays(Number(e.target.value))}
+                                                    value={inputDays === '' || inputDays === 0 ? '' : inputDays}
+                                                    onChange={(e) => {
+                                                        const val = e.target.value;
+                                                        setInputDays(val === '' ? '' : Number(val));
+                                                    }}
+                                                    onFocus={(e) => e.target.select()}
+                                                    placeholder="0"
                                                     className="w-full p-2.5 border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-700 text-slate-900 dark:text-white font-bold outline-none focus:ring-2 focus:ring-emerald-500"
                                                     min="0"
                                                     max="30"
@@ -490,7 +515,7 @@ const LoanCalculatorPage = () => {
                                                     type="button"
                                                     onClick={() => {
                                                         setInputMonths(preset.m);
-                                                        setInputDays(preset.d);
+                                                        setInputDays('');
                                                     }}
                                                     className="text-xs px-2 py-1 rounded bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 font-medium transition"
                                                 >
