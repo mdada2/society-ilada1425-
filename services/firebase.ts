@@ -12,7 +12,12 @@ import {
   ConfirmationResult,
   ApplicationVerifier
 } from 'firebase/auth';
-import { getFirestore, initializeFirestore, enableIndexedDbPersistence } from 'firebase/firestore';
+import {
+  initializeFirestore,
+  persistentLocalCache,
+  persistentMultipleTabManager,
+  memoryLocalCache
+} from 'firebase/firestore';
 
 // Project configuration for society-ilada (original project with data)
 const firebaseConfig = {
@@ -28,24 +33,17 @@ const firebaseConfig = {
 // Initialize Firebase App
 const app = initializeApp(firebaseConfig);
 
-// Initialize Firestore with improved connection stability
+// Initialize Firestore with improved connection stability and modern multi-tab offline persistence
 // experimentalForceLongPolling prevents ERR_CONNECTION_CLOSED errors
 const db = initializeFirestore(app, {
   experimentalForceLongPolling: true,
-  // Increase timeout for better stability
-  cacheSizeBytes: 40000000 // 40 MB cache
+  localCache: typeof window !== 'undefined'
+    ? persistentLocalCache({
+        cacheSizeBytes: 40000000, // 40 MB cache
+        tabManager: persistentMultipleTabManager()
+      })
+    : memoryLocalCache()
 });
-
-// Enable offline persistence (Browser only)
-if (typeof window !== 'undefined') {
-  enableIndexedDbPersistence(db).catch((err) => {
-    if (err.code === 'failed-precondition') {
-      console.warn('Firebase persistence failed: Multiple tabs open');
-    } else if (err.code === 'unimplemented') {
-      console.warn('Firebase persistence not supported in this browser');
-    }
-  });
-}
 
 // Initialize Auth
 export const auth = getAuth(app);

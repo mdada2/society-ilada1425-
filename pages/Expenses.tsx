@@ -445,9 +445,9 @@ const Expenses = () => {
                         <div className="space-y-4">
                             <div className="bg-white dark:bg-slate-800 p-6 rounded-2xl shadow-sm border dark:border-slate-700">
                                 <h3 className="text-sm font-black uppercase text-slate-500 mb-2 flex items-center gap-2"><PieIcon size={16} /> Spending Split</h3>
-                                <div className="h-64 w-full">
+                                <div className="h-64 w-full" style={{ minWidth: 0, minHeight: 256 }}>
                                     {chartData.length > 0 && (
-                                        <ResponsiveContainer width="100%" height="100%">
+                                        <ResponsiveContainer width="100%" height={256} minWidth={0} initialDimension={{ width: 320, height: 256 }}>
                                             <PieChart>
                                                 <Pie data={chartData} cx="50%" cy="50%" innerRadius={45} outerRadius={65} paddingAngle={5} dataKey="value">
                                                     {chartData.map((entry, index) => <Cell key={`cell-${index}`} fill={COLORS[index % COLORS.length]} />)}
