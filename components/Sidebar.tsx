@@ -1,15 +1,16 @@
 
 import React from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { LayoutDashboard, Users, IndianRupee, FileText, Settings, LogOut, X, Calculator, Handshake, Receipt, ShoppingBag, Cloud, CloudOff, AlertTriangle, RefreshCw, Loader2, Landmark, Truck, Package, Wrench } from 'lucide-react';
+import { LayoutDashboard, Users, IndianRupee, FileText, Settings, LogOut, X, Calculator, Handshake, Receipt, ShoppingBag, Cloud, CloudOff, AlertTriangle, RefreshCw, Loader2, Landmark, Truck, Package, Wrench, Search } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 
 interface SidebarProps {
   isOpen: boolean;
   onClose: () => void;
+  onOpenSearch: () => void;
 }
 
-const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
+const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose, onOpenSearch }) => {
   const { logout, isCloudSynced, isSyncing, cloudPermissionError, syncToCloud } = useApp();
   const location = useLocation();
 
@@ -80,6 +81,24 @@ const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
           </div>
           <button onClick={onClose} className="md:hidden text-ios-gray-400 hover:text-white ios-touch">
             <X size={24} />
+          </button>
+        </div>
+
+        {/* Global Quick Search Trigger */}
+        <div className="px-3 pt-3 pb-1">
+          <button
+            type="button"
+            onClick={() => { onClose(); onOpenSearch(); }}
+            className="w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-ios-lg bg-ios-gray-900 hover:bg-ios-gray-800 border border-ios-gray-800 text-ios-gray-300 transition-all ios-touch group"
+            title="ग्लोबल क्विक सर्च (Ctrl+K)"
+          >
+            <span className="flex items-center gap-2 text-xs font-medium truncate">
+              <Search size={15} className="text-ios-blue shrink-0 group-hover:scale-110 transition-transform" />
+              <span className="truncate">झटपट शोधा (Search)...</span>
+            </span>
+            <kbd className="hidden md:inline-block px-1.5 py-0.5 text-[10px] font-bold bg-ios-gray-800 text-ios-gray-400 rounded border border-ios-gray-700 shrink-0">
+              Ctrl+K
+            </kbd>
           </button>
         </div>
 

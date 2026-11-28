@@ -20,7 +20,8 @@ import BankAudit from './pages/BankAudit';
 import Tools from './pages/Tools';
 import NclManager from './pages/NclManager';
 import AIChatWidget from './components/AIChatWidget';
-import { ShieldCheck, Menu, KeyRound, RotateCcw, Smartphone, Mail, ArrowLeft, ArrowUp } from 'lucide-react';
+import GlobalSearchModal from './components/GlobalSearchModal';
+import { ShieldCheck, Menu, KeyRound, RotateCcw, Smartphone, Mail, ArrowLeft, ArrowUp, Search } from 'lucide-react';
 import { StatusBar, Style } from '@capacitor/status-bar';
 import { App as CapacitorApp } from '@capacitor/app';
 
@@ -531,8 +532,36 @@ const SignupScreen = () => {
 const MainLayout = () => {
   const { isAuthenticated } = useApp();
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
+  const [isGlobalSearchOpen, setIsGlobalSearchOpen] = useState(false);
+  const isGlobalSearchOpenRef = React.useRef(isGlobalSearchOpen);
   const navigate = useNavigate();
   const location = useLocation();
+
+  useEffect(() => {
+    isGlobalSearchOpenRef.current = isGlobalSearchOpen;
+  }, [isGlobalSearchOpen]);
+
+  // Global Keyboard Shortcut (Ctrl+K / Cmd+K or '/') for Quick Search
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    const handleGlobalKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setIsGlobalSearchOpen(prev => !prev);
+        return;
+      }
+      if (e.key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        const target = e.target as HTMLElement | null;
+        const tag = target?.tagName;
+        if (tag !== 'INPUT' && tag !== 'TEXTAREA' && tag !== 'SELECT' && !target?.isContentEditable) {
+          e.preventDefault();
+          setIsGlobalSearchOpen(true);
+        }
+      }
+    };
+    window.addEventListener('keydown', handleGlobalKeyDown);
+    return () => window.removeEventListener('keydown', handleGlobalKeyDown);
+  }, [isAuthenticated]);
 
   // Handle Android hardware back button for step-by-step navigation
   useEffect(() => {
@@ -540,6 +569,10 @@ const MainLayout = () => {
       let listener: any;
 
       CapacitorApp.addListener('backButton', () => {
+        if (isGlobalSearchOpenRef.current) {
+          setIsGlobalSearchOpen(false);
+          return;
+        }
         const currentHash = window.location.hash;
 
         // Check if we're on the dashboard/home page
@@ -591,11 +624,21 @@ const MainLayout = () => {
   // Protected routes for authenticated users
   return (
     <div className="flex bg-slate-50 dark:bg-slate-900 min-h-screen transition-colors duration-200">
-      <Sidebar isOpen={isSidebarOpen} onClose={() => setIsSidebarOpen(false)} />
+      <Sidebar isOpen={isSidebarOpen} onClose={() => setIsSidebarOpen(false)} onOpenSearch={() => setIsGlobalSearchOpen(true)} />
       <div className="flex-1 md:ml-64 flex flex-col w-full transition-all duration-300 print:ml-0 print:w-full overflow-x-hidden pt-16 md:pt-0">
         <div className="md:hidden flex items-center justify-between bg-slate-900 text-white fixed top-0 left-0 right-0 z-50 shadow-md no-print h-16 px-4 w-full" style={{ paddingTop: 'env(safe-area-inset-top, 0px)' }}>
           <div className="font-bold text-base text-blue-400">Society Ilada</div>
-          <button onClick={() => setIsSidebarOpen(true)} className="p-1.5 text-slate-300 hover:text-white hover:bg-slate-800 rounded-full transition"><Menu size={20} /></button>
+          <div className="flex items-center gap-2">
+            <button
+              onClick={() => setIsGlobalSearchOpen(true)}
+              className="flex items-center gap-1.5 px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-full border border-slate-700 text-xs font-semibold transition active:scale-95"
+              title="झटपट शोधा (Quick Search)"
+            >
+              <Search size={14} className="text-blue-400" />
+              <span>शोधा</span>
+            </button>
+            <button onClick={() => setIsSidebarOpen(true)} className="p-1.5 text-slate-300 hover:text-white hover:bg-slate-800 rounded-full transition"><Menu size={20} /></button>
+          </div>
         </div>
         <Routes>
           <Route path="/" element={<Dashboard />} />
@@ -619,6 +662,7 @@ const MainLayout = () => {
         </Routes>
       </div>
       <AIChatWidget />
+      <GlobalSearchModal isOpen={isGlobalSearchOpen} onClose={() => setIsGlobalSearchOpen(false)} />
       {showScrollTop && (
         <button
           onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
