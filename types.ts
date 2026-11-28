@@ -129,6 +129,9 @@ export interface PaddyPurchaseRecord {
   shedWeight: number;
   openBags: number;
   openWeight: number;
+  remarks?: string;          // Custom note/remarks for this record
+  customShareText?: string;  // User-edited share text override
+  bagWeightQtl?: number;     // Bag weight used during entry (default 0.40)
   cumulativeGodownBags?: number;
   cumulativeGodownWeight?: number;
   cumulativeShedBags?: number;
@@ -268,7 +271,11 @@ export interface AppSettings {
   paddySettings?: {
     godownCapacity: number;
     shedCapacity: number;
-    currentSeason?: string;  // Active season code
+    currentSeason?: string;      // Active season code
+    bagWeightQtl?: number;       // Weight per bag in Quintals (default: 0.40)
+    defaultCenterName?: string;  // Default procurement center name
+    shareHeader?: string;        // Custom title header for WhatsApp share text
+    defaultShareMode?: 'cumulative' | 'daily'; // Default text share mode
   };
   geminiApiKey?: string;
   openaiApiKey?: string;

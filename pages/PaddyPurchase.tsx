@@ -1,28 +1,110 @@
-
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useApp } from '../context/AppContext';
 import { format } from 'date-fns';
-import { ShoppingBag, Save, Copy, Share2, Trash2, Edit, Plus, Settings, X, Archive, AlertCircle, Check, Calculator, IndianRupee, ArrowRight, ShieldCheck, Warehouse, Lock, Unlock, ChevronUp, ChevronDown, Calendar, Filter, Download } from 'lucide-react';
+import {
+    ShoppingBag, Save, Copy, Share2, Trash2, Edit, Plus, Settings, X,
+    Archive, Check, Calculator, ShieldCheck, Warehouse, Lock, Unlock,
+    ChevronUp, ChevronDown, Calendar, Filter, Download, FileSpreadsheet,
+    RotateCcw, Search, Image as ImageIcon, MessageSquare, Users, Package
+} from 'lucide-react';
 import { PaddyPurchaseRecord, PaddySeason } from '../types';
 import { Share } from '@capacitor/share';
 import html2canvas from 'html2canvas';
+import * as XLSX from 'xlsx';
 import { downloadBlob } from '../utils/downloadUtils';
 
+interface ComputedPaddyStats {
+    totalGodown: number;
+    totalGodownW: number;
+    totalShed: number;
+    totalShedW: number;
+    totalOpen: number;
+    totalOpenW: number;
+    totalRecBags: number;
+    totalRecWeight: number;
+    totalNew: number;
+    totalNewW: number;
+    totalUsed: number;
+    totalUsedW: number;
+    derivedOldBags: number;
+    derivedOldWeight: number;
+}
+
+const computePaddyStats = (
+    record: PaddyPurchaseRecord,
+    allRecords: PaddyPurchaseRecord[],
+    mode: 'cumulative' | 'daily' = 'cumulative'
+): ComputedPaddyStats => {
+    const relevantRecords =
+        mode === 'cumulative' && allRecords.length > 0
+            ? allRecords.filter(r => r.season === record.season && r.timestamp <= record.timestamp)
+            : [record];
+
+    const totalGodown = relevantRecords.reduce((sum, r) => sum + (r.godownBags || 0), 0);
+    const totalGodownW = relevantRecords.reduce((sum, r) => sum + (r.godownWeight || 0), 0);
+    const totalShed = relevantRecords.reduce((sum, r) => sum + (r.shedBags || 0), 0);
+    const totalShedW = relevantRecords.reduce((sum, r) => sum + (r.shedWeight || 0), 0);
+    const totalOpen = relevantRecords.reduce((sum, r) => sum + (r.openBags || 0), 0);
+    const totalOpenW = relevantRecords.reduce((sum, r) => sum + (r.openWeight || 0), 0);
+
+    const totalRecBags = totalGodown + totalShed + totalOpen;
+    const totalRecWeight = totalGodownW + totalShedW + totalOpenW;
+
+    const totalNew = relevantRecords.reduce((sum, r) => sum + (r.newBags || 0), 0);
+    const totalNewW = relevantRecords.reduce((sum, r) => sum + (r.newWeight || 0), 0);
+
+    const totalUsed = relevantRecords.reduce((sum, r) => sum + (r.usedOnceBags || 0), 0);
+    const totalUsedW = relevantRecords.reduce((sum, r) => sum + (r.usedOnceWeight || 0), 0);
+
+    const derivedOldBags = mode === 'daily'
+        ? (record.oldBags || 0)
+        : totalRecBags - totalNew - totalUsed;
+    const derivedOldWeight = mode === 'daily'
+        ? (record.oldWeight || 0)
+        : totalRecWeight - totalNewW - totalUsedW;
+
+    return {
+        totalGodown, totalGodownW,
+        totalShed, totalShedW,
+        totalOpen, totalOpenW,
+        totalRecBags, totalRecWeight,
+        totalNew, totalNewW,
+        totalUsed, totalUsedW,
+        derivedOldBags, derivedOldWeight
+    };
+};
+
 const PaddyPurchase = () => {
-    const { paddyPurchases, dispatches, addPaddyPurchase, updatePaddyPurchase, deletePaddyPurchase, paddySeasons, addPaddySeason, updatePaddySeason, setActiveSeason, getActiveSeason, getPurchasesBySeason, getSuggestedSeason, settings, updateSettings } = useApp();
+    const {
+        paddyPurchases, dispatches, addPaddyPurchase, updatePaddyPurchase,
+        deletePaddyPurchase, paddySeasons, addPaddySeason, setActiveSeason,
+        getActiveSeason, getPurchasesBySeason, getSuggestedSeason,
+        settings, updateSettings
+    } = useApp();
 
     // Settings & Calculator UI State
     const [showSettings, setShowSettings] = useState(false);
     const [showCalculator, setShowCalculator] = useState(false);
     const [showSeasonModal, setShowSeasonModal] = useState(false);
-    const [seasonFilter, setSeasonFilter] = useState<string>('all'); // 'all' or season code
+    const [seasonFilter, setSeasonFilter] = useState<string>('all');
 
-    // Ref for Recent Records Image Download
+    // Search & Date Filter State for Recent Records
+    const [searchQuery, setSearchQuery] = useState('');
+    const [filterStartDate, setFilterStartDate] = useState('');
+    const [filterEndDate, setFilterEndDate] = useState('');
+    const [showAllRecords, setShowAllRecords] = useState(false);
+
+    // Refs for Image Download
     const recentRecordsRef = useRef<HTMLDivElement>(null);
+    const singleCardRef = useRef<HTMLDivElement>(null);
 
-    // Storage Capacities (Synced from Global Settings)
+    // Synced Paddy Settings
     const godownCapacity = settings.paddySettings?.godownCapacity || 10000;
     const shedCapacity = settings.paddySettings?.shedCapacity || 5000;
+    const bagWeightQtl = settings.paddySettings?.bagWeightQtl || 0.40;
+    const defaultCenterName = settings.paddySettings?.defaultCenterName || 'ईळदा';
+    const shareHeader = settings.paddySettings?.shareHeader || '_*Online खरेदी*_';
+    const defaultShareMode = settings.paddySettings?.defaultShareMode || 'cumulative';
 
     // Smart Calculator States
     const [calcArea, setCalcArea] = useState<string>('1.00');
@@ -37,12 +119,23 @@ const PaddyPurchase = () => {
 
     // Edit Settings State
     const [isEditingCapacities, setIsEditingCapacities] = useState(false);
-    const [tempGodownCap, setTempGodownCap] = useState<number | ''>(0);
-    const [tempShedCap, setTempShedCap] = useState<number | ''>(0);
+    const [tempGodownCap, setTempGodownCap] = useState<number | ''>('');
+    const [tempShedCap, setTempShedCap] = useState<number | ''>('');
+    const [tempBagWeight, setTempBagWeight] = useState<number | ''>(0.40);
+    const [tempDefaultCenter, setTempDefaultCenter] = useState<string>('ईळदा');
+    const [tempShareHeader, setTempShareHeader] = useState<string>('_*Online खरेदी*_');
+    const [tempDefaultShareMode, setTempDefaultShareMode] = useState<'cumulative' | 'daily'>('cumulative');
 
-    // Edit Mode State
+    // Edit Mode & Text Edit States
     const [editingId, setEditingId] = useState<string | null>(null);
     const [expandedTextId, setExpandedTextId] = useState<string | null>(null);
+    const [editedTextMap, setEditedTextMap] = useState<Record<string, string>>({});
+    const [textModeMap, setTextModeMap] = useState<Record<string, 'cumulative' | 'daily'>>({});
+    const [savedTextFeedbackId, setSavedTextFeedbackId] = useState<string | null>(null);
+
+    // Single Card Image Preview Modal State
+    const [previewCardRecord, setPreviewCardRecord] = useState<PaddyPurchaseRecord | null>(null);
+    const [previewCardMode, setPreviewCardMode] = useState<'cumulative' | 'daily'>('cumulative');
 
     // Season Creation State
     const [newSeasonType, setNewSeasonType] = useState<'kharif' | 'rabi'>('kharif');
@@ -50,11 +143,9 @@ const PaddyPurchase = () => {
     const [newSeasonStartDate, setNewSeasonStartDate] = useState('');
     const [newSeasonEndDate, setNewSeasonEndDate] = useState('');
 
-    // Auto-fill season dates when type or year changes
     useEffect(() => {
         const year = parseInt(newSeasonYear);
         if (isNaN(year)) return;
-
         if (newSeasonType === 'kharif') {
             setNewSeasonStartDate(`${year}-11-01`);
             setNewSeasonEndDate(`${year + 1}-03-31`);
@@ -64,30 +155,24 @@ const PaddyPurchase = () => {
         }
     }, [newSeasonType, newSeasonYear]);
 
-    // Get current active season
     const activeSeason = getActiveSeason();
     const currentSeasonCode = activeSeason?.code || '';
-
-    // Get suggested season if no active season
     const suggestedSeason = !activeSeason ? getSuggestedSeason() : null;
 
-    const toggleTextFormat = (id: string) => {
-        setExpandedTextId(prev => prev === id ? null : id);
-    };
-
-    // Form State
+    // Form State (using number | '' so zero is hidden / easily clearable)
     const [date, setDate] = useState(format(new Date(), 'yyyy-MM-dd'));
-    const [centerName, setCenterName] = useState('ईळदा');
+    const [centerName, setCenterName] = useState(defaultCenterName);
+    const [remarks, setRemarks] = useState('');
 
-    const [tribalMembers, setTribalMembers] = useState(0);
-    const [nonTribalMembers, setNonTribalMembers] = useState(0);
+    const [tribalMembers, setTribalMembers] = useState<number | ''>('');
+    const [nonTribalMembers, setNonTribalMembers] = useState<number | ''>('');
 
-    const [newBags, setNewBags] = useState<number | ''>(0);
-    const [newWeight, setNewWeight] = useState<number | ''>(0);
-    const [oldBags, setOldBags] = useState<number | ''>(0);
-    const [oldWeight, setOldWeight] = useState<number | ''>(0);
-    const [usedOnceBags, setUsedOnceBags] = useState<number | ''>(0);
-    const [usedOnceWeight, setUsedOnceWeight] = useState<number | ''>(0);
+    const [newBags, setNewBags] = useState<number | ''>('');
+    const [newWeight, setNewWeight] = useState<number | ''>('');
+    const [oldBags, setOldBags] = useState<number | ''>('');
+    const [oldWeight, setOldWeight] = useState<number | ''>('');
+    const [usedOnceBags, setUsedOnceBags] = useState<number | ''>('');
+    const [usedOnceWeight, setUsedOnceWeight] = useState<number | ''>('');
 
     // Lock States
     const [isNewLocked, setIsNewLocked] = useState(false);
@@ -101,22 +186,120 @@ const PaddyPurchase = () => {
     const [openBags, setOpenBags] = useState(0);
     const [openWeight, setOpenWeight] = useState(0);
 
-    const formTotalMembers = tribalMembers + nonTribalMembers;
+    const formTotalMembers = (Number(tribalMembers) || 0) + (Number(nonTribalMembers) || 0);
     const formTotalBags = (Number(newBags) || 0) + (Number(oldBags) || 0) + (Number(usedOnceBags) || 0);
     const formTotalWeight = (Number(newWeight) || 0) + (Number(oldWeight) || 0) + (Number(usedOnceWeight) || 0);
 
+    // Unique center names for autocomplete & quick chips
+    const uniqueCenters = useMemo(() => {
+        const set = new Set<string>([defaultCenterName]);
+        paddyPurchases.forEach(p => {
+            if (p.centerName?.trim()) set.add(p.centerName.trim());
+        });
+        return Array.from(set);
+    }, [paddyPurchases, defaultCenterName]);
+
     const formatDateDisplay = (dateStr: string) => {
-        try { return format(new Date(dateStr), 'dd-MM-yyyy'); } catch (e) { return dateStr; }
+        try { return format(new Date(dateStr), 'dd-MM-yyyy'); } catch { return dateStr; }
+    };
+
+    const generateShareText = (
+        r: PaddyPurchaseRecord,
+        allRecords: PaddyPurchaseRecord[] = [],
+        mode: 'cumulative' | 'daily' = 'cumulative'
+    ) => {
+        const totalMembers = (r.tribalMembers || 0) + (r.nonTribalMembers || 0);
+        let formattedDate = r.date;
+        try { formattedDate = format(new Date(r.date), 'dd/MM/yyyy'); } catch { /* fallback */ }
+        const pad = (num: number) => num < 10 && num >= 0 ? `0${num}` : num;
+
+        const stats = computePaddyStats(r, allRecords, mode);
+        const headerLine = mode === 'daily' ? `${shareHeader} (दैनिक)` : shareHeader;
+        const remarksLine = r.remarks?.trim() ? `\n\n> *टीप:-* ${r.remarks.trim()}` : '';
+
+        return `${headerLine}
+\`खरेदी केंद्राचे नाव:-${r.centerName}\`
+दिनांक:- ${formattedDate}
+> *आदि सभासद*  :- *${pad(r.tribalMembers || 0)}*
+> *गैर आदि सभा*  :- *${pad(r.nonTribalMembers || 0)}*
+> *एकूण सभासद* :- *${pad(totalMembers)}*
+
+* नविन पोते  :- ${pad(stats.totalNew)}
+* वजन        :- ${stats.totalNewW.toFixed(2)}
+* जुने पोते    :- ${pad(stats.derivedOldBags)}
+* वजन        :- ${stats.derivedOldWeight.toFixed(2)}
+* एकदा वापरलेला :- ${pad(stats.totalUsed)}
+* वजन               :- ${stats.totalUsedW.toFixed(2)}
+
+> *एकुण पोते:-*   *${pad(stats.totalRecBags)}*
+> *एकुण वजन:-* *${stats.totalRecWeight.toFixed(2)}*
+
+> *गोदामात खरेदी*
+* पोते   :- ${pad(stats.totalGodown)}
+* वजन :- ${stats.totalGodownW.toFixed(2)}
+> *शेडमध्ये खरेदी*
+* पोते   :- ${pad(stats.totalShed)}
+* वजन :- ${stats.totalShedW.toFixed(2)}
+> *उघडयावर खरेदी*
+* पोते    :- ${pad(stats.totalOpen)}
+* वजन  :- ${stats.totalOpenW.toFixed(2)}${remarksLine}`;
+    };
+
+    const getEffectiveText = (r: PaddyPurchaseRecord) => {
+        if (editedTextMap[r.id] !== undefined) return editedTextMap[r.id];
+        if (r.customShareText !== undefined && r.customShareText !== '') return r.customShareText;
+        const mode = textModeMap[r.id] || defaultShareMode;
+        return generateShareText(r, paddyPurchases, mode);
+    };
+
+    const toggleTextFormat = (record: PaddyPurchaseRecord) => {
+        if (expandedTextId === record.id) {
+            setExpandedTextId(null);
+            return;
+        }
+        setExpandedTextId(record.id);
+        const mode = textModeMap[record.id] || defaultShareMode;
+        if (!textModeMap[record.id]) {
+            setTextModeMap(prev => ({ ...prev, [record.id]: mode }));
+        }
+        if (editedTextMap[record.id] === undefined) {
+            const initial = record.customShareText?.trim()
+                ? record.customShareText
+                : generateShareText(record, paddyPurchases, mode);
+            setEditedTextMap(prev => ({ ...prev, [record.id]: initial }));
+        }
+    };
+
+    const handleTextModeSwitch = (record: PaddyPurchaseRecord, newMode: 'cumulative' | 'daily') => {
+        setTextModeMap(prev => ({ ...prev, [record.id]: newMode }));
+        const fresh = generateShareText(record, paddyPurchases, newMode);
+        setEditedTextMap(prev => ({ ...prev, [record.id]: fresh }));
+    };
+
+    const handleSaveEditedText = (record: PaddyPurchaseRecord) => {
+        const textToSave = editedTextMap[record.id] ?? getEffectiveText(record);
+        updatePaddyPurchase({ ...record, customShareText: textToSave });
+        setSavedTextFeedbackId(record.id);
+        setTimeout(() => setSavedTextFeedbackId(null), 2000);
+    };
+
+    const handleResetEditedText = (record: PaddyPurchaseRecord) => {
+        const mode = textModeMap[record.id] || defaultShareMode;
+        const fresh = generateShareText(record, paddyPurchases, mode);
+        setEditedTextMap(prev => ({ ...prev, [record.id]: fresh }));
+        if (record.customShareText) {
+            updatePaddyPurchase({ ...record, customShareText: '' });
+        }
     };
 
     const handleCopy = (r: PaddyPurchaseRecord) => {
-        const text = generateShareText(r);
+        const text = getEffectiveText(r);
         navigator.clipboard.writeText(text);
-        alert("Copied to clipboard! (माहिती कॉपी झाली)");
+        alert("माहिती कॉपी झाली! (Copied to clipboard)");
     };
 
     const handleShare = async (r: PaddyPurchaseRecord) => {
-        const shareText = generateShareText(r, paddyPurchases);
+        const shareText = getEffectiveText(r);
         try {
             await Share.share({
                 title: `Paddy Purchase - ${r.centerName}`,
@@ -125,37 +308,38 @@ const PaddyPurchase = () => {
             });
         } catch (error) {
             console.error('Error sharing:', error);
-            // Fallback to clipboard
             navigator.clipboard.writeText(shareText);
             alert('📋 Copied to clipboard!');
         }
     };
 
-    // Image Download Handler (JPG/PNG) - Works on Web and Android
-    const handleDownloadRecordsImage = async (imageFormat: 'jpeg' | 'png' = 'jpeg') => {
-        if (recentRecordsRef.current) {
-            try {
-                const canvas = await html2canvas(recentRecordsRef.current, {
-                    scale: 2,
-                    useCORS: true,
-                    backgroundColor: '#ffffff',
-                    logging: false
-                });
+    // Generic Image Capture Helper
+    const captureElementAsImage = async (
+        element: HTMLElement | null,
+        filenamePrefix: string,
+        imageFormat: 'jpeg' | 'png' = 'jpeg'
+    ) => {
+        if (!element) return;
+        try {
+            const canvas = await html2canvas(element, {
+                scale: 2,
+                useCORS: true,
+                backgroundColor: '#ffffff',
+                logging: false
+            });
 
-                const mimeType = imageFormat === 'png' ? 'image/png' : 'image/jpeg';
-                const quality = imageFormat === 'png' ? undefined : 0.9;
+            const mimeType = imageFormat === 'png' ? 'image/png' : 'image/jpeg';
+            const quality = imageFormat === 'png' ? undefined : 0.92;
 
-                // Convert canvas to blob for Android compatibility
-                canvas.toBlob(async (blob) => {
-                    if (blob) {
-                        const filename = `Paddy_Purchase_Records_${format(new Date(), 'yyyy-MM-dd_HHmmss')}.${imageFormat}`;
-                        await downloadBlob(blob, filename);
-                    }
-                }, mimeType, quality);
-            } catch (error) {
-                console.error('Image Download Error:', error);
-                alert('Failed to download image. Please try again.');
-            }
+            canvas.toBlob(async (blob) => {
+                if (blob) {
+                    const filename = `${filenamePrefix}_${format(new Date(), 'yyyy-MM-dd_HHmmss')}.${imageFormat}`;
+                    await downloadBlob(blob, filename);
+                }
+            }, mimeType, quality);
+        } catch (error) {
+            console.error('Image Download Error:', error);
+            alert('इमेज डाउनलोड करताना त्रुटी आली. कृपया पुन्हा प्रयत्न करा.');
         }
     };
 
@@ -166,7 +350,7 @@ const PaddyPurchase = () => {
         const price = parseFloat(calcPrice) || 0;
 
         const weight = area * rate;
-        const bags = weight > 0 ? Math.ceil(weight / 0.40) : 0;
+        const bags = weight > 0 && bagWeightQtl > 0 ? Math.ceil(weight / bagWeightQtl) : 0;
         const amount = weight * price;
 
         return {
@@ -175,29 +359,45 @@ const PaddyPurchase = () => {
             amount,
             hasInput: calcArea !== '' && calcRate !== '' && calcPrice !== ''
         };
-    }, [calcArea, calcRate, calcPrice]);
+    }, [calcArea, calcRate, calcPrice, bagWeightQtl]);
 
-
+    const openEditSettings = () => {
+        setTempGodownCap(godownCapacity);
+        setTempShedCap(shedCapacity);
+        setTempBagWeight(bagWeightQtl);
+        setTempDefaultCenter(defaultCenterName);
+        setTempShareHeader(shareHeader);
+        setTempDefaultShareMode(defaultShareMode);
+        setIsEditingCapacities(true);
+    };
 
     const handleSaveCapacities = () => {
         updateSettings({
             paddySettings: {
+                ...settings.paddySettings,
                 godownCapacity: Number(tempGodownCap) || 0,
-                shedCapacity: Number(tempShedCap) || 0
+                shedCapacity: Number(tempShedCap) || 0,
+                bagWeightQtl: Number(tempBagWeight) > 0 ? Number(tempBagWeight) : 0.40,
+                defaultCenterName: tempDefaultCenter.trim() || 'ईळदा',
+                shareHeader: tempShareHeader.trim() || '_*Online खरेदी*_',
+                defaultShareMode: tempDefaultShareMode
             }
         });
+        if (!editingId && tempDefaultCenter.trim()) {
+            setCenterName(tempDefaultCenter.trim());
+        }
         setIsEditingCapacities(false);
     };
 
-    // Logic to calculate stocks excluding current editing record
+    // Calculate stocks excluding current editing record
     const currentStocks = useMemo(() => {
-        // Filter purchases to only include the active season
-        const seasonPurchases = paddyPurchases.filter(p => p.season === currentSeasonCode);
-        
-        // Filter dispatches to only include the active season
-        const seasonDispatches = dispatches.filter(d => d.season === currentSeasonCode);
-        
-        // Sum up purchases
+        const seasonPurchases = currentSeasonCode
+            ? paddyPurchases.filter(p => p.season === currentSeasonCode)
+            : paddyPurchases;
+        const seasonDispatches = currentSeasonCode
+            ? dispatches.filter(d => d.season === currentSeasonCode)
+            : dispatches;
+
         const purchasesSum = seasonPurchases
             .filter(p => p.id !== editingId)
             .reduce((acc, p) => ({
@@ -213,25 +413,26 @@ const PaddyPurchase = () => {
                 usedOnceWeight: acc.usedOnceWeight + (p.usedOnceWeight || 0),
                 open: acc.open + (p.openBags || 0),
                 openWeight: acc.openWeight + (p.openWeight || 0),
+                tribalMembers: acc.tribalMembers + (p.tribalMembers || 0),
+                nonTribalMembers: acc.nonTribalMembers + (p.nonTribalMembers || 0),
+                grossBags: acc.grossBags + (p.godownBags || 0) + (p.shedBags || 0) + (p.openBags || 0),
+                grossWeight: acc.grossWeight + (p.godownWeight || 0) + (p.shedWeight || 0) + (p.openWeight || 0),
             }), {
                 godown: 0, godownWeight: 0, shed: 0, shedWeight: 0,
-                newBags: 0, newWeight: 0, oldBags: 0, oldWeight: 0, usedOnceBags: 0, usedOnceWeight: 0,
-                open: 0, openWeight: 0
+                newBags: 0, newWeight: 0, oldBags: 0, oldWeight: 0,
+                usedOnceBags: 0, usedOnceWeight: 0, open: 0, openWeight: 0,
+                tribalMembers: 0, nonTribalMembers: 0, grossBags: 0, grossWeight: 0
             });
 
-        // Subtract dispatches from storage allocation
         const dispatchesSum = seasonDispatches.reduce((acc, d) => {
             const bags = d.bags || 0;
             const weight = d.weight || 0;
             if (d.storageSource === 'Godown') {
-                acc.godown += bags;
-                acc.godownWeight += weight;
+                acc.godown += bags; acc.godownWeight += weight;
             } else if (d.storageSource === 'Shed') {
-                acc.shed += bags;
-                acc.shedWeight += weight;
+                acc.shed += bags; acc.shedWeight += weight;
             } else if (d.storageSource === 'Open') {
-                acc.open += bags;
-                acc.openWeight += weight;
+                acc.open += bags; acc.openWeight += weight;
             }
             return acc;
         }, { godown: 0, godownWeight: 0, shed: 0, shedWeight: 0, open: 0, openWeight: 0 });
@@ -249,6 +450,10 @@ const PaddyPurchase = () => {
             oldWeight: purchasesSum.oldWeight,
             usedOnceBags: purchasesSum.usedOnceBags,
             usedOnceWeight: purchasesSum.usedOnceWeight,
+            tribalMembers: purchasesSum.tribalMembers,
+            nonTribalMembers: purchasesSum.nonTribalMembers,
+            grossBags: purchasesSum.grossBags,
+            grossWeight: purchasesSum.grossWeight,
         };
     }, [paddyPurchases, dispatches, currentSeasonCode, editingId]);
 
@@ -258,56 +463,48 @@ const PaddyPurchase = () => {
     // Auto-allocate storage logic: Godown -> Shed -> Open
     useEffect(() => {
         const totalInputBags = formTotalBags;
-
-        // 1. Fill Godown
-        let toGodown = Math.min(totalInputBags, remainingGodown);
-        let leftAfterGodown = totalInputBags - toGodown;
-
-        // 2. Fill Shed
-        let toShed = Math.min(leftAfterGodown, remainingShed);
-        let leftAfterShed = leftAfterGodown - toShed;
-
-        // 3. Fill Open
-        let toOpen = leftAfterShed;
+        const toGodown = Math.min(totalInputBags, remainingGodown);
+        const leftAfterGodown = totalInputBags - toGodown;
+        const toShed = Math.min(leftAfterGodown, remainingShed);
+        const toOpen = leftAfterGodown - toShed;
 
         setGodownBags(toGodown);
-        setGodownWeight(toGodown * 0.40);
+        setGodownWeight(toGodown * bagWeightQtl);
         setShedBags(toShed);
-        setShedWeight(toShed * 0.40);
+        setShedWeight(toShed * bagWeightQtl);
         setOpenBags(toOpen);
-        setOpenWeight(toOpen * 0.40);
-    }, [newBags, oldBags, usedOnceBags, remainingGodown, remainingShed, formTotalBags]);
+        setOpenWeight(toOpen * bagWeightQtl);
+    }, [newBags, oldBags, usedOnceBags, remainingGodown, remainingShed, formTotalBags, bagWeightQtl]);
 
     const resetForm = () => {
         setEditingId(null);
         setDate(format(new Date(), 'yyyy-MM-dd'));
-        setCenterName('ईळदा');
-        setTribalMembers(0);
-        setNonTribalMembers(0);
-
-        // Always reset bag inputs to prevent accidental double-counting in next entry
-        setNewBags(0);
-        setNewWeight(0);
-        setOldBags(0);
-        setOldWeight(0);
-        setUsedOnceBags(0);
-        setUsedOnceWeight(0);
+        setCenterName(defaultCenterName);
+        setRemarks('');
+        setTribalMembers('');
+        setNonTribalMembers('');
+        setNewBags('');
+        setNewWeight('');
+        setOldBags('');
+        setOldWeight('');
+        setUsedOnceBags('');
+        setUsedOnceWeight('');
     };
 
     const handleEdit = (record: PaddyPurchaseRecord) => {
         setEditingId(record.id);
         setDate(record.date);
         setCenterName(record.centerName);
-        setTribalMembers(record.tribalMembers);
-        setNonTribalMembers(record.nonTribalMembers);
-        setNewBags(record.newBags);
-        setNewWeight(record.newWeight);
-        setOldBags(record.oldBags);
-        setOldWeight(record.oldWeight);
-        setUsedOnceBags(record.usedOnceBags);
-        setUsedOnceWeight(record.usedOnceWeight);
+        setRemarks(record.remarks || '');
+        setTribalMembers(record.tribalMembers || '');
+        setNonTribalMembers(record.nonTribalMembers || '');
+        setNewBags(record.newBags || '');
+        setNewWeight(record.newWeight || '');
+        setOldBags(record.oldBags || '');
+        setOldWeight(record.oldWeight || '');
+        setUsedOnceBags(record.usedOnceBags || '');
+        setUsedOnceWeight(record.usedOnceWeight || '');
 
-        // Auto-unlock fields when editing so user can easily fix mistakes
         setIsNewLocked(false);
         setIsOldLocked(false);
         setIsUsedOnceLocked(false);
@@ -335,48 +532,69 @@ const PaddyPurchase = () => {
     const handleSubmit = (e: React.FormEvent) => {
         e.preventDefault();
 
-        // Check if we have an active season
         if (!currentSeasonCode && !suggestedSeason) {
             alert("कृपया प्रथम हंगाम तयार करा! (Please create a season first!)");
             setShowSeasonModal(true);
             return;
         }
 
+        const existingRecord = editingId ? paddyPurchases.find(p => p.id === editingId) : undefined;
+        const nBags = Number(newBags) || 0;
+        const nWeight = Number(newWeight) || 0;
+        const oBags = Number(oldBags) || 0;
+        const oWeight = Number(oldWeight) || 0;
+        const uBags = Number(usedOnceBags) || 0;
+        const uWeight = Number(usedOnceWeight) || 0;
+
         const record: PaddyPurchaseRecord = {
             id: editingId || Date.now().toString(),
-            date, centerName, tribalMembers, nonTribalMembers,
+            date,
+            centerName: centerName.trim() || defaultCenterName,
+            tribalMembers: Number(tribalMembers) || 0,
+            nonTribalMembers: Number(nonTribalMembers) || 0,
             season: currentSeasonCode || suggestedSeason?.code || '',
-            newBags: Number(newBags) || 0,
-            newWeight: Number(newWeight) || 0,
-            oldBags: Number(oldBags) || 0,
-            oldWeight: Number(oldWeight) || 0,
-            usedOnceBags: Number(usedOnceBags) || 0,
-            usedOnceWeight: Number(usedOnceWeight) || 0,
+            newBags: nBags,
+            newWeight: nWeight,
+            oldBags: oBags,
+            oldWeight: oWeight,
+            usedOnceBags: uBags,
+            usedOnceWeight: uWeight,
             godownBags, godownWeight, shedBags, shedWeight, openBags, openWeight,
+            remarks: remarks.trim() || undefined,
+            customShareText: existingRecord?.customShareText,
+            bagWeightQtl,
 
             // Storage Cumulative
             cumulativeGodownBags: (currentStocks.godown || 0) + godownBags,
             cumulativeGodownWeight: (currentStocks.godownWeight || 0) + godownWeight,
             cumulativeShedBags: (currentStocks.shed || 0) + shedBags,
             cumulativeShedWeight: (currentStocks.shedWeight || 0) + shedWeight,
-            cumulativeOpenBags: openBags, // Open is reset every time typically? Or does it accumulate? Assuming accumulates for "Total Stock" logic
+            cumulativeOpenBags: openBags,
             cumulativeOpenWeight: openWeight,
 
             // Bag Type Cumulative
-            cumulativeNewBags: (currentStocks.newBags || 0) + (Number(newBags) || 0),
-            cumulativeNewWeight: (currentStocks.newWeight || 0) + (Number(newWeight) || 0),
-            cumulativeOldBags: (currentStocks.oldBags || 0) + (Number(oldBags) || 0),
-            cumulativeOldWeight: (currentStocks.oldWeight || 0) + (Number(oldWeight) || 0),
-            cumulativeUsedOnceBags: (currentStocks.usedOnceBags || 0) + (Number(usedOnceBags) || 0),
-            cumulativeUsedOnceWeight: (currentStocks.usedOnceWeight || 0) + (Number(usedOnceWeight) || 0),
+            cumulativeNewBags: (currentStocks.newBags || 0) + nBags,
+            cumulativeNewWeight: (currentStocks.newWeight || 0) + nWeight,
+            cumulativeOldBags: (currentStocks.oldBags || 0) + oBags,
+            cumulativeOldWeight: (currentStocks.oldWeight || 0) + oWeight,
+            cumulativeUsedOnceBags: (currentStocks.usedOnceBags || 0) + uBags,
+            cumulativeUsedOnceWeight: (currentStocks.usedOnceWeight || 0) + uWeight,
 
-            timestamp: editingId ? (paddyPurchases.find(p => p.id === editingId)?.timestamp || Date.now()) : Date.now()
+            timestamp: existingRecord?.timestamp || Date.now()
         };
 
-        if (editingId) updatePaddyPurchase(record);
-        else addPaddyPurchase(record);
+        if (editingId) {
+            updatePaddyPurchase(record);
+            setEditedTextMap(prev => {
+                const copy = { ...prev };
+                delete copy[record.id];
+                return copy;
+            });
+        } else {
+            addPaddyPurchase(record);
+        }
         resetForm();
-        alert("Record Saved Successfully");
+        alert("नोंद यशस्वीरित्या सेव्ह झाली! (Record Saved Successfully)");
     };
 
     const handleCreateSeason = () => {
@@ -391,7 +609,6 @@ const PaddyPurchase = () => {
             ? `खरीप ${year}-${(year + 1).toString().slice(-2)}`
             : `रब्बी ${year}`;
 
-        // Check if season already exists
         if (paddySeasons.some(s => s.code === code)) {
             alert(`हंगाम "${code}" आधीच अस्तित्वात आहे! (Season "${code}" already exists!)`);
             return;
@@ -399,24 +616,22 @@ const PaddyPurchase = () => {
 
         const newSeason: PaddySeason = {
             id: Date.now().toString(),
-            code,
-            name,
+            code, name,
             type: newSeasonType,
             startDate: newSeasonStartDate,
             endDate: newSeasonEndDate,
-            isActive: paddySeasons.length === 0, // First season is active by default
+            isActive: paddySeasons.length === 0,
             createdAt: Date.now()
         };
 
         addPaddySeason(newSeason);
         setShowSeasonModal(false);
-        alert(`हंगाम "${code}" यशस्वीरित्या तयार झाला! (Season "${code}" created successfully!)`);
+        alert(`हंगाम "${code}" यशस्वीरित्या तयार झाला!`);
     };
 
     const handleQuickCreateSeason = () => {
         if (!suggestedSeason) return;
-
-        const newSeason: PaddySeason = {
+        addPaddySeason({
             id: Date.now().toString(),
             code: suggestedSeason.code,
             name: suggestedSeason.name,
@@ -425,88 +640,145 @@ const PaddyPurchase = () => {
             endDate: suggestedSeason.endDate,
             isActive: true,
             createdAt: Date.now()
-        };
-
-        addPaddySeason(newSeason);
-        alert(`हंगाम "${suggestedSeason.code}" यशस्वीरित्या तयार झाला! (Season "${suggestedSeason.code}" created successfully!)`);
+        });
+        alert(`हंगाम "${suggestedSeason.code}" यशस्वीरित्या तयार झाला!`);
     };
 
-    // Filter purchases based on selected season
+    // Filtered & Sorted Purchases
     const filteredPurchases = useMemo(() => {
-        if (seasonFilter === 'all') return paddyPurchases;
-        return getPurchasesBySeason(seasonFilter);
-    }, [seasonFilter, paddyPurchases, getPurchasesBySeason]);
+        let list = seasonFilter === 'all' ? paddyPurchases : getPurchasesBySeason(seasonFilter);
 
-    const generateShareText = (r: PaddyPurchaseRecord, allRecords: PaddyPurchaseRecord[] = []) => {
-        const totalMembers = r.tribalMembers + r.nonTribalMembers;
-        const formattedDate = format(new Date(r.date), 'dd/MM/yyyy');
-        const pad = (num: number) => num < 10 && num >= 0 ? `0${num}` : num;
+        if (searchQuery.trim()) {
+            const q = searchQuery.toLowerCase().trim();
+            list = list.filter(p =>
+                (p.centerName || '').toLowerCase().includes(q) ||
+                (p.remarks || '').toLowerCase().includes(q) ||
+                (p.date || '').includes(q) ||
+                (p.season || '').toLowerCase().includes(q)
+            );
+        }
 
-        // Dynamic Calculation: Filter records up to this one (inclusive) based on timestamp
-        // If allRecords is not provided, fall back to just this record (initial behavior)
-        const relevantRecords = allRecords.length > 0
-            ? allRecords.filter(rec => rec.season === r.season && rec.timestamp <= r.timestamp)
-            : [r];
+        if (filterStartDate) {
+            list = list.filter(p => p.date >= filterStartDate);
+        }
+        if (filterEndDate) {
+            list = list.filter(p => p.date <= filterEndDate);
+        }
 
-        // Calculate Cumulative Allocations
-        const totalGodown = relevantRecords.reduce((sum, rec) => sum + (rec.godownBags || 0), 0);
-        const totalGodownWeight = relevantRecords.reduce((sum, rec) => sum + (rec.godownWeight || 0), 0);
+        return [...list].sort((a, b) => b.timestamp - a.timestamp);
+    }, [seasonFilter, paddyPurchases, getPurchasesBySeason, searchQuery, filterStartDate, filterEndDate]);
 
-        const totalShed = relevantRecords.reduce((sum, rec) => sum + (rec.shedBags || 0), 0);
-        const totalShedWeight = relevantRecords.reduce((sum, rec) => sum + (rec.shedWeight || 0), 0);
+    const visibleRecords = showAllRecords ? filteredPurchases : filteredPurchases.slice(0, 50);
 
-        // Open storage might be treated differently depending on business logic, 
-        // but for consistency with "Total Stock", we accumulate it unless user specifies otherwise.
-        // Based on previous code, Open seemed to be per-transaction in some places, but Total = G+S+O.
-        // Let's accumulate Open too for correct "Total Storage"
-        const totalOpen = relevantRecords.reduce((sum, rec) => sum + (rec.openBags || 0), 0);
-        const totalOpenWeight = relevantRecords.reduce((sum, rec) => sum + (rec.openWeight || 0), 0);
+    // Excel Export Handler
+    const handleExportExcel = async () => {
+        if (filteredPurchases.length === 0) {
+            alert("डाउनलोड करण्यासाठी कोणतीही नोंद उपलब्ध नाही.");
+            return;
+        }
 
-        const totalStorageBags = totalGodown + totalShed + totalOpen;
-        const totalStorageWeight = (totalGodownWeight + totalShedWeight + totalOpenWeight).toFixed(2);
+        const headers = [
+            'अ.क्र.', 'दिनांक', 'हंगाम', 'खरेदी केंद्र',
+            'आदि सभासद', 'गैर आदि सभासद', 'एकूण सभासद',
+            'नवीन पोते', 'नवीन वजन (Qtl)',
+            'जुने पोते', 'जुने वजन (Qtl)',
+            'एकदा वापरलेला पोते', 'एकदा वापरलेला वजन (Qtl)',
+            'एकूण पोते', 'एकूण वजन (Qtl)',
+            'गोदाम पोते', 'शेड पोते', 'उघड्यावर पोते', 'विशेष टीप (Remarks)'
+        ];
 
-        // Calculate Cumulative Bag Types
-        const totalNew = relevantRecords.reduce((sum, rec) => sum + (rec.newBags || 0), 0);
-        const totalNewWeight = relevantRecords.reduce((sum, rec) => sum + (rec.newWeight || 0), 0);
+        const rows = filteredPurchases.map((r, idx) => {
+            const totMem = (r.tribalMembers || 0) + (r.nonTribalMembers || 0);
+            const totBags = (r.newBags || 0) + (r.oldBags || 0) + (r.usedOnceBags || 0);
+            const totWeight = (r.newWeight || 0) + (r.oldWeight || 0) + (r.usedOnceWeight || 0);
+            return [
+                idx + 1,
+                formatDateDisplay(r.date),
+                r.season || '-',
+                r.centerName,
+                r.tribalMembers || 0,
+                r.nonTribalMembers || 0,
+                totMem,
+                r.newBags || 0,
+                Number((r.newWeight || 0).toFixed(2)),
+                r.oldBags || 0,
+                Number((r.oldWeight || 0).toFixed(2)),
+                r.usedOnceBags || 0,
+                Number((r.usedOnceWeight || 0).toFixed(2)),
+                totBags,
+                Number(totWeight.toFixed(2)),
+                r.godownBags || 0,
+                r.shedBags || 0,
+                r.openBags || 0,
+                r.remarks || ''
+            ];
+        });
 
-        const totalUsed = relevantRecords.reduce((sum, rec) => sum + (rec.usedOnceBags || 0), 0);
-        const totalUsedWeight = relevantRecords.reduce((sum, rec) => sum + (rec.usedOnceWeight || 0), 0);
+        // Summary Totals Row
+        const sumCol = (colIdx: number) => rows.reduce((s, row) => s + (Number(row[colIdx]) || 0), 0);
+        rows.push([
+            '', 'एकूण (Total)', '', `${filteredPurchases.length} नोंदी`,
+            sumCol(4), sumCol(5), sumCol(6),
+            sumCol(7), Number(sumCol(8).toFixed(2)),
+            sumCol(9), Number(sumCol(10).toFixed(2)),
+            sumCol(11), Number(sumCol(12).toFixed(2)),
+            sumCol(13), Number(sumCol(14).toFixed(2)),
+            sumCol(15), sumCol(16), sumCol(17), ''
+        ]);
 
-        // Derive Old as Balancing Figure
-        const derivedOldBags = totalStorageBags - totalNew - totalUsed;
-        const derivedOldWeight = (parseFloat(totalStorageWeight) - totalNewWeight - totalUsedWeight).toFixed(2);
-
-        return `_*Online खरेदी*_
-\`खरेदी केंद्राचे नाव:-${r.centerName}\`
-दिनांक:- ${formattedDate}
-> *आदि सभासद*  :- *${pad(r.tribalMembers)}*
-> *गैर आदि सभा*  :- *${pad(r.nonTribalMembers)}*
-> *एकूण सभासद* :- *${pad(totalMembers)}*
-
-* नविन पोते  :- ${pad(totalNew)}
-* वजन        :- ${totalNewWeight.toFixed(2)}
-* जुने पोते    :- ${pad(derivedOldBags)}
-* वजन        :- ${derivedOldWeight}
-* एकदा वापरलेला :- ${pad(totalUsed)}
-* वजन               :- ${totalUsedWeight.toFixed(2)}
-
-> *एकुण पोते:-*   *${pad(totalStorageBags)}*
-> *एकुण वजन:-* *${totalStorageWeight}*
-
-> *गोदामात खरेदी*
-* पोते   :- ${pad(totalGodown)}
-* वजन :- ${totalGodownWeight.toFixed(2)}
-> *शेडमध्ये खरेदी*
-* पोते   :- ${pad(totalShed)}
-* वजन :- ${totalShedWeight.toFixed(2)}
-> *उघडयावर खरेदी*
-* पोते    :- ${pad(totalOpen)}
-* वजन  :- ${totalOpenWeight.toFixed(2)}`;
+        const ws = XLSX.utils.aoa_to_sheet([headers, ...rows]);
+        const wb = XLSX.utils.book_new();
+        XLSX.utils.book_append_sheet(wb, ws, 'Paddy Purchase');
+        const excelBuffer = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
+        const blob = new Blob([excelBuffer], {
+            type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+        });
+        const filename = `Paddy_Purchase_${seasonFilter === 'all' ? 'All' : seasonFilter}_${format(new Date(), 'yyyy-MM-dd')}.xlsx`;
+        await downloadBlob(blob, filename);
     };
+
+    // Data-driven Bag Type Configuration to eliminate repetitive JSX
+    const bagRowsConfig = [
+        {
+            key: 'new',
+            label: 'नविन पोते (New)',
+            bags: newBags,
+            weight: newWeight,
+            setBags: setNewBags,
+            setWeight: setNewWeight,
+            isLocked: isNewLocked,
+            toggleLock: () => setIsNewLocked(prev => !prev),
+        },
+        {
+            key: 'old',
+            label: 'जुने पोते (Old)',
+            bags: oldBags,
+            weight: oldWeight,
+            setBags: setOldBags,
+            setWeight: setOldWeight,
+            isLocked: isOldLocked,
+            toggleLock: () => setIsOldLocked(prev => !prev),
+        },
+        {
+            key: 'usedOnce',
+            label: 'एकदा वापरलेला (Used Once)',
+            bags: usedOnceBags,
+            weight: usedOnceWeight,
+            setBags: setUsedOnceBags,
+            setWeight: setUsedOnceWeight,
+            isLocked: isUsedOnceLocked,
+            toggleLock: () => setIsUsedOnceLocked(prev => !prev),
+        },
+    ];
+
+    const dynamicExportTitle = filteredPurchases[0]?.centerName
+        ? `खरेदी केंद्र ${filteredPurchases[0].centerName}`
+        : `खरेदी केंद्र ${defaultCenterName}`;
 
     return (
         <div className="p-4 md:p-6 pb-24 relative">
-            <div className="flex justify-between items-center mb-2">
+            {/* Header */}
+            <div className="flex justify-between items-center mb-3">
                 <h2 className="text-2xl font-bold text-slate-800 dark:text-white flex items-center gap-2">
                     <ShoppingBag className="text-amber-600" /> Paddy Purchase (धान खरेदी)
                 </h2>
@@ -519,9 +791,20 @@ const PaddyPurchase = () => {
                         <Calculator size={20} />
                     </button>
                     <button
-                        onClick={() => { setShowSettings(!showSettings); setShowCalculator(false); }}
+                        onClick={() => {
+                            if (!showSettings) {
+                                setTempGodownCap(godownCapacity);
+                                setTempShedCap(shedCapacity);
+                                setTempBagWeight(bagWeightQtl);
+                                setTempDefaultCenter(defaultCenterName);
+                                setTempShareHeader(shareHeader);
+                                setTempDefaultShareMode(defaultShareMode);
+                            }
+                            setShowSettings(!showSettings);
+                            setShowCalculator(false);
+                        }}
                         className={`p-2 rounded-full transition-all ${showSettings ? 'bg-blue-600 text-white shadow-lg' : 'bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-300 dark:hover:bg-slate-600'}`}
-                        title="Storage Settings"
+                        title="Paddy & Storage Settings"
                     >
                         <Settings size={20} />
                     </button>
@@ -529,7 +812,7 @@ const PaddyPurchase = () => {
             </div>
 
             {/* SEASON SELECTOR & MANAGEMENT */}
-            <div className="mb-6 p-4 bg-gradient-to-r from-emerald-50 to-teal-50 dark:from-emerald-900/20 dark:to-teal-900/20 rounded-xl border border-emerald-200 dark:border-emerald-800 shadow-sm">
+            <div className="mb-4 p-4 bg-gradient-to-r from-emerald-50 to-teal-50 dark:from-emerald-900/20 dark:to-teal-900/20 rounded-xl border border-emerald-200 dark:border-emerald-800 shadow-sm">
                 <div className="flex flex-wrap items-center gap-3 justify-between">
                     <div className="flex items-center gap-3">
                         <Calendar className="text-emerald-600 dark:text-emerald-400" size={20} />
@@ -589,11 +872,64 @@ const PaddyPurchase = () => {
                 </div>
             </div>
 
+            {/* TOP SEASON SUMMARY DASHBOARD */}
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-5">
+                <div className="p-3.5 bg-white dark:bg-slate-800 rounded-xl border dark:border-slate-700 shadow-sm">
+                    <div className="flex items-center justify-between text-xs font-bold text-slate-500 dark:text-slate-400 mb-1">
+                        <span>एकूण खरेदी ({currentSeasonCode || 'सर्व'})</span>
+                        <ShoppingBag size={14} className="text-amber-500" />
+                    </div>
+                    <p className="text-lg font-black text-slate-800 dark:text-white">
+                        {currentStocks.grossBags.toLocaleString()} पोते
+                    </p>
+                    <p className="text-xs font-bold text-emerald-600 dark:text-emerald-400">
+                        {currentStocks.grossWeight.toFixed(2)} Qtl
+                    </p>
+                </div>
+
+                <div className="p-3.5 bg-white dark:bg-slate-800 rounded-xl border dark:border-slate-700 shadow-sm">
+                    <div className="flex items-center justify-between text-xs font-bold text-slate-500 dark:text-slate-400 mb-1">
+                        <span>एकूण सभासद</span>
+                        <Users size={14} className="text-blue-500" />
+                    </div>
+                    <p className="text-lg font-black text-slate-800 dark:text-white">
+                        {(currentStocks.tribalMembers + currentStocks.nonTribalMembers).toLocaleString()}
+                    </p>
+                    <p className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                        आदि: {currentStocks.tribalMembers} | गैर: {currentStocks.nonTribalMembers}
+                    </p>
+                </div>
+
+                <div className="p-3.5 bg-white dark:bg-slate-800 rounded-xl border dark:border-slate-700 shadow-sm">
+                    <div className="flex items-center justify-between text-xs font-bold text-slate-500 dark:text-slate-400 mb-1">
+                        <span>शिल्लक साठा (Net Stock)</span>
+                        <Warehouse size={14} className="text-indigo-500" />
+                    </div>
+                    <p className="text-lg font-black text-indigo-600 dark:text-indigo-400">
+                        {(currentStocks.godown + currentStocks.shed + currentStocks.open).toLocaleString()} पोते
+                    </p>
+                    <p className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 truncate">
+                        गो: {currentStocks.godown} | शे: {currentStocks.shed} | उ: {currentStocks.open}
+                    </p>
+                </div>
+
+                <div className="p-3.5 bg-white dark:bg-slate-800 rounded-xl border dark:border-slate-700 shadow-sm">
+                    <div className="flex items-center justify-between text-xs font-bold text-slate-500 dark:text-slate-400 mb-1">
+                        <span>पोते प्रकार (खरेदी)</span>
+                        <Package size={14} className="text-purple-500" />
+                    </div>
+                    <p className="text-xs font-bold text-slate-700 dark:text-slate-200 mt-1 space-y-0.5">
+                        <span className="block">नवीन: {currentStocks.newBags} | जुने: {currentStocks.oldBags}</span>
+                        <span className="block text-slate-500 dark:text-slate-400">एकदा वापरलेला: {currentStocks.usedOnceBags}</span>
+                    </p>
+                </div>
+            </div>
+
             {/* SEASON CREATION MODAL */}
             {showSeasonModal && (
                 <div className="fixed inset-0 bg-black/50 backdrop-blur-sm flex items-center justify-center z-50 p-4">
-                    <div className="bg-white dark:bg-slate-800 rounded-2xl shadow-2xl max-w-md w-full p-3 border dark:border-slate-700">
-                        <div className="flex justify-between items-center mb-2">
+                    <div className="bg-white dark:bg-slate-800 rounded-2xl shadow-2xl max-w-md w-full p-5 border dark:border-slate-700">
+                        <div className="flex justify-between items-center mb-3">
                             <h3 className="text-xl font-bold text-slate-800 dark:text-white flex items-center gap-2">
                                 <Calendar className="text-emerald-600" />
                                 नवीन हंगाम तयार करा
@@ -628,6 +964,7 @@ const PaddyPurchase = () => {
                                     type="number"
                                     value={newSeasonYear}
                                     onChange={(e) => setNewSeasonYear(e.target.value)}
+                                    onFocus={(e) => e.target.select()}
                                     className="w-full p-3 border dark:border-slate-600 rounded-lg bg-white dark:bg-slate-900 text-slate-900 dark:text-white font-bold focus:ring-2 focus:ring-emerald-500 outline-none"
                                     placeholder="2025"
                                 />
@@ -660,7 +997,7 @@ const PaddyPurchase = () => {
                                 </p>
                             </div>
 
-                            <div className="flex gap-3 pt-4">
+                            <div className="flex gap-3 pt-2">
                                 <button
                                     onClick={() => setShowSeasonModal(false)}
                                     className="flex-1 px-4 py-3 border dark:border-slate-600 rounded-lg font-bold text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 transition"
@@ -692,21 +1029,24 @@ const PaddyPurchase = () => {
                     </div>
 
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                        {/* Inputs Section */}
                         <div className="space-y-4">
                             <div>
                                 <label className="block text-[11px] font-bold text-slate-500 uppercase mb-1 ml-1">आराजी (Area in Hectare)</label>
                                 <input
-                                    type="number" step="0.01" placeholder="आराजी टाका"
-                                    value={calcArea} onChange={(e) => setCalcArea(e.target.value)}
+                                    type="number" step="0.01" placeholder="0"
+                                    value={calcArea}
+                                    onChange={(e) => setCalcArea(e.target.value)}
+                                    onFocus={(e) => e.target.select()}
                                     className="w-full p-3 border dark:border-slate-600 rounded-xl bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-white font-bold text-lg focus:ring-2 focus:ring-blue-500 outline-none"
                                 />
                             </div>
                             <div>
                                 <label className="block text-[11px] font-bold text-slate-500 uppercase mb-1 ml-1">वजन दर (Weight Rate)</label>
                                 <input
-                                    type="number" placeholder="दर टाका"
-                                    value={calcRate} onChange={(e) => setCalcRate(e.target.value)}
+                                    type="number" placeholder="0"
+                                    value={calcRate}
+                                    onChange={(e) => setCalcRate(e.target.value)}
+                                    onFocus={(e) => e.target.select()}
                                     className="w-full p-3 border dark:border-slate-600 rounded-xl bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-white font-bold text-lg focus:ring-2 focus:ring-blue-500 outline-none"
                                 />
                             </div>
@@ -715,15 +1055,16 @@ const PaddyPurchase = () => {
                                 <div className="relative">
                                     <span className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 font-bold">₹</span>
                                     <input
-                                        type="number" placeholder="भाव टाका"
-                                        value={calcPrice} onChange={(e) => setCalcPrice(e.target.value)}
+                                        type="number" placeholder="0"
+                                        value={calcPrice}
+                                        onChange={(e) => setCalcPrice(e.target.value)}
+                                        onFocus={(e) => e.target.select()}
                                         className="w-full p-3 pl-8 border dark:border-slate-600 rounded-xl bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-white font-bold text-lg focus:ring-2 focus:ring-blue-500 outline-none"
                                     />
                                 </div>
                             </div>
                         </div>
 
-                        {/* Results Section */}
                         <div className="bg-gradient-to-br from-blue-50 to-indigo-50 dark:from-slate-900 dark:to-blue-950 p-3 rounded-2xl border border-blue-100 dark:border-blue-900 flex flex-col justify-center gap-3 shadow-inner">
                             <div className="text-center">
                                 <span className="text-xs text-blue-600 dark:text-blue-300 font-bold uppercase tracking-wider">एकूण वजन (Total Weight)</span>
@@ -735,7 +1076,7 @@ const PaddyPurchase = () => {
                             <div className="h-px bg-blue-200 dark:bg-blue-800 w-1/2 mx-auto"></div>
 
                             <div className="text-center">
-                                <span className="text-xs text-blue-600 dark:text-blue-300 font-bold uppercase tracking-wider">अपेक्षित पोते (Expected Bags)</span>
+                                <span className="text-xs text-blue-600 dark:text-blue-300 font-bold uppercase tracking-wider">अपेक्षित पोते ({bagWeightQtl.toFixed(2)} Qtl/Bag)</span>
                                 <p className={`text-3xl font-black transition-all duration-300 ${calculatedStats.hasInput ? 'text-blue-800 dark:text-white scale-100' : 'text-slate-300 dark:text-slate-700 opacity-30'}`}>
                                     {calculatedStats.bags} <span className="text-sm font-normal">Bags</span>
                                 </p>
@@ -758,35 +1099,35 @@ const PaddyPurchase = () => {
             {/* Settings Panel */}
             {showSettings && (
                 <div className="mb-6 p-5 bg-white dark:bg-slate-800 rounded-2xl shadow-xl border border-slate-200 dark:border-slate-700 animate-fade-in">
-                    <div className="flex justify-between items-center mb-2">
+                    <div className="flex justify-between items-center mb-4">
                         <h3 className="font-bold text-slate-800 dark:text-white flex items-center gap-2">
-                            <Archive size={18} className="text-amber-600" /> Storage Capacity Configuration (साठवणूक क्षमता)
+                            <Archive size={18} className="text-amber-600" /> धान खरेदी आणि साठवणूक सेटिंग्ज (Paddy Settings)
                         </h3>
                         <button onClick={() => setShowSettings(false)} className="text-slate-400 hover:text-red-500 transition">
                             <X size={20} />
                         </button>
                     </div>
 
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3 mb-4">
                         {/* Godown Setting */}
                         <div className="p-4 bg-blue-50 dark:bg-blue-900/10 rounded-xl border border-blue-100 dark:border-blue-900">
                             <label className="block text-sm font-bold text-blue-800 dark:text-blue-300 mb-2 flex items-center gap-2">
                                 <Archive size={16} /> Max Godown Capacity (Bags)
                             </label>
-                            <div className="flex items-center gap-2">
-                                {isEditingCapacities ? (
-                                    <input
-                                        type="number" value={tempGodownCap}
-                                        onChange={(e) => setTempGodownCap(e.target.value === '' ? '' : Number(e.target.value))}
-                                        placeholder="Enter Capacity"
-                                        className="flex-1 p-2 border border-blue-500 rounded-lg bg-white dark:bg-slate-900 text-slate-900 dark:text-white font-bold"
-                                    />
-                                ) : (
-                                    <div className="flex-1 p-2 border dark:border-slate-700 rounded-lg bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-bold">
-                                        {godownCapacity} Bags
-                                    </div>
-                                )}
-                            </div>
+                            {isEditingCapacities ? (
+                                <input
+                                    type="number"
+                                    value={tempGodownCap === '' || tempGodownCap === 0 ? '' : tempGodownCap}
+                                    onChange={(e) => setTempGodownCap(e.target.value === '' ? '' : Number(e.target.value))}
+                                    onFocus={(e) => e.target.select()}
+                                    placeholder="0"
+                                    className="w-full p-2 border border-blue-500 rounded-lg bg-white dark:bg-slate-900 text-slate-900 dark:text-white font-bold"
+                                />
+                            ) : (
+                                <div className="w-full p-2 border dark:border-slate-700 rounded-lg bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-bold">
+                                    {godownCapacity} Bags
+                                </div>
+                            )}
                             <div className="mt-2 text-[10px] text-slate-500 uppercase font-bold flex justify-between">
                                 <span>Stock: {currentStocks.godown}</span>
                                 <span className="text-green-600">Free: {Math.max(0, (isEditingCapacities ? (Number(tempGodownCap) || 0) : godownCapacity) - currentStocks.godown)}</span>
@@ -798,36 +1139,98 @@ const PaddyPurchase = () => {
                             <label className="block text-sm font-bold text-purple-800 dark:text-purple-300 mb-2 flex items-center gap-2">
                                 <Warehouse size={16} /> Max Shed Capacity (Bags)
                             </label>
-                            <div className="flex items-center gap-2">
-                                {isEditingCapacities ? (
-                                    <input
-                                        type="number" value={tempShedCap}
-                                        onChange={(e) => setTempShedCap(e.target.value === '' ? '' : Number(e.target.value))}
-                                        placeholder="Enter Capacity"
-                                        className="flex-1 p-2 border border-purple-500 rounded-lg bg-white dark:bg-slate-900 text-slate-900 dark:text-white font-bold"
-                                    />
-                                ) : (
-                                    <div className="flex-1 p-2 border dark:border-slate-700 rounded-lg bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-bold">
-                                        {shedCapacity} Bags
-                                    </div>
-                                )}
-                            </div>
+                            {isEditingCapacities ? (
+                                <input
+                                    type="number"
+                                    value={tempShedCap === '' || tempShedCap === 0 ? '' : tempShedCap}
+                                    onChange={(e) => setTempShedCap(e.target.value === '' ? '' : Number(e.target.value))}
+                                    onFocus={(e) => e.target.select()}
+                                    placeholder="0"
+                                    className="w-full p-2 border border-purple-500 rounded-lg bg-white dark:bg-slate-900 text-slate-900 dark:text-white font-bold"
+                                />
+                            ) : (
+                                <div className="w-full p-2 border dark:border-slate-700 rounded-lg bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-bold">
+                                    {shedCapacity} Bags
+                                </div>
+                            )}
                             <div className="mt-2 text-[10px] text-slate-500 uppercase font-bold flex justify-between">
                                 <span>Stock: {currentStocks.shed}</span>
                                 <span className="text-green-600">Free: {Math.max(0, (isEditingCapacities ? (Number(tempShedCap) || 0) : shedCapacity) - currentStocks.shed)}</span>
                             </div>
                         </div>
+
+                        {/* Bag Weight & Center Name */}
+                        <div className="p-4 bg-amber-50 dark:bg-amber-900/10 rounded-xl border border-amber-100 dark:border-amber-900">
+                            <label className="block text-sm font-bold text-amber-800 dark:text-amber-300 mb-2">
+                                १ पोत्याचे वजन (Qtl per Bag)
+                            </label>
+                            {isEditingCapacities ? (
+                                <input
+                                    type="number" step="0.01"
+                                    value={tempBagWeight === '' || tempBagWeight === 0 ? '' : tempBagWeight}
+                                    onChange={(e) => setTempBagWeight(e.target.value === '' ? '' : Number(e.target.value))}
+                                    onFocus={(e) => e.target.select()}
+                                    placeholder="0.40"
+                                    className="w-full p-2 border border-amber-500 rounded-lg bg-white dark:bg-slate-900 text-slate-900 dark:text-white font-bold"
+                                />
+                            ) : (
+                                <div className="w-full p-2 border dark:border-slate-700 rounded-lg bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-bold">
+                                    {bagWeightQtl.toFixed(2)} Qtl ({Math.round(bagWeightQtl * 100)} Kg)
+                                </div>
+                            )}
+                        </div>
+
+                        {/* Default Center & Share Config */}
+                        <div className="p-4 bg-emerald-50 dark:bg-emerald-900/10 rounded-xl border border-emerald-100 dark:border-emerald-900 space-y-2">
+                            <div>
+                                <label className="block text-xs font-bold text-emerald-800 dark:text-emerald-300 mb-1">
+                                    डीफॉल्ट खरेदी केंद्र & शेअर शीर्षक
+                                </label>
+                                {isEditingCapacities ? (
+                                    <div className="space-y-2">
+                                        <input
+                                            type="text"
+                                            value={tempDefaultCenter}
+                                            onChange={(e) => setTempDefaultCenter(e.target.value)}
+                                            placeholder="केंद्राचे नाव"
+                                            className="w-full p-2 border border-emerald-500 rounded-lg bg-white dark:bg-slate-900 text-slate-900 dark:text-white text-sm font-bold"
+                                        />
+                                        <input
+                                            type="text"
+                                            value={tempShareHeader}
+                                            onChange={(e) => setTempShareHeader(e.target.value)}
+                                            placeholder="शेअर मेसेज शीर्षक"
+                                            className="w-full p-2 border border-emerald-500 rounded-lg bg-white dark:bg-slate-900 text-slate-900 dark:text-white text-sm font-mono"
+                                        />
+                                        <select
+                                            value={tempDefaultShareMode}
+                                            onChange={(e) => setTempDefaultShareMode(e.target.value as 'cumulative' | 'daily')}
+                                            className="w-full p-2 border border-emerald-500 rounded-lg bg-white dark:bg-slate-900 text-slate-900 dark:text-white text-xs font-bold"
+                                        >
+                                            <option value="cumulative">डीफॉल्ट शेअर: एकूण संचित (Cumulative)</option>
+                                            <option value="daily">डीफॉल्ट शेअर: फक्त आजची (Daily Only)</option>
+                                        </select>
+                                    </div>
+                                ) : (
+                                    <div className="text-xs font-bold text-slate-700 dark:text-slate-300 space-y-1">
+                                        <div>केंद्र: {defaultCenterName}</div>
+                                        <div>शीर्षक: <span className="font-mono">{shareHeader}</span></div>
+                                        <div>मोड: {defaultShareMode === 'cumulative' ? 'एकूण संचित (Cumulative)' : 'फक्त आजची (Daily)'}</div>
+                                    </div>
+                                )}
+                            </div>
+                        </div>
                     </div>
 
-                    <div className="mt-6 flex justify-end gap-3">
+                    <div className="flex justify-end gap-3">
                         {isEditingCapacities ? (
                             <>
                                 <button onClick={() => setIsEditingCapacities(false)} className="px-4 py-2 text-sm text-slate-500 font-bold hover:bg-slate-100 dark:hover:bg-slate-700 rounded-lg transition">Cancel</button>
-                                <button onClick={handleSaveCapacities} className="px-6 py-2 bg-blue-600 text-white font-bold rounded-lg hover:bg-blue-700 shadow-md transition">Save Capacities</button>
+                                <button onClick={handleSaveCapacities} className="px-6 py-2 bg-blue-600 text-white font-bold rounded-lg hover:bg-blue-700 shadow-md transition">Save Settings</button>
                             </>
                         ) : (
-                            <button onClick={() => { setTempGodownCap(godownCapacity); setTempShedCap(shedCapacity); setIsEditingCapacities(true); }} className="px-6 py-2 bg-slate-800 dark:bg-blue-600 text-white font-bold rounded-lg hover:bg-slate-700 dark:hover:bg-blue-700 transition flex items-center gap-2">
-                                <Edit size={16} /> Edit Capacities
+                            <button onClick={openEditSettings} className="px-6 py-2 bg-slate-800 dark:bg-blue-600 text-white font-bold rounded-lg hover:bg-slate-700 dark:hover:bg-blue-700 transition flex items-center gap-2">
+                                <Edit size={16} /> Edit Settings
                             </button>
                         )}
                     </div>
@@ -835,7 +1238,7 @@ const PaddyPurchase = () => {
             )}
 
             {/* Input Form */}
-            <div className="bg-white dark:bg-slate-800 p-3 rounded-xl shadow-sm border dark:border-slate-700 mb-2">
+            <div className="bg-white dark:bg-slate-800 p-4 rounded-xl shadow-sm border dark:border-slate-700 mb-6">
                 <div className="flex justify-between items-center mb-4 pb-2 border-b dark:border-slate-700">
                     <h3 className="font-bold text-lg text-slate-700 dark:text-white">
                         {editingId ? "Edit Record (माहिती बदला)" : "New Entry (नवीन नोंद)"}
@@ -847,216 +1250,245 @@ const PaddyPurchase = () => {
                     )}
                 </div>
 
-                <form onSubmit={handleSubmit} className="space-y-6">
+                <form onSubmit={handleSubmit} className="space-y-5">
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                         <div>
                             <label className="block text-sm font-medium mb-1 text-slate-700 dark:text-slate-300">खरेदी केंद्राचे नाव</label>
-                            <input type="text" required value={centerName} onChange={e => setCenterName(e.target.value)} className="w-full p-2 border dark:border-slate-600 rounded bg-white dark:bg-slate-700 text-slate-900 dark:text-white" />
+                            <input
+                                type="text"
+                                required
+                                list="paddy-centers-list"
+                                value={centerName}
+                                onChange={e => setCenterName(e.target.value)}
+                                className="w-full p-2.5 border dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-900 dark:text-white font-bold outline-none focus:ring-2 focus:ring-blue-500"
+                            />
+                            <datalist id="paddy-centers-list">
+                                {uniqueCenters.map(c => <option key={c} value={c} />)}
+                            </datalist>
+                            {uniqueCenters.length > 1 && (
+                                <div className="flex flex-wrap gap-1 mt-1.5">
+                                    {uniqueCenters.map(c => (
+                                        <button
+                                            key={c}
+                                            type="button"
+                                            onClick={() => setCenterName(c)}
+                                            className={`text-[11px] px-2 py-0.5 rounded border transition ${centerName === c ? 'bg-blue-100 border-blue-400 text-blue-800 font-bold' : 'bg-slate-50 border-slate-200 text-slate-600'}`}
+                                        >
+                                            {c}
+                                        </button>
+                                    ))}
+                                </div>
+                            )}
                         </div>
                         <div>
                             <label className="block text-sm font-medium mb-1 text-slate-700 dark:text-slate-300">दिनांक</label>
-                            <input type="date" required value={date} onChange={e => setDate(e.target.value)} className="w-full p-2 border dark:border-slate-600 rounded bg-white dark:bg-slate-700 text-slate-900 dark:text-white" />
+                            <input
+                                type="date"
+                                required
+                                value={date}
+                                onChange={e => setDate(e.target.value)}
+                                className="w-full p-2.5 border dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-900 dark:text-white font-bold outline-none focus:ring-2 focus:ring-blue-500 [color-scheme:light] dark:[color-scheme:dark]"
+                            />
                         </div>
                     </div>
 
+                    {/* Members Input */}
                     <div className="p-4 bg-slate-50 dark:bg-slate-900 rounded-lg border dark:border-slate-700">
                         <h4 className="text-sm font-bold text-slate-500 dark:text-slate-400 uppercase mb-3">Members (सभासद)</h4>
                         <div className="grid grid-cols-3 gap-4">
                             <div>
                                 <label className="block text-xs font-bold mb-1 text-slate-600 dark:text-slate-400">आदि सभा (Tribal)</label>
-                                <input type="number" min="0" placeholder="0" value={tribalMembers || ''} onChange={e => setTribalMembers(Number(e.target.value))} className="w-full p-2 border dark:border-slate-600 rounded bg-white dark:bg-slate-800 text-slate-900 dark:text-white" />
+                                <input
+                                    type="number" min="0" placeholder="0"
+                                    value={tribalMembers === '' || tribalMembers === 0 ? '' : tribalMembers}
+                                    onChange={e => setTribalMembers(e.target.value === '' ? '' : Number(e.target.value))}
+                                    onFocus={e => e.target.select()}
+                                    className="w-full p-2.5 border dark:border-slate-600 rounded-lg bg-white dark:bg-slate-800 text-slate-900 dark:text-white font-bold outline-none focus:ring-2 focus:ring-blue-500"
+                                />
                             </div>
                             <div>
                                 <label className="block text-xs font-bold mb-1 text-slate-600 dark:text-slate-400">गैर सभा (Non-Tribal)</label>
-                                <input type="number" min="0" placeholder="0" value={nonTribalMembers || ''} onChange={e => setNonTribalMembers(Number(e.target.value))} className="w-full p-2 border dark:border-slate-600 rounded bg-white dark:bg-slate-800 text-slate-900 dark:text-white" />
+                                <input
+                                    type="number" min="0" placeholder="0"
+                                    value={nonTribalMembers === '' || nonTribalMembers === 0 ? '' : nonTribalMembers}
+                                    onChange={e => setNonTribalMembers(e.target.value === '' ? '' : Number(e.target.value))}
+                                    onFocus={e => e.target.select()}
+                                    className="w-full p-2.5 border dark:border-slate-600 rounded-lg bg-white dark:bg-slate-800 text-slate-900 dark:text-white font-bold outline-none focus:ring-2 focus:ring-blue-500"
+                                />
                             </div>
                             <div>
                                 <label className="block text-xs font-bold mb-1 text-slate-600 dark:text-slate-400">एकूण सभा (Total)</label>
-                                <div className="w-full p-2 bg-slate-200 dark:bg-slate-700 rounded font-bold text-center text-slate-800 dark:text-white">{formTotalMembers}</div>
+                                <div className="w-full p-2.5 bg-slate-200 dark:bg-slate-700 rounded-lg font-bold text-center text-slate-800 dark:text-white">{formTotalMembers}</div>
                             </div>
                         </div>
                     </div>
 
+                    {/* Bag Details */}
                     <div className="p-4 bg-amber-50 dark:bg-amber-900/20 rounded-lg border border-amber-200 dark:border-amber-800">
                         <div className="flex justify-between items-center mb-3 text-sm font-bold text-amber-800 dark:text-amber-400 uppercase">
                             <h4>Bag Details (पोते तपशील)</h4>
-                            <span className="text-[10px] bg-amber-200 dark:bg-amber-800 px-2 py-0.5 rounded font-bold">1 Bag = 0.40 Qtl</span>
+                            <span className="text-[11px] bg-amber-200 dark:bg-amber-800 px-2.5 py-0.5 rounded-full font-bold">
+                                1 Bag = {bagWeightQtl.toFixed(2)} Qtl
+                            </span>
                         </div>
 
                         <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-4">
-                            {/* New Bags */}
-                            <div className="flex flex-col gap-1">
-                                <div className="flex justify-between items-center">
-                                    <label className="block text-xs font-bold text-slate-600">नविन पोते (New)</label>
-                                    <button type="button" onClick={() => setIsNewLocked(!isNewLocked)} className={`p-1 rounded transition ${isNewLocked ? 'text-red-600 bg-red-100' : 'text-blue-600 bg-blue-100'}`}>
-                                        {isNewLocked ? <Lock size={14} /> : <Unlock size={14} />}
-                                    </button>
-                                </div>
-                                <div className="flex gap-4">
-                                    <div className="flex-1">
-                                        <input
-                                            type="number" min="0" placeholder="Bags"
-                                            readOnly={isNewLocked}
-                                            value={newBags}
-                                            onChange={e => {
-                                                const v = e.target.value === '' ? '' : Number(e.target.value);
-                                                setNewBags(v);
-                                                if (!isNewLocked) setNewWeight(v === '' ? 0 : v * 0.40);
-                                            }}
-                                            className={`w-full p-2 border dark:border-slate-600 rounded transition ${isNewLocked ? 'bg-slate-200 dark:bg-slate-700 cursor-not-allowed opacity-75' : 'bg-white dark:bg-slate-800'}`}
-                                        />
+                            {bagRowsConfig.map((row) => (
+                                <div key={row.key} className="flex flex-col gap-1">
+                                    <div className="flex justify-between items-center">
+                                        <label className="block text-xs font-bold text-slate-600 dark:text-slate-300">{row.label}</label>
+                                        <button
+                                            type="button"
+                                            onClick={row.toggleLock}
+                                            title={row.isLocked ? "अनलॉक करून आकडे टाका" : "लॉक करा (बंद ठेवा)"}
+                                            className={`px-2 py-0.5 rounded text-[10px] font-bold flex items-center gap-1 transition ${
+                                                row.isLocked
+                                                    ? 'text-red-700 bg-red-100 dark:bg-red-900/40 dark:text-red-300'
+                                                    : 'text-blue-700 bg-blue-100 dark:bg-blue-900/40 dark:text-blue-300'
+                                            }`}
+                                        >
+                                            {row.isLocked ? <><Lock size={12} /> लॉक (बंद)</> : <><Unlock size={12} /> चालू (Auto)</>}
+                                        </button>
                                     </div>
-                                    <div className="flex-1">
-                                        <input
-                                            type="number" step="0.01" placeholder="Weight"
-                                            readOnly={isNewLocked}
-                                            value={newWeight}
-                                            onChange={e => setNewWeight(e.target.value === '' ? '' : Number(e.target.value))}
-                                            className={`w-full p-2 border dark:border-slate-600 rounded transition ${isNewLocked ? 'bg-slate-200 dark:bg-slate-700 cursor-not-allowed opacity-75' : 'bg-white dark:bg-slate-800'}`}
-                                        />
-                                    </div>
-                                </div>
-                            </div>
-
-                            {/* Old Bags */}
-                            <div className="flex flex-col gap-1">
-                                <div className="flex justify-between items-center">
-                                    <label className="block text-xs font-bold text-slate-600">जुने पोते (Old)</label>
-                                    <button type="button" onClick={() => setIsOldLocked(!isOldLocked)} className={`p-1 rounded transition ${isOldLocked ? 'text-red-600 bg-red-100' : 'text-blue-600 bg-blue-100'}`}>
-                                        {isOldLocked ? <Lock size={14} /> : <Unlock size={14} />}
-                                    </button>
-                                </div>
-                                <div className="flex gap-4">
-                                    <div className="flex-1">
-                                        <input
-                                            type="number" min="0" placeholder="Bags"
-                                            readOnly={isOldLocked}
-                                            value={oldBags}
-                                            onChange={e => {
-                                                const v = e.target.value === '' ? '' : Number(e.target.value);
-                                                setOldBags(v);
-                                                if (!isOldLocked) setOldWeight(v === '' ? 0 : v * 0.40);
-                                            }}
-                                            className={`w-full p-2 border dark:border-slate-600 rounded transition ${isOldLocked ? 'bg-slate-200 dark:bg-slate-700 cursor-not-allowed opacity-75' : 'bg-white dark:bg-slate-800'}`}
-                                        />
-                                    </div>
-                                    <div className="flex-1">
-                                        <input
-                                            type="number" step="0.01" placeholder="Weight"
-                                            readOnly={isOldLocked}
-                                            value={oldWeight}
-                                            onChange={e => setOldWeight(e.target.value === '' ? '' : Number(e.target.value))}
-                                            className={`w-full p-2 border dark:border-slate-600 rounded transition ${isOldLocked ? 'bg-slate-200 dark:bg-slate-700 cursor-not-allowed opacity-75' : 'bg-white dark:bg-slate-800'}`}
-                                        />
+                                    <div className="flex gap-3">
+                                        <div className="flex-1">
+                                            <input
+                                                type="number" min="0" placeholder="0 (पोते)"
+                                                readOnly={row.isLocked}
+                                                value={row.bags === '' || row.bags === 0 ? '' : row.bags}
+                                                onChange={e => {
+                                                    const valStr = e.target.value;
+                                                    const v = valStr === '' ? '' : Number(valStr);
+                                                    row.setBags(v);
+                                                    if (!row.isLocked) {
+                                                        row.setWeight(v === '' || v === 0 ? '' : Number((v * bagWeightQtl).toFixed(2)));
+                                                    }
+                                                }}
+                                                onFocus={e => !row.isLocked && e.target.select()}
+                                                className={`w-full p-2.5 border dark:border-slate-600 rounded-lg font-bold outline-none transition ${
+                                                    row.isLocked
+                                                        ? 'bg-slate-200 dark:bg-slate-700 cursor-not-allowed opacity-70 text-slate-500'
+                                                        : 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:ring-2 focus:ring-amber-500'
+                                                }`}
+                                            />
+                                        </div>
+                                        <div className="flex-1">
+                                            <input
+                                                type="number" step="0.01" min="0" placeholder="0.00 (वजन)"
+                                                readOnly={row.isLocked}
+                                                value={row.weight === '' || row.weight === 0 ? '' : row.weight}
+                                                onChange={e => row.setWeight(e.target.value === '' ? '' : Number(e.target.value))}
+                                                onFocus={e => !row.isLocked && e.target.select()}
+                                                className={`w-full p-2.5 border dark:border-slate-600 rounded-lg font-bold outline-none transition ${
+                                                    row.isLocked
+                                                        ? 'bg-slate-200 dark:bg-slate-700 cursor-not-allowed opacity-70 text-slate-500'
+                                                        : 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:ring-2 focus:ring-amber-500'
+                                                }`}
+                                            />
+                                        </div>
                                     </div>
                                 </div>
-                            </div>
-
-                            {/* Used Once Bags */}
-                            <div className="flex flex-col gap-1">
-                                <div className="flex justify-between items-center">
-                                    <label className="block text-xs font-bold text-slate-600">एकदा वापरलेला (Used Once)</label>
-                                    <button type="button" onClick={() => setIsUsedOnceLocked(!isUsedOnceLocked)} className={`p-1 rounded transition ${isUsedOnceLocked ? 'text-red-600 bg-red-100' : 'text-blue-600 bg-blue-100'}`}>
-                                        {isUsedOnceLocked ? <Lock size={14} /> : <Unlock size={14} />}
-                                    </button>
-                                </div>
-                                <div className="flex gap-4">
-                                    <div className="flex-1">
-                                        <input
-                                            type="number" min="0" placeholder="Bags"
-                                            readOnly={isUsedOnceLocked}
-                                            value={usedOnceBags}
-                                            onChange={e => {
-                                                const v = e.target.value === '' ? '' : Number(e.target.value);
-                                                setUsedOnceBags(v);
-                                                if (!isUsedOnceLocked) setUsedOnceWeight(v === '' ? 0 : v * 0.40);
-                                            }}
-                                            className={`w-full p-2 border dark:border-slate-600 rounded transition ${isUsedOnceLocked ? 'bg-slate-200 dark:bg-slate-700 cursor-not-allowed opacity-75' : 'bg-white dark:bg-slate-800'}`}
-                                        />
-                                    </div>
-                                    <div className="flex-1">
-                                        <input
-                                            type="number" step="0.01" placeholder="Weight"
-                                            readOnly={isUsedOnceLocked}
-                                            value={usedOnceWeight}
-                                            onChange={e => setUsedOnceWeight(e.target.value === '' ? '' : Number(e.target.value))}
-                                            className={`w-full p-2 border dark:border-slate-600 rounded transition ${isUsedOnceLocked ? 'bg-slate-200 dark:bg-slate-700 cursor-not-allowed opacity-75' : 'bg-white dark:bg-slate-800'}`}
-                                        />
-                                    </div>
-                                </div>
-                            </div>
+                            ))}
 
                             <div className="flex flex-col justify-end">
-                                <div className="flex gap-4 bg-amber-100 dark:bg-amber-900/40 p-2 rounded-lg items-center font-bold">
-                                    <div className="flex-1"><label className="block text-xs text-amber-800">Total Bags: {formTotalBags}</label></div>
-                                    <div className="flex-1 text-right"><label className="block text-xs text-amber-800">Total Qtl: {formTotalWeight.toFixed(2)}</label></div>
+                                <div className="flex gap-4 bg-amber-100 dark:bg-amber-900/40 p-3 rounded-lg items-center font-bold border border-amber-200 dark:border-amber-800">
+                                    <div className="flex-1 text-xs sm:text-sm text-amber-900 dark:text-amber-300">एकूण पोते: {formTotalBags}</div>
+                                    <div className="flex-1 text-right text-xs sm:text-sm text-amber-900 dark:text-amber-300">एकूण वजन: {formTotalWeight.toFixed(2)} Qtl</div>
                                 </div>
                             </div>
                         </div>
                     </div>
 
-                    <div className="p-4 bg-indigo-50 dark:bg-indigo-900/20 rounded-lg border border-indigo-200">
+                    {/* Storage Allocation with Today's Addition */}
+                    <div className="p-4 bg-indigo-50 dark:bg-indigo-900/20 rounded-lg border border-indigo-200 dark:border-indigo-800">
                         <h4 className="text-sm font-bold text-indigo-800 dark:text-indigo-400 uppercase mb-3 flex items-center gap-2">
                             <Archive size={16} /> Storage Allocation (साठवणूक विभागणी)
                         </h4>
                         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                            <div>
-                                <label className="block text-[10px] font-bold text-slate-600 mb-1 uppercase tracking-tight">गोदामात खरेदी (Godown)</label>
-                                <div className="flex gap-1">
-                                    <div className="flex-1 bg-slate-100 dark:bg-slate-700 p-2 rounded text-center text-sm font-bold text-blue-600">{currentStocks.godown + godownBags} <span className="text-[9px] font-normal block text-slate-500">Total Bags</span></div>
-                                    <div className="flex-1 bg-slate-100 dark:bg-slate-700 p-2 rounded text-center text-sm font-bold text-blue-600">{(currentStocks.godownWeight + godownWeight).toFixed(2)} <span className="text-[9px] font-normal block text-slate-500">Total Qtl</span></div>
+                            {[
+                                { label: 'गोदामात खरेदी (Godown)', cumBags: currentStocks.godown + godownBags, cumW: currentStocks.godownWeight + godownWeight, todayB: godownBags, todayW: godownWeight, color: 'text-blue-600 dark:text-blue-400' },
+                                { label: 'शेडमध्ये खरेदी (Shed)', cumBags: currentStocks.shed + shedBags, cumW: currentStocks.shedWeight + shedWeight, todayB: shedBags, todayW: shedWeight, color: 'text-purple-600 dark:text-purple-400' },
+                                { label: 'उघड्यावर खरेदी (Open)', cumBags: (currentStocks.open || 0) + openBags, cumW: (currentStocks.openWeight || 0) + openWeight, todayB: openBags, todayW: openWeight, color: 'text-amber-600 dark:text-amber-400' },
+                            ].map(st => (
+                                <div key={st.label}>
+                                    <div className="flex justify-between items-center mb-1">
+                                        <label className="block text-[10px] font-bold text-slate-600 dark:text-slate-300 uppercase tracking-tight">{st.label}</label>
+                                        {st.todayB > 0 && (
+                                            <span className="text-[10px] font-bold text-emerald-700 dark:text-emerald-300 bg-emerald-100 dark:bg-emerald-900/40 px-1.5 py-0.5 rounded">
+                                                आज: +{st.todayB} ({st.todayW.toFixed(2)} Qtl)
+                                            </span>
+                                        )}
+                                    </div>
+                                    <div className="flex gap-1.5">
+                                        <div className={`flex-1 bg-white dark:bg-slate-800 p-2 rounded border dark:border-slate-700 text-center text-sm font-bold ${st.color}`}>
+                                            {st.cumBags} <span className="text-[9px] font-normal block text-slate-500">Total Bags</span>
+                                        </div>
+                                        <div className={`flex-1 bg-white dark:bg-slate-800 p-2 rounded border dark:border-slate-700 text-center text-sm font-bold ${st.color}`}>
+                                            {st.cumW.toFixed(2)} <span className="text-[9px] font-normal block text-slate-500">Total Qtl</span>
+                                        </div>
+                                    </div>
                                 </div>
-                            </div>
-                            <div>
-                                <label className="block text-[10px] font-bold text-slate-600 mb-1 uppercase tracking-tight">शेडमध्ये खरेदी (Shed)</label>
-                                <div className="flex gap-1">
-                                    <div className="flex-1 bg-slate-100 dark:bg-slate-700 p-2 rounded text-center text-sm font-bold text-purple-600">{currentStocks.shed + shedBags} <span className="text-[9px] font-normal block text-slate-500">Total Bags</span></div>
-                                    <div className="flex-1 bg-slate-100 dark:bg-slate-700 p-2 rounded text-center text-sm font-bold text-purple-600">{(currentStocks.shedWeight + shedWeight).toFixed(2)} <span className="text-[9px] font-normal block text-slate-500">Total Qtl</span></div>
-                                </div>
-                            </div>
-                            <div>
-                                <label className="block text-[10px] font-bold text-slate-600 mb-1 uppercase tracking-tight">उघड्यावर खरेदी (Open)</label>
-                                <div className="flex gap-1">
-                                    <div className="flex-1 bg-slate-100 dark:bg-slate-700 p-2 rounded text-center text-sm font-bold text-amber-600">{(currentStocks.open || 0) + openBags} <span className="text-[9px] font-normal block text-slate-500">Total Bags</span></div>
-                                    <div className="flex-1 bg-slate-100 dark:bg-slate-700 p-2 rounded text-center text-sm font-bold text-amber-600">{((currentStocks.openWeight || 0) + openWeight).toFixed(2)} <span className="text-[9px] font-normal block text-slate-500">Total Qtl</span></div>
-                                </div>
-                            </div>
+                            ))}
                         </div>
                     </div>
 
+                    {/* Custom Remarks / Note Field */}
+                    <div>
+                        <label className="block text-sm font-medium mb-1 text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
+                            <MessageSquare size={15} className="text-slate-400" /> विशेष टीप / शेरा (Remarks - शेअर मेसेजमध्ये जोडण्यासाठी ऐच्छिक)
+                        </label>
+                        <input
+                            type="text"
+                            value={remarks}
+                            onChange={e => setRemarks(e.target.value)}
+                            placeholder="उदा. उद्या बारदाना वाटप होईल / गाडी क्र..."
+                            className="w-full p-2.5 border dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-900 dark:text-white text-sm outline-none focus:ring-2 focus:ring-blue-500"
+                        />
+                    </div>
+
                     <button type="submit" className="w-full bg-blue-600 text-white py-3 rounded-lg font-bold hover:bg-blue-700 transition flex items-center justify-center gap-2 shadow-lg">
-                        <Save size={20} /> {editingId ? "Update Record" : "Save Record"}
+                        <Save size={20} /> {editingId ? "Update Record (बदल सेव्ह करा)" : "Save Record (नोंद सेव्ह करा)"}
                     </button>
                 </form>
-            </div >
+            </div>
 
+            {/* RECENT RECORDS + FILTERS + EXPORT */}
             <div className="space-y-4">
-                <div className="flex flex-wrap justify-between items-center border-b dark:border-slate-700 pb-2 gap-2">
-                    <h3 className="text-xl font-bold text-slate-800 dark:text-white">Recent Records</h3>
-                    <div className="flex items-center gap-2">
-                        {/* Download Buttons */}
+                <div className="flex flex-wrap justify-between items-center border-b dark:border-slate-700 pb-3 gap-2">
+                    <div>
+                        <h3 className="text-xl font-bold text-slate-800 dark:text-white">Recent Records (अलीकडील नोंदी)</h3>
+                        <p className="text-xs text-slate-500">एकूण नोंदी: {filteredPurchases.length}</p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
                         <button
-                            onClick={() => handleDownloadRecordsImage('jpeg')}
+                            onClick={handleExportExcel}
+                            className="px-3 py-1.5 bg-emerald-600 text-white rounded-lg hover:bg-emerald-700 text-xs md:text-sm font-medium flex items-center gap-1 transition shadow-sm"
+                            title="Excel मध्ये डाउनलोड करा"
+                        >
+                            <FileSpreadsheet size={16} /> Excel
+                        </button>
+                        <button
+                            onClick={() => captureElementAsImage(recentRecordsRef.current, 'Paddy_Purchase_Records', 'jpeg')}
                             className="px-3 py-1.5 bg-blue-600 text-white rounded-lg hover:bg-blue-700 text-xs md:text-sm font-medium flex items-center gap-1 transition shadow-sm"
-                            title="Download as JPG"
+                            title="Download Top 10 as JPG"
                         >
                             <Download size={16} /> JPG
                         </button>
                         <button
-                            onClick={() => handleDownloadRecordsImage('png')}
-                            className="px-3 py-1.5 bg-green-600 text-white rounded-lg hover:bg-green-700 text-xs md:text-sm font-medium flex items-center gap-1 transition shadow-sm"
-                            title="Download as PNG"
+                            onClick={() => captureElementAsImage(recentRecordsRef.current, 'Paddy_Purchase_Records', 'png')}
+                            className="px-3 py-1.5 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 text-xs md:text-sm font-medium flex items-center gap-1 transition shadow-sm"
+                            title="Download Top 10 as PNG"
                         >
                             <Download size={16} /> PNG
                         </button>
-                        {/* Season Filter */}
+
                         {paddySeasons.length > 0 && (
-                            <div className="flex items-center gap-2">
+                            <div className="flex items-center gap-1.5">
                                 <Filter size={16} className="text-slate-500" />
                                 <select
                                     value={seasonFilter}
                                     onChange={(e) => setSeasonFilter(e.target.value)}
-                                    className="px-3 py-1 border dark:border-slate-600 rounded-lg bg-white dark:bg-slate-800 text-slate-900 dark:text-white text-sm font-bold focus:ring-2 focus:ring-blue-500 outline-none"
+                                    className="px-3 py-1.5 border dark:border-slate-600 rounded-lg bg-white dark:bg-slate-800 text-slate-900 dark:text-white text-xs sm:text-sm font-bold focus:ring-2 focus:ring-blue-500 outline-none"
                                 >
                                     <option value="all">सर्व हंगाम (All Seasons)</option>
                                     {paddySeasons.map(s => (
@@ -1069,238 +1501,438 @@ const PaddyPurchase = () => {
                         )}
                     </div>
                 </div>
-                {filteredPurchases.length === 0 ? <p className="text-slate-500 text-center py-8">No records found.</p> : [...filteredPurchases].sort((a, b) => b.timestamp - a.timestamp).slice(0, 50).map(record => {
-                    // Dynamic Calculation Context for this record
-                    const relevantRecords = filteredPurchases.filter(r => r.season === record.season && r.timestamp <= record.timestamp);
 
+                {/* Search & Date Range Filter Bar */}
+                <div className="grid grid-cols-1 sm:grid-cols-4 gap-2 bg-white dark:bg-slate-800 p-3 rounded-xl border dark:border-slate-700 shadow-sm">
+                    <div className="sm:col-span-2 relative">
+                        <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                        <input
+                            type="text"
+                            value={searchQuery}
+                            onChange={e => setSearchQuery(e.target.value)}
+                            placeholder="केंद्राचे नाव, तारीख किंवा टीप शोधा..."
+                            className="w-full pl-9 pr-3 py-2 text-xs sm:text-sm border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-900 text-slate-800 dark:text-white outline-none focus:ring-2 focus:ring-blue-500"
+                        />
+                    </div>
+                    <div>
+                        <input
+                            type="date"
+                            value={filterStartDate}
+                            onChange={e => setFilterStartDate(e.target.value)}
+                            title="सुरुवात दिनांक"
+                            className="w-full px-2.5 py-2 text-xs sm:text-sm border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-900 text-slate-800 dark:text-white outline-none [color-scheme:light] dark:[color-scheme:dark]"
+                        />
+                    </div>
+                    <div className="flex gap-1.5">
+                        <input
+                            type="date"
+                            value={filterEndDate}
+                            onChange={e => setFilterEndDate(e.target.value)}
+                            title="शेवट दिनांक"
+                            className="flex-1 px-2.5 py-2 text-xs sm:text-sm border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-900 text-slate-800 dark:text-white outline-none [color-scheme:light] dark:[color-scheme:dark]"
+                        />
+                        {(searchQuery || filterStartDate || filterEndDate) && (
+                            <button
+                                type="button"
+                                onClick={() => { setSearchQuery(''); setFilterStartDate(''); setFilterEndDate(''); }}
+                                title="फिल्टर साफ करा"
+                                className="px-2.5 py-2 bg-red-50 text-red-600 border border-red-200 rounded-lg hover:bg-red-100 text-xs font-bold"
+                            >
+                                <X size={16} />
+                            </button>
+                        )}
+                    </div>
+                </div>
 
-                    const totalGodown = relevantRecords.reduce((sum, r) => sum + (r.godownBags || 0), 0);
-                    const totalShed = relevantRecords.reduce((sum, r) => sum + (r.shedBags || 0), 0);
-                    const totalOpen = relevantRecords.reduce((sum, r) => sum + (r.openBags || 0), 0);
-                    const totalRecBags = totalGodown + totalShed + totalOpen;
+                {filteredPurchases.length === 0 ? (
+                    <p className="text-slate-500 text-center py-8 bg-white dark:bg-slate-800 rounded-xl border dark:border-slate-700">
+                        कोणतीही नोंद आढळली नाही. (No records found.)
+                    </p>
+                ) : (
+                    <>
+                        {visibleRecords.map(record => {
+                            const stats = computePaddyStats(record, paddyPurchases, 'cumulative');
+                            const currentTextMode = textModeMap[record.id] || defaultShareMode;
+                            const isExpanded = expandedTextId === record.id;
+                            const isTextSaved = savedTextFeedbackId === record.id;
 
-                    const totalGodownW = relevantRecords.reduce((sum, r) => sum + (r.godownWeight || 0), 0);
-                    const totalShedW = relevantRecords.reduce((sum, r) => sum + (r.shedWeight || 0), 0);
-                    const totalOpenW = relevantRecords.reduce((sum, r) => sum + (r.openWeight || 0), 0);
-                    const totalRecWeight = totalGodownW + totalShedW + totalOpenW;
+                            return (
+                                <div key={record.id} className="bg-white dark:bg-slate-800 rounded-xl shadow-sm border dark:border-slate-700 overflow-hidden">
+                                    <div className="p-4 flex justify-between items-start border-b dark:border-slate-700 bg-slate-50 dark:bg-slate-700/50">
+                                        <div>
+                                            <div className="flex flex-wrap items-center gap-2 mb-1">
+                                                <h4 className="font-bold text-slate-800 dark:text-white">{record.centerName}</h4>
+                                                {record.season && (
+                                                    <span className="px-2 py-0.5 bg-emerald-600 text-white rounded text-xs font-bold">
+                                                        {record.season}
+                                                    </span>
+                                                )}
+                                                {record.customShareText && (
+                                                    <span className="px-2 py-0.5 bg-blue-100 text-blue-700 dark:bg-blue-900/50 dark:text-blue-300 rounded text-[10px] font-bold">
+                                                        Edited Text
+                                                    </span>
+                                                )}
+                                            </div>
+                                            <p className="text-sm text-slate-500 dark:text-slate-400">{formatDateDisplay(record.date)}</p>
+                                            {record.remarks && (
+                                                <p className="text-xs text-amber-700 dark:text-amber-400 mt-1 font-medium">
+                                                    📝 {record.remarks}
+                                                </p>
+                                            )}
+                                        </div>
+                                        <div className="flex flex-wrap gap-1">
+                                            <button onClick={() => { setPreviewCardRecord(record); setPreviewCardMode(defaultShareMode); }} className="p-2 text-slate-500 hover:text-indigo-600 transition" title="सिंगल कार्ड इमेज (Preview / Download JPG)">
+                                                <ImageIcon size={18} />
+                                            </button>
+                                            <button onClick={() => handleCopy(record)} className="p-2 text-slate-500 hover:text-blue-600 transition" title="Copy Info">
+                                                <Copy size={18} />
+                                            </button>
+                                            <button onClick={() => handleShare(record)} className="p-2 text-slate-500 hover:text-green-600 transition" title="Share Info">
+                                                <Share2 size={18} />
+                                            </button>
+                                            <button onClick={() => handleEdit(record)} className="p-2 text-slate-500 hover:text-amber-600 transition" title="Edit Entry">
+                                                <Edit size={18} />
+                                            </button>
+                                            <button onClick={() => initiateDelete(record.id)} className="p-2 text-slate-500 hover:text-red-600 transition" title="Delete Entry">
+                                                <Trash2 size={18} />
+                                            </button>
+                                        </div>
+                                    </div>
 
-                    const totalNew = relevantRecords.reduce((sum, r) => sum + (r.newBags || 0), 0);
-                    const totalNewW = relevantRecords.reduce((sum, r) => sum + (r.newWeight || 0), 0);
+                                    <div className="p-4 grid grid-cols-2 md:grid-cols-5 gap-4 text-xs font-bold text-slate-600 dark:text-slate-300">
+                                        <div>
+                                            <span className="block text-[10px] text-slate-400 uppercase">Members (आज)</span>
+                                            {record.tribalMembers + record.nonTribalMembers}
+                                        </div>
+                                        <div>
+                                            <span className="block text-[10px] text-slate-400 uppercase">Total (एकूण संचित)</span>
+                                            {stats.totalRecBags} Bags <span className="text-[10px] text-slate-400">/ {stats.totalRecWeight.toFixed(2)} Qtl</span>
+                                        </div>
+                                        <div>
+                                            <span className="block text-[10px] text-blue-500 uppercase">New (नवीन)</span>
+                                            {stats.totalNew} <span className="text-[10px] text-slate-400">/ {stats.totalNewW.toFixed(2)}</span>
+                                        </div>
+                                        <div>
+                                            <span className="block text-[10px] text-blue-500 uppercase">Old (जुने)</span>
+                                            {stats.derivedOldBags} <span className="text-[10px] text-slate-400">/ {stats.derivedOldWeight.toFixed(2)}</span>
+                                        </div>
+                                        <div>
+                                            <span className="block text-[10px] text-blue-500 uppercase">Used (एकदा)</span>
+                                            {stats.totalUsed} <span className="text-[10px] text-slate-400">/ {stats.totalUsedW.toFixed(2)}</span>
+                                        </div>
+                                    </div>
 
-                    const totalUsed = relevantRecords.reduce((sum, r) => sum + (r.usedOnceBags || 0), 0);
-                    const totalUsedW = relevantRecords.reduce((sum, r) => sum + (r.usedOnceWeight || 0), 0);
-
-                    const derivedOldBags = totalRecBags - totalNew - totalUsed;
-                    const derivedOldWeight = totalRecWeight - totalNewW - totalUsedW;
-
-                    return (
-                        <div key={record.id} className="bg-white dark:bg-slate-800 rounded-xl shadow-sm border dark:border-slate-700 overflow-hidden">
-                            <div className="p-4 flex justify-between items-start border-b dark:border-slate-700 bg-slate-50 dark:bg-slate-700/50">
-                                <div>
-                                    <div className="flex items-center gap-2 mb-1">
-                                        <h4 className="font-bold text-slate-800 dark:text-white">{record.centerName}</h4>
-                                        {record.season && (
-                                            <span className="px-2 py-0.5 bg-emerald-600 text-white rounded text-xs font-bold">
-                                                {record.season}
+                                    {/* Editable View Text Format */}
+                                    <div className="relative">
+                                        <button
+                                            onClick={() => toggleTextFormat(record)}
+                                            className="w-full text-left px-4 py-2.5 bg-slate-50 dark:bg-slate-800/50 text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 transition flex items-center justify-between border-t dark:border-slate-700"
+                                        >
+                                            <span className="flex items-center gap-1.5">
+                                                {isExpanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+                                                टेक्स्ट पहा / एडिट करा (View & Edit Text Format)
                                             </span>
+                                            <span className="text-[10px] text-blue-600 dark:text-blue-400">
+                                                {isExpanded ? 'बंद करा' : 'बदलण्यासाठी क्लिक करा'}
+                                            </span>
+                                        </button>
+
+                                        {isExpanded && (
+                                            <div className="p-4 bg-slate-50 dark:bg-slate-900 border-t dark:border-slate-700 space-y-3 animate-fade-in">
+                                                {/* Controls bar */}
+                                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                                    <div className="flex rounded-lg overflow-hidden border dark:border-slate-700 bg-white dark:bg-slate-800">
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => handleTextModeSwitch(record, 'cumulative')}
+                                                            className={`px-3 py-1.5 text-xs font-bold transition ${
+                                                                currentTextMode === 'cumulative'
+                                                                    ? 'bg-emerald-600 text-white'
+                                                                    : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700'
+                                                            }`}
+                                                        >
+                                                            एकूण संचित (Cumulative)
+                                                        </button>
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => handleTextModeSwitch(record, 'daily')}
+                                                            className={`px-3 py-1.5 text-xs font-bold transition ${
+                                                                currentTextMode === 'daily'
+                                                                    ? 'bg-blue-600 text-white'
+                                                                    : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700'
+                                                            }`}
+                                                        >
+                                                            फक्त आजची (Daily)
+                                                        </button>
+                                                    </div>
+
+                                                    <div className="flex flex-wrap gap-1.5">
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => handleResetEditedText(record)}
+                                                            className="px-2.5 py-1.5 text-xs font-bold rounded-lg border dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 flex items-center gap-1 transition"
+                                                            title="मूळ फॉरमॅट परत आणा"
+                                                        >
+                                                            <RotateCcw size={13} /> Reset
+                                                        </button>
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => handleSaveEditedText(record)}
+                                                            className="px-3 py-1.5 text-xs font-bold rounded-lg bg-amber-600 hover:bg-amber-700 text-white flex items-center gap-1 transition shadow-sm"
+                                                        >
+                                                            {isTextSaved ? <><Check size={13} /> सेव्ह झाले!</> : <><Save size={13} /> टेक्स्ट सेव्ह करा</>}
+                                                        </button>
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => handleCopy(record)}
+                                                            className="px-3 py-1.5 text-xs font-bold rounded-lg bg-blue-600 hover:bg-blue-700 text-white flex items-center gap-1 transition shadow-sm"
+                                                        >
+                                                            <Copy size={13} /> कॉपी
+                                                        </button>
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => handleShare(record)}
+                                                            className="px-3 py-1.5 text-xs font-bold rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white flex items-center gap-1 transition shadow-sm"
+                                                        >
+                                                            <Share2 size={13} /> शेअर
+                                                        </button>
+                                                    </div>
+                                                </div>
+
+                                                <textarea
+                                                    value={editedTextMap[record.id] ?? getEffectiveText(record)}
+                                                    onChange={(e) => setEditedTextMap(prev => ({ ...prev, [record.id]: e.target.value }))}
+                                                    rows={14}
+                                                    className="w-full p-3 border dark:border-slate-700 rounded-xl bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-200 font-mono text-xs leading-relaxed outline-none focus:ring-2 focus:ring-blue-500 resize-y"
+                                                />
+                                            </div>
                                         )}
                                     </div>
-                                    <p className="text-sm text-slate-500">{formatDateDisplay(record.date)}</p>
                                 </div>
-                                <div className="flex gap-2">
-                                    <button onClick={() => {
-                                        navigator.clipboard.writeText(generateShareText(record, paddyPurchases));
-                                        alert("Copied to clipboard!");
-                                    }} className="p-2 text-slate-500 hover:text-blue-600 transition" title="Copy Info"><Copy size={18} /></button>
-                                    <button onClick={async () => {
-                                        try {
-                                            await Share.share({
-                                                title: `Paddy Purchase - ${record.centerName}`,
-                                                text: generateShareText(record, paddyPurchases),
-                                                dialogTitle: 'Share Paddy Purchase Info'
-                                            });
-                                        } catch (error) {
-                                            console.error('Share failed:', error);
-                                        }
-                                    }} className="p-2 text-slate-500 hover:text-green-600 transition" title="Share Info"><Share2 size={18} /></button>
-                                    <button onClick={() => handleEdit(record)} className="p-2 text-slate-500 hover:text-amber-600 transition" title="Edit Entry"><Edit size={18} /></button>
-                                    <button onClick={() => initiateDelete(record.id)} className="p-2 text-slate-500 hover:text-red-600 transition" title="Delete Entry"><Trash2 size={18} /></button>
-                                </div>
-                            </div>
-                            <div className="p-4 grid grid-cols-2 md:grid-cols-5 gap-4 text-xs font-bold text-slate-600 dark:text-slate-300">
-                                <div>
-                                    <span className="block text-[10px] text-slate-400 uppercase">Members</span>
-                                    {record.tribalMembers + record.nonTribalMembers}
-                                </div>
+                            );
+                        })}
 
-                                <div>
-                                    <span className="block text-[10px] text-slate-400 uppercase">Total (एकूण)</span>
-                                    {totalRecBags} Bags <span className="text-[10px] text-slate-400">/ {totalRecWeight.toFixed(2)} Qtl</span>
-                                </div>
-                                <div>
-                                    <span className="block text-[10px] text-blue-500 uppercase">New (नवीन)</span>
-                                    {totalNew} <span className="text-[10px] text-slate-400">/ {totalNewW.toFixed(2)}</span>
-                                </div>
-                                <div>
-                                    <span className="block text-[10px] text-blue-500 uppercase">Old (जुने)</span>
-                                    {derivedOldBags} <span className="text-[10px] text-slate-400">/ {derivedOldWeight.toFixed(2)}</span>
-                                </div>
-                                <div>
-                                    <span className="block text-[10px] text-blue-500 uppercase">Used (एकदा)</span>
-                                    {totalUsed} <span className="text-[10px] text-slate-400">/ {totalUsedW.toFixed(2)}</span>
-                                </div>
-                            </div>
-
-                            {/* View Text Format */}
-                            <div className="relative group">
-                                <button onClick={() => toggleTextFormat(record.id)} className="w-full text-left p-2 bg-slate-50 dark:bg-slate-800/50 text-[10px] font-bold text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-700 transition flex items-center gap-1">
-                                    {expandedTextId === record.id ? <ChevronUp size={12} /> : <ChevronDown size={12} />} View Text Format
-                                </button>
-                                {expandedTextId === record.id && (
-                                    <div className="p-4 bg-slate-50 dark:bg-slate-900 border-t dark:border-slate-700">
-                                        <pre className="whitespace-pre-wrap font-mono text-[10px] text-slate-600 dark:text-slate-400 leading-relaxed select-all">
-                                            {generateShareText(record, paddyPurchases)}
-                                        </pre>
-                                    </div>
-                                )}
-                            </div>
-                        </div>
-                    );
-                })}
+                        {!showAllRecords && filteredPurchases.length > 50 && (
+                            <button
+                                onClick={() => setShowAllRecords(true)}
+                                className="w-full py-2.5 bg-slate-200 dark:bg-slate-700 hover:bg-slate-300 dark:hover:bg-slate-600 text-slate-800 dark:text-white rounded-xl font-bold text-sm transition"
+                            >
+                                सर्व {filteredPurchases.length} नोंदी पहा (Show All Records)
+                            </button>
+                        )}
+                    </>
+                )}
             </div>
 
-            {/* Delete Confirmation Modal */}
-            {
-                showDeleteModal && (
-                    <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-[110] backdrop-blur-sm p-4">
-                        <div className="bg-white dark:bg-slate-800 rounded-xl p-3 w-full max-w-sm shadow-2xl border border-red-100 dark:border-red-900 animate-fade-in-up">
-                            <div className="text-center mb-2">
-                                <div className="w-16 h-16 bg-red-100 dark:bg-red-900/30 rounded-full flex items-center justify-center mx-auto mb-4 text-red-600">
-                                    <ShieldCheck size={32} />
+            {/* Single Record Card Preview & Download Modal */}
+            {previewCardRecord && (() => {
+                const cardStats = computePaddyStats(previewCardRecord, paddyPurchases, previewCardMode);
+                return (
+                    <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-[110] backdrop-blur-sm p-3 sm:p-4 overflow-y-auto">
+                        <div className="bg-white dark:bg-slate-800 rounded-2xl w-full max-w-lg shadow-2xl border dark:border-slate-700 overflow-hidden my-auto">
+                            <div className="p-4 border-b dark:border-slate-700 flex flex-wrap justify-between items-center gap-2 bg-slate-50 dark:bg-slate-900">
+                                <h3 className="font-bold text-slate-800 dark:text-white flex items-center gap-2 text-base">
+                                    <ImageIcon className="text-indigo-600" size={18} /> कार्ड इमेज डाउनलोड (Card Preview)
+                                </h3>
+                                <div className="flex items-center gap-2">
+                                    <div className="flex rounded-lg overflow-hidden border dark:border-slate-600 text-xs font-bold">
+                                        <button
+                                            onClick={() => setPreviewCardMode('cumulative')}
+                                            className={`px-2.5 py-1 ${previewCardMode === 'cumulative' ? 'bg-indigo-600 text-white' : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300'}`}
+                                        >
+                                            एकूण संचित
+                                        </button>
+                                        <button
+                                            onClick={() => setPreviewCardMode('daily')}
+                                            className={`px-2.5 py-1 ${previewCardMode === 'daily' ? 'bg-indigo-600 text-white' : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300'}`}
+                                        >
+                                            फक्त आजची
+                                        </button>
+                                    </div>
+                                    <button onClick={() => setPreviewCardRecord(null)} className="text-slate-400 hover:text-red-500">
+                                        <X size={22} />
+                                    </button>
                                 </div>
-                                <h3 className="text-xl font-bold text-slate-800 dark:text-white">Security Check</h3>
-                                <p className="text-slate-500 dark:text-slate-400 mt-2 text-sm">Enter Security PIN to delete this record.</p>
                             </div>
 
-                            <div className="space-y-4">
-                                <input
-                                    type="password"
-                                    autoFocus
-                                    className="w-full p-3 text-center text-2xl tracking-widest border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-700 text-slate-900 dark:text-white focus:ring-2 focus:ring-red-500 outline-none"
-                                    placeholder="PIN"
-                                    maxLength={4}
-                                    value={deletePin}
-                                    onChange={e => setDeletePin(e.target.value)}
-                                />
+                            <div className="p-4 max-h-[65vh] overflow-y-auto bg-slate-100 dark:bg-slate-950">
+                                <div ref={singleCardRef} className="bg-white p-5 rounded-xl border-2 border-blue-200 shadow-sm space-y-3 text-slate-900">
+                                    <div className="text-center border-b-2 border-blue-500 pb-2">
+                                        <h4 className="text-xl font-black text-blue-700">खरेदी केंद्र {previewCardRecord.centerName}</h4>
+                                        <p className="text-sm font-bold text-slate-600">
+                                            दिनांक: {formatDateDisplay(previewCardRecord.date)} | हंगाम: {previewCardRecord.season || '-'} ({previewCardMode === 'cumulative' ? 'एकूण संचित' : 'दैनिक'})
+                                        </p>
+                                    </div>
 
-                                {deleteError && <p className="text-red-500 text-center text-sm font-medium">{deleteError}</p>}
+                                    <div className="border-l-4 border-orange-500 pl-3 bg-orange-50 py-2 rounded-r text-sm font-bold">
+                                        <p className="text-orange-700">आदि सभासद :- {previewCardRecord.tribalMembers || 0}</p>
+                                        <p className="text-orange-600">गैर आदि सभा :- {previewCardRecord.nonTribalMembers || 0}</p>
+                                        <p className="text-orange-900 text-base">एकूण सभासद :- {(previewCardRecord.tribalMembers || 0) + (previewCardRecord.nonTribalMembers || 0)}</p>
+                                    </div>
 
-                                <div className="flex gap-3">
-                                    <button
-                                        onClick={() => setShowDeleteModal(false)}
-                                        className="flex-1 py-2 border dark:border-slate-600 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700"
-                                    >
-                                        Cancel
-                                    </button>
-                                    <button
-                                        onClick={confirmDelete}
-                                        className="flex-1 py-2 bg-red-600 text-white rounded-lg hover:bg-red-700 font-bold"
-                                    >
-                                        Delete
-                                    </button>
+                                    <div className="bg-slate-50 p-3 rounded-lg border text-sm font-bold space-y-1">
+                                        <div className="flex justify-between text-blue-700"><span>• नविन पोते:</span><span>{cardStats.totalNew} ({cardStats.totalNewW.toFixed(2)} Qtl)</span></div>
+                                        <div className="flex justify-between text-amber-700"><span>• जुने पोते:</span><span>{cardStats.derivedOldBags} ({cardStats.derivedOldWeight.toFixed(2)} Qtl)</span></div>
+                                        <div className="flex justify-between text-purple-700"><span>• एकदा वापरलेला:</span><span>{cardStats.totalUsed} ({cardStats.totalUsedW.toFixed(2)} Qtl)</span></div>
+                                    </div>
+
+                                    <div className="border-l-4 border-green-600 pl-3 bg-green-100 py-2 rounded-r">
+                                        <p className="text-lg font-black text-green-900">एकूण पोते:- {cardStats.totalRecBags} | वजन:- {cardStats.totalRecWeight.toFixed(2)} Qtl</p>
+                                    </div>
+
+                                    <div className="grid grid-cols-3 gap-2 text-center text-xs font-bold">
+                                        <div className="p-2 bg-indigo-50 rounded border border-indigo-200 text-indigo-800">
+                                            <span className="block">गोदाम</span>
+                                            <span className="text-sm font-black">{cardStats.totalGodown}</span>
+                                            <span className="block text-[10px]">{cardStats.totalGodownW.toFixed(2)} Qtl</span>
+                                        </div>
+                                        <div className="p-2 bg-teal-50 rounded border border-teal-200 text-teal-800">
+                                            <span className="block">शेड</span>
+                                            <span className="text-sm font-black">{cardStats.totalShed}</span>
+                                            <span className="block text-[10px]">{cardStats.totalShedW.toFixed(2)} Qtl</span>
+                                        </div>
+                                        <div className="p-2 bg-rose-50 rounded border border-rose-200 text-rose-800">
+                                            <span className="block">उघड्यावर</span>
+                                            <span className="text-sm font-black">{cardStats.totalOpen}</span>
+                                            <span className="block text-[10px]">{cardStats.totalOpenW.toFixed(2)} Qtl</span>
+                                        </div>
+                                    </div>
+
+                                    {previewCardRecord.remarks && (
+                                        <div className="p-2 bg-amber-50 border border-amber-200 rounded text-xs font-bold text-amber-800">
+                                            टीप: {previewCardRecord.remarks}
+                                        </div>
+                                    )}
                                 </div>
+                            </div>
+
+                            <div className="p-4 border-t dark:border-slate-700 flex gap-2 bg-slate-50 dark:bg-slate-900">
+                                <button
+                                    onClick={() => captureElementAsImage(singleCardRef.current, `Paddy_${previewCardRecord.centerName}_${previewCardRecord.date}`, 'jpeg')}
+                                    className="flex-1 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg font-bold text-sm flex items-center justify-center gap-1.5 transition"
+                                >
+                                    <Download size={16} /> Download JPG
+                                </button>
+                                <button
+                                    onClick={() => captureElementAsImage(singleCardRef.current, `Paddy_${previewCardRecord.centerName}_${previewCardRecord.date}`, 'png')}
+                                    className="flex-1 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-bold text-sm flex items-center justify-center gap-1.5 transition"
+                                >
+                                    <Download size={16} /> Download PNG
+                                </button>
                             </div>
                         </div>
                     </div>
-                )
-            }
+                );
+            })()}
 
-            {/* Hidden Container for Beautiful Image Export */}
+            {/* Delete Confirmation Modal */}
+            {showDeleteModal && (
+                <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-[110] backdrop-blur-sm p-4">
+                    <div className="bg-white dark:bg-slate-800 rounded-xl p-5 w-full max-w-sm shadow-2xl border border-red-100 dark:border-red-900 animate-fade-in-up">
+                        <div className="text-center mb-3">
+                            <div className="w-16 h-16 bg-red-100 dark:bg-red-900/30 rounded-full flex items-center justify-center mx-auto mb-3 text-red-600">
+                                <ShieldCheck size={32} />
+                            </div>
+                            <h3 className="text-xl font-bold text-slate-800 dark:text-white">Security Check</h3>
+                            <p className="text-slate-500 dark:text-slate-400 mt-1 text-sm">ही नोंद काढून टाकण्यासाठी Security PIN टाका.</p>
+                        </div>
+
+                        <div className="space-y-4">
+                            <input
+                                type="password"
+                                autoFocus
+                                className="w-full p-3 text-center text-2xl tracking-widest border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-700 text-slate-900 dark:text-white focus:ring-2 focus:ring-red-500 outline-none"
+                                placeholder="PIN"
+                                maxLength={4}
+                                value={deletePin}
+                                onChange={e => setDeletePin(e.target.value)}
+                            />
+
+                            {deleteError && <p className="text-red-500 text-center text-sm font-medium">{deleteError}</p>}
+
+                            <div className="flex gap-3">
+                                <button
+                                    onClick={() => setShowDeleteModal(false)}
+                                    className="flex-1 py-2 border dark:border-slate-600 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700"
+                                >
+                                    Cancel
+                                </button>
+                                <button
+                                    onClick={confirmDelete}
+                                    className="flex-1 py-2 bg-red-600 text-white rounded-lg hover:bg-red-700 font-bold"
+                                >
+                                    Delete
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            )}
+
+            {/* Hidden Container for Batch Top-10 Image Export */}
             <div style={{ position: 'fixed', top: '-10000px', left: '-10000px', width: '800px' }}>
                 <div ref={recentRecordsRef} className="bg-white p-4 space-y-4">
-                    <h2 className="text-4xl font-bold text-center text-blue-700 mb-4 border-b-4 border-blue-500 pb-3">खरेदी केंद्र ईळदा</h2>
-                    {[...filteredPurchases].sort((a, b) => b.timestamp - a.timestamp).slice(0, 10).map((record, index) => {
-                        // Calculate running totals up to this record
-                        const relevantRecords = filteredPurchases.filter(r => r.season === record.season && r.timestamp <= record.timestamp);
-                        const totalGodown = relevantRecords.reduce((sum, r) => sum + (r.godownBags || 0), 0);
-                        const totalShed = relevantRecords.reduce((sum, r) => sum + (r.shedBags || 0), 0);
-                        const totalOpen = relevantRecords.reduce((sum, r) => sum + (r.openBags || 0), 0);
-                        const totalRecBags = totalGodown + totalShed + totalOpen;
-
-                        const totalGodownW = relevantRecords.reduce((sum, r) => sum + (r.godownWeight || 0), 0);
-                        const totalShedW = relevantRecords.reduce((sum, r) => sum + (r.shedWeight || 0), 0);
-                        const totalOpenW = relevantRecords.reduce((sum, r) => sum + (r.openWeight || 0), 0);
-                        const totalRecWeight = totalGodownW + totalShedW + totalOpenW;
-
-                        // Calculate cumulative New and Used bags/weight
-                        const cumulativeNew = relevantRecords.reduce((sum, r) => sum + (r.newBags || 0), 0);
-                        const cumulativeNewWeight = relevantRecords.reduce((sum, r) => sum + (r.newWeight || 0), 0);
-                        const cumulativeUsed = relevantRecords.reduce((sum, r) => sum + (r.usedOnceBags || 0), 0);
-                        const cumulativeUsedWeight = relevantRecords.reduce((sum, r) => sum + (r.usedOnceWeight || 0), 0);
-
-                        // Derive Old bags as: Total Storage - New - Used (matching WhatsApp share logic)
-                        const derivedOldBags = totalRecBags - cumulativeNew - cumulativeUsed;
-                        const derivedOldWeight = totalRecWeight - cumulativeNewWeight - cumulativeUsedWeight;
+                    <h2 className="text-4xl font-bold text-center text-blue-700 mb-4 border-b-4 border-blue-500 pb-3">{dynamicExportTitle}</h2>
+                    {filteredPurchases.slice(0, 10).map((record) => {
+                        const stats = computePaddyStats(record, paddyPurchases, 'cumulative');
 
                         return (
                             <div key={record.id} className="border-2 border-slate-300 rounded-lg p-4 bg-slate-50 shadow-md">
-                                {/* Date Header */}
-                                <div className="bg-blue-600 px-4 py-3 rounded-md mb-4">
-                                    <p className="text-3xl font-bold text-white">दिनांक: {format(new Date(record.date), 'dd/MM/yyyy')}</p>
+                                <div className="bg-blue-600 px-4 py-3 rounded-md mb-4 flex justify-between items-center">
+                                    <p className="text-3xl font-bold text-white">दिनांक: {formatDateDisplay(record.date)}</p>
+                                    <p className="text-xl font-bold text-blue-100">{record.centerName}</p>
                                 </div>
 
-                                {/* Member Stats */}
                                 <div className="border-l-4 border-orange-500 pl-4 mb-4 bg-orange-50 py-2 rounded-r">
                                     <p className="text-2xl font-bold text-orange-700">आदि सभासद :- {record.tribalMembers || 0}</p>
                                     <p className="text-2xl font-bold text-orange-600">गैर आदि सभा :- {record.nonTribalMembers || 0}</p>
                                     <p className="text-3xl font-bold text-orange-800">एकूण सभासद :- {(record.tribalMembers || 0) + (record.nonTribalMembers || 0)}</p>
                                 </div>
 
-                                {/* Purchase Details */}
                                 <div className="space-y-1 mb-4 bg-slate-100 p-3 rounded-lg">
-                                    <p className="text-2xl font-bold text-blue-700">• नविन पोते :- {cumulativeNew}</p>
-                                    <p className="text-2xl font-bold text-blue-600">• वजन :- {cumulativeNewWeight.toFixed(2)}</p>
-                                    <p className="text-2xl font-bold text-amber-700">• जुने पोते :- {derivedOldBags}</p>
-                                    <p className="text-2xl font-bold text-amber-600">• वजन :- {derivedOldWeight.toFixed(2)}</p>
-                                    <p className="text-2xl font-bold text-purple-700">• एकदा वापरलेला :- {cumulativeUsed}</p>
-                                    <p className="text-2xl font-bold text-purple-600">• वजन :- {cumulativeUsedWeight.toFixed(2)}</p>
+                                    <p className="text-2xl font-bold text-blue-700">• नविन पोते :- {stats.totalNew}</p>
+                                    <p className="text-2xl font-bold text-blue-600">• वजन :- {stats.totalNewW.toFixed(2)}</p>
+                                    <p className="text-2xl font-bold text-amber-700">• जुने पोते :- {stats.derivedOldBags}</p>
+                                    <p className="text-2xl font-bold text-amber-600">• वजन :- {stats.derivedOldWeight.toFixed(2)}</p>
+                                    <p className="text-2xl font-bold text-purple-700">• एकदा वापरलेला :- {stats.totalUsed}</p>
+                                    <p className="text-2xl font-bold text-purple-600">• वजन :- {stats.totalUsedW.toFixed(2)}</p>
                                 </div>
 
-                                {/* Totals */}
                                 <div className="border-l-4 border-green-600 pl-4 mb-4 bg-green-100 py-3 rounded-r">
-                                    <p className="text-3xl font-bold text-green-800">एकूण पोते:- {totalRecBags}</p>
-                                    <p className="text-3xl font-bold text-green-700">एकूण वजन:- {totalRecWeight.toFixed(2)}</p>
+                                    <p className="text-3xl font-bold text-green-800">एकूण पोते:- {stats.totalRecBags}</p>
+                                    <p className="text-3xl font-bold text-green-700">एकूण वजन:- {stats.totalRecWeight.toFixed(2)}</p>
                                 </div>
 
-                                {/* Storage Details */}
                                 <div className="border-l-4 border-indigo-500 pl-4 space-y-3 bg-indigo-50 py-3 rounded-r">
                                     <div>
                                         <p className="font-bold text-2xl text-indigo-800">गोदामात खरेदी</p>
-                                        <p className="text-xl font-bold text-indigo-700">• पोते :- {totalGodown}</p>
-                                        <p className="text-xl font-bold text-indigo-600">• वजन :- {totalGodownW.toFixed(2)}</p>
+                                        <p className="text-xl font-bold text-indigo-700">• पोते :- {stats.totalGodown}</p>
+                                        <p className="text-xl font-bold text-indigo-600">• वजन :- {stats.totalGodownW.toFixed(2)}</p>
                                     </div>
                                     <div>
                                         <p className="font-bold text-2xl text-teal-800">शेडमध्ये खरेदी</p>
-                                        <p className="text-xl font-bold text-teal-700">• पोते :- {totalShed}</p>
-                                        <p className="text-xl font-bold text-teal-600">• वजन :- {totalShedW.toFixed(2)}</p>
+                                        <p className="text-xl font-bold text-teal-700">• पोते :- {stats.totalShed}</p>
+                                        <p className="text-xl font-bold text-teal-600">• वजन :- {stats.totalShedW.toFixed(2)}</p>
                                     </div>
                                     <div>
                                         <p className="font-bold text-2xl text-rose-800">उघड्यावर खरेदी</p>
-                                        <p className="text-xl font-bold text-rose-700">• पोते :- {totalOpen}</p>
-                                        <p className="text-xl font-bold text-rose-600">• वजन :- {totalOpenW.toFixed(2)}</p>
+                                        <p className="text-xl font-bold text-rose-700">• पोते :- {stats.totalOpen}</p>
+                                        <p className="text-xl font-bold text-rose-600">• वजन :- {stats.totalOpenW.toFixed(2)}</p>
                                     </div>
                                 </div>
 
-                                {/* Timestamp */}
+                                {record.remarks && (
+                                    <p className="text-xl font-bold text-amber-800 mt-3 bg-amber-50 p-2 rounded">टीप: {record.remarks}</p>
+                                )}
+
                                 <p className="text-right text-lg font-bold text-slate-600 mt-4">{format(new Date(record.timestamp), 'h:mm a')}</p>
                             </div>
                         );
                     })}
                 </div>
             </div>
-        </div >
+        </div>
     );
 };
 
 export default PaddyPurchase;
-
