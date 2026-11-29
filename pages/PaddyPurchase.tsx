@@ -14,6 +14,9 @@ import * as XLSX from 'xlsx';
 import { downloadBlob } from '../utils/downloadUtils';
 
 interface ComputedPaddyStats {
+    tribalMembers: number;
+    nonTribalMembers: number;
+    totalMembers: number;
     totalGodown: number;
     totalGodownW: number;
     totalShed: number;
@@ -30,6 +33,11 @@ interface ComputedPaddyStats {
     derivedOldWeight: number;
 }
 
+const isRecordOnOrBefore = (candidate: PaddyPurchaseRecord, target: PaddyPurchaseRecord) => {
+    if (candidate.date !== target.date) return candidate.date < target.date;
+    return (candidate.timestamp || 0) <= (target.timestamp || 0);
+};
+
 const computePaddyStats = (
     record: PaddyPurchaseRecord,
     allRecords: PaddyPurchaseRecord[],
@@ -37,8 +45,12 @@ const computePaddyStats = (
 ): ComputedPaddyStats => {
     const relevantRecords =
         mode === 'cumulative' && allRecords.length > 0
-            ? allRecords.filter(r => r.season === record.season && r.timestamp <= record.timestamp)
+            ? allRecords.filter(r => r.season === record.season && isRecordOnOrBefore(r, record))
             : [record];
+
+    const tribalMembers = relevantRecords.reduce((sum, r) => sum + (r.tribalMembers || 0), 0);
+    const nonTribalMembers = relevantRecords.reduce((sum, r) => sum + (r.nonTribalMembers || 0), 0);
+    const totalMembers = tribalMembers + nonTribalMembers;
 
     const totalGodown = relevantRecords.reduce((sum, r) => sum + (r.godownBags || 0), 0);
     const totalGodownW = relevantRecords.reduce((sum, r) => sum + (r.godownWeight || 0), 0);
@@ -46,9 +58,6 @@ const computePaddyStats = (
     const totalShedW = relevantRecords.reduce((sum, r) => sum + (r.shedWeight || 0), 0);
     const totalOpen = relevantRecords.reduce((sum, r) => sum + (r.openBags || 0), 0);
     const totalOpenW = relevantRecords.reduce((sum, r) => sum + (r.openWeight || 0), 0);
-
-    const totalRecBags = totalGodown + totalShed + totalOpen;
-    const totalRecWeight = totalGodownW + totalShedW + totalOpenW;
 
     const totalNew = relevantRecords.reduce((sum, r) => sum + (r.newBags || 0), 0);
     const totalNewW = relevantRecords.reduce((sum, r) => sum + (r.newWeight || 0), 0);
@@ -58,12 +67,20 @@ const computePaddyStats = (
 
     const derivedOldBags = mode === 'daily'
         ? (record.oldBags || 0)
-        : totalRecBags - totalNew - totalUsed;
+        : (totalGodown + totalShed + totalOpen) - totalNew - totalUsed;
     const derivedOldWeight = mode === 'daily'
         ? (record.oldWeight || 0)
-        : totalRecWeight - totalNewW - totalUsedW;
+        : (totalGodownW + totalShedW + totalOpenW) - totalNewW - totalUsedW;
+
+    const totalRecBags = mode === 'daily'
+        ? totalNew + derivedOldBags + totalUsed
+        : totalGodown + totalShed + totalOpen;
+    const totalRecWeight = mode === 'daily'
+        ? totalNewW + derivedOldWeight + totalUsedW
+        : totalGodownW + totalShedW + totalOpenW;
 
     return {
+        tribalMembers, nonTribalMembers, totalMembers,
         totalGodown, totalGodownW,
         totalShed, totalShedW,
         totalOpen, totalOpenW,
@@ -208,7 +225,6 @@ const PaddyPurchase = () => {
         allRecords: PaddyPurchaseRecord[] = [],
         mode: 'cumulative' | 'daily' = 'cumulative'
     ) => {
-        const totalMembers = (r.tribalMembers || 0) + (r.nonTribalMembers || 0);
         let formattedDate = r.date;
         try { formattedDate = format(new Date(r.date), 'dd/MM/yyyy'); } catch { /* fallback */ }
         const pad = (num: number) => num < 10 && num >= 0 ? `0${num}` : num;
@@ -220,9 +236,9 @@ const PaddyPurchase = () => {
         return `${headerLine}
 \`खरेदी केंद्राचे नाव:-${r.centerName}\`
 दिनांक:- ${formattedDate}
-> *आदि सभासद*  :- *${pad(r.tribalMembers || 0)}*
-> *गैर आदि सभा*  :- *${pad(r.nonTribalMembers || 0)}*
-> *एकूण सभासद* :- *${pad(totalMembers)}*
+> *आदि सभासद*  :- *${pad(stats.tribalMembers)}*
+> *गैर आदि सभा*  :- *${pad(stats.nonTribalMembers)}*
+> *एकूण सभासद* :- *${pad(stats.totalMembers)}*
 
 * नविन पोते  :- ${pad(stats.totalNew)}
 * वजन        :- ${stats.totalNewW.toFixed(2)}
@@ -665,7 +681,10 @@ const PaddyPurchase = () => {
             list = list.filter(p => p.date <= filterEndDate);
         }
 
-        return [...list].sort((a, b) => b.timestamp - a.timestamp);
+        return [...list].sort((a, b) => {
+            if (b.date !== a.date) return b.date.localeCompare(a.date);
+            return (b.timestamp || 0) - (a.timestamp || 0);
+        });
     }, [seasonFilter, paddyPurchases, getPurchasesBySeason, searchQuery, filterStartDate, filterEndDate]);
 
     const visibleRecords = showAllRecords ? filteredPurchases : filteredPurchases.slice(0, 50);
@@ -1551,6 +1570,7 @@ const PaddyPurchase = () => {
                 ) : (
                     <>
                         {visibleRecords.map(record => {
+                            const dailyStats = computePaddyStats(record, paddyPurchases, 'daily');
                             const stats = computePaddyStats(record, paddyPurchases, 'cumulative');
                             const currentTextMode = textModeMap[record.id] || defaultShareMode;
                             const isExpanded = expandedTextId === record.id;
@@ -1599,26 +1619,46 @@ const PaddyPurchase = () => {
                                         </div>
                                     </div>
 
-                                    <div className="p-4 grid grid-cols-2 md:grid-cols-5 gap-4 text-xs font-bold text-slate-600 dark:text-slate-300">
-                                        <div>
-                                            <span className="block text-[10px] text-slate-400 uppercase">Members (आज)</span>
-                                            {record.tribalMembers + record.nonTribalMembers}
+                                    {/* Tier 1: Daily Entry Summary */}
+                                    <div className="px-4 py-2.5 bg-amber-50/60 dark:bg-amber-900/10 border-b dark:border-slate-700/70 flex flex-wrap items-center justify-between gap-2 text-xs">
+                                        <span className="font-bold text-amber-800 dark:text-amber-300">
+                                            📅 आजची खरेदी ({formatDateDisplay(record.date)}):
+                                        </span>
+                                        <div className="flex flex-wrap items-center gap-3 font-bold text-slate-700 dark:text-slate-300">
+                                            <span>सभासद: <strong className="text-slate-900 dark:text-white">{dailyStats.totalMembers}</strong> <span className="text-[10px] text-slate-500">(आदि: {dailyStats.tribalMembers}, गैर: {dailyStats.nonTribalMembers})</span></span>
+                                            <span>पोते: <strong className="text-amber-700 dark:text-amber-400">{dailyStats.totalRecBags}</strong> ({dailyStats.totalRecWeight.toFixed(2)} Qtl)</span>
+                                            <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                                                [नवीन: {dailyStats.totalNew} | जुने: {dailyStats.derivedOldBags} | एकदा: {dailyStats.totalUsed}]
+                                            </span>
                                         </div>
-                                        <div>
-                                            <span className="block text-[10px] text-slate-400 uppercase">Total (एकूण संचित)</span>
-                                            {stats.totalRecBags} Bags <span className="text-[10px] text-slate-400">/ {stats.totalRecWeight.toFixed(2)} Qtl</span>
-                                        </div>
-                                        <div>
-                                            <span className="block text-[10px] text-blue-500 uppercase">New (नवीन)</span>
-                                            {stats.totalNew} <span className="text-[10px] text-slate-400">/ {stats.totalNewW.toFixed(2)}</span>
-                                        </div>
-                                        <div>
-                                            <span className="block text-[10px] text-blue-500 uppercase">Old (जुने)</span>
-                                            {stats.derivedOldBags} <span className="text-[10px] text-slate-400">/ {stats.derivedOldWeight.toFixed(2)}</span>
-                                        </div>
-                                        <div>
-                                            <span className="block text-[10px] text-blue-500 uppercase">Used (एकदा)</span>
-                                            {stats.totalUsed} <span className="text-[10px] text-slate-400">/ {stats.totalUsedW.toFixed(2)}</span>
+                                    </div>
+
+                                    {/* Tier 2: Cumulative Summary up to this Date */}
+                                    <div className="p-4">
+                                        <p className="text-[10px] font-bold uppercase tracking-wider text-emerald-600 dark:text-emerald-400 mb-2">
+                                            📊 {formatDateDisplay(record.date)} पर्यंत एकूण संचित खरेदी (Cumulative - Copy/Share साठी)
+                                        </p>
+                                        <div className="grid grid-cols-2 md:grid-cols-5 gap-4 text-xs font-bold text-slate-600 dark:text-slate-300">
+                                            <div>
+                                                <span className="block text-[10px] text-slate-400 uppercase">Members (एकूण संचित)</span>
+                                                {stats.totalMembers} <span className="text-[10px] font-normal text-slate-400">(आ:{stats.tribalMembers}/गै:{stats.nonTribalMembers})</span>
+                                            </div>
+                                            <div>
+                                                <span className="block text-[10px] text-slate-400 uppercase">Total (एकूण संचित)</span>
+                                                <span className="text-emerald-700 dark:text-emerald-400 font-black">{stats.totalRecBags} Bags</span> <span className="text-[10px] text-slate-400">/ {stats.totalRecWeight.toFixed(2)} Qtl</span>
+                                            </div>
+                                            <div>
+                                                <span className="block text-[10px] text-blue-500 uppercase">New (नवीन)</span>
+                                                {stats.totalNew} <span className="text-[10px] text-slate-400">/ {stats.totalNewW.toFixed(2)}</span>
+                                            </div>
+                                            <div>
+                                                <span className="block text-[10px] text-blue-500 uppercase">Old (जुने)</span>
+                                                {stats.derivedOldBags} <span className="text-[10px] text-slate-400">/ {stats.derivedOldWeight.toFixed(2)}</span>
+                                            </div>
+                                            <div>
+                                                <span className="block text-[10px] text-blue-500 uppercase">Used (एकदा)</span>
+                                                {stats.totalUsed} <span className="text-[10px] text-slate-400">/ {stats.totalUsedW.toFixed(2)}</span>
+                                            </div>
                                         </div>
                                     </div>
 
@@ -1765,9 +1805,9 @@ const PaddyPurchase = () => {
                                     </div>
 
                                     <div className="border-l-4 border-orange-500 pl-3 bg-orange-50 py-2 rounded-r text-sm font-bold">
-                                        <p className="text-orange-700">आदि सभासद :- {previewCardRecord.tribalMembers || 0}</p>
-                                        <p className="text-orange-600">गैर आदि सभा :- {previewCardRecord.nonTribalMembers || 0}</p>
-                                        <p className="text-orange-900 text-base">एकूण सभासद :- {(previewCardRecord.tribalMembers || 0) + (previewCardRecord.nonTribalMembers || 0)}</p>
+                                        <p className="text-orange-700">आदि सभासद :- {cardStats.tribalMembers}</p>
+                                        <p className="text-orange-600">गैर आदि सभा :- {cardStats.nonTribalMembers}</p>
+                                        <p className="text-orange-900 text-base">एकूण सभासद :- {cardStats.totalMembers}</p>
                                     </div>
 
                                     <div className="bg-slate-50 p-3 rounded-lg border text-sm font-bold space-y-1">
@@ -1884,9 +1924,9 @@ const PaddyPurchase = () => {
                                 </div>
 
                                 <div className="border-l-4 border-orange-500 pl-4 mb-4 bg-orange-50 py-2 rounded-r">
-                                    <p className="text-2xl font-bold text-orange-700">आदि सभासद :- {record.tribalMembers || 0}</p>
-                                    <p className="text-2xl font-bold text-orange-600">गैर आदि सभा :- {record.nonTribalMembers || 0}</p>
-                                    <p className="text-3xl font-bold text-orange-800">एकूण सभासद :- {(record.tribalMembers || 0) + (record.nonTribalMembers || 0)}</p>
+                                    <p className="text-2xl font-bold text-orange-700">आदि सभासद :- {stats.tribalMembers}</p>
+                                    <p className="text-2xl font-bold text-orange-600">गैर आदि सभा :- {stats.nonTribalMembers}</p>
+                                    <p className="text-3xl font-bold text-orange-800">एकूण सभासद :- {stats.totalMembers}</p>
                                 </div>
 
                                 <div className="space-y-1 mb-4 bg-slate-100 p-3 rounded-lg">
