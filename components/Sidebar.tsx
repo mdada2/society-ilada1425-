@@ -31,6 +31,7 @@ const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose, onOpenSearch }) => {
     { path: '/bank-audit', label: 'Bank & Audit', icon: <Landmark size={20} /> },
     { path: '/meetings', label: 'Meetings & Resolutions', icon: <Handshake size={20} /> },
     { path: '/paddy-purchase', label: 'Paddy Purchase', icon: <ShoppingBag size={20} /> },
+    { path: '/paddy-billing', label: 'Paddy Billing & Tokens', icon: <Receipt size={20} /> },
     { path: '/dispatch', label: 'Dispatch', icon: <Truck size={20} /> },
     { path: '/inventory-entry', label: 'Inventory Entry', icon: <Package size={20} /> },
     { path: '/reports', label: 'Reports', icon: <FileText size={20} /> },

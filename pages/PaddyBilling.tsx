@@ -1,0 +1,1963 @@
+import React, { useMemo, useState } from 'react';
+import * as XLSX from 'xlsx';
+import XLSXStyle from 'xlsx-js-style';
+import { useNavigate } from 'react-router-dom';
+import { format } from 'date-fns';
+import {
+  Receipt,
+  Coins,
+  Truck,
+  Users,
+  Plus,
+  Edit,
+  Trash2,
+  Download,
+  Upload,
+  Search,
+  CheckCircle2,
+  Clock,
+  AlertCircle,
+  Save,
+  X,
+  UserCheck,
+  UserX,
+  FileSpreadsheet,
+  ArrowLeft,
+  Settings2,
+  BadgeCheck
+} from 'lucide-react';
+import { useApp } from '../context/AppContext';
+import {
+  Member,
+  PaddyCommissionConfig,
+  PaddyFarmerProfile,
+  PaddySocietyBill,
+  PaddyTokenRecord
+} from '../types';
+import { buildGenericStyledSheet, saveWorkbookBlob } from '../utils/reportExcelBuilders';
+
+type BillingMainTab = 'commission' | 'tokens';
+type TokenSubView = 'tokens' | 'farmers';
+
+const normalizeText = (v?: string) =>
+  String(v || '')
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, ' ');
+
+const normalizeDigitsOnly = (v?: string) => String(v || '').replace(/\D/g, '');
+
+const parseExcelDateToISO = (val: any): string => {
+  if (val === undefined || val === null || val === '') return format(new Date(), 'yyyy-MM-dd');
+  if (val instanceof Date && !isNaN(val.getTime())) return format(val, 'yyyy-MM-dd');
+  if (typeof val === 'number') {
+    const dt = new Date(Math.round((val - 25569) * 86400 * 1000));
+    if (!isNaN(dt.getTime())) return format(dt, 'yyyy-MM-dd');
+  }
+  const s = String(val).trim();
+  if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10);
+  const parts = s.split(/[-/.]/);
+  if (parts.length === 3) {
+    if (parts[2].length === 4) {
+      return `${parts[2]}-${parts[1].padStart(2, '0')}-${parts[0].padStart(2, '0')}`;
+    }
+    if (parts[0].length === 4) {
+      return `${parts[0]}-${parts[1].padStart(2, '0')}-${parts[2].padStart(2, '0')}`;
+    }
+  }
+  return format(new Date(), 'yyyy-MM-dd');
+};
+
+const parseNum = (val: any): number => {
+  if (typeof val === 'number') return Number.isFinite(val) ? val : 0;
+  const cleaned = String(val ?? '').replace(/[,₹\s]/g, '');
+  const n = parseFloat(cleaned);
+  return Number.isFinite(n) ? n : 0;
+};
+
+const fmtDate = (iso?: string) => {
+  if (!iso) return '-';
+  const p = iso.split('-');
+  return p.length === 3 ? `${p[2]}-${p[1]}-${p[0]}` : iso;
+};
+
+const BILL_TYPE_LABELS: Record<PaddySocietyBill['billType'], string> = {
+  Commission: 'संस्था कमिशन (Commission)',
+  Hamali: 'हमाली / तोलई (Hamali)',
+  Transport: 'वाहतूक बिल (Transport)',
+  GodownRent: 'गोदाम भाडे (Godown Rent)',
+  Combined: 'एकत्रित बिल (Combined)',
+  Other: 'इतर (Other)'
+};
+
+const PaddyBilling: React.FC = () => {
+  const navigate = useNavigate();
+  const {
+    members,
+    paddySeasons,
+    getActiveSeason,
+    paddyPurchases,
+    dispatches,
+    paddyDOs,
+    paddyCommissionConfigs,
+    upsertPaddyCommissionConfig,
+    paddySocietyBills,
+    addPaddySocietyBill,
+    updatePaddySocietyBill,
+    deletePaddySocietyBill,
+    paddyFarmerProfiles,
+    paddyTokens,
+    addPaddyToken,
+    updatePaddyToken,
+    deletePaddyToken,
+    importPaddyTokensAndProfiles,
+    updateMember,
+    settings
+  } = useApp();
+
+  const activeSeasonObj = getActiveSeason();
+  const defaultSeasonCode =
+    activeSeasonObj?.code || settings.paddySettings?.currentSeason || paddySeasons[0]?.code || '25K';
+
+  const [selectedSeason, setSelectedSeason] = useState<string>(defaultSeasonCode);
+  const [mainTab, setMainTab] = useState<BillingMainTab>('commission');
+
+  // ---------- Phase 1: Commission, Hamali & Transport Billing State ----------
+  const currentConfig: PaddyCommissionConfig = useMemo(() => {
+    const existing = paddyCommissionConfigs.find(c => c.season === selectedSeason);
+    return (
+      existing || {
+        season: selectedSeason,
+        commissionPerQtl: 31,
+        hamaliMode: 'per_bag',
+        hamaliRate: 8,
+        transportPerQtl: 0,
+        godownRentPerQtl: 0,
+        otherPerQtl: 0
+      }
+    );
+  }, [paddyCommissionConfigs, selectedSeason]);
+
+  const [editingRates, setEditingRates] = useState<boolean>(false);
+  const [rateDraft, setRateDraft] = useState<PaddyCommissionConfig>(currentConfig);
+
+  const openRateEditor = () => {
+    setRateDraft({ ...currentConfig });
+    setEditingRates(true);
+  };
+
+  const handleSaveRates = (e: React.FormEvent) => {
+    e.preventDefault();
+    upsertPaddyCommissionConfig({
+      ...rateDraft,
+      season: selectedSeason,
+      updatedAt: Date.now()
+    });
+    setEditingRates(false);
+  };
+
+  const [showBillModal, setShowBillModal] = useState(false);
+  const [editingBillId, setEditingBillId] = useState<string | null>(null);
+  const [billDate, setBillDate] = useState(format(new Date(), 'yyyy-MM-dd'));
+  const [billNumber, setBillNumber] = useState('');
+  const [billType, setBillType] = useState<PaddySocietyBill['billType']>('Commission');
+  const [partyName, setPartyName] = useState('महाराष्ट्र राज्य सहकारी मार्केटिंग फेडरेशन / महामंडळ');
+  const [claimedAmount, setClaimedAmount] = useState('');
+  const [receivedAmount, setReceivedAmount] = useState('0');
+  const [tdsOrDeduction, setTdsOrDeduction] = useState('0');
+  const [receivedDate, setReceivedDate] = useState('');
+  const [billRemarks, setBillRemarks] = useState('');
+  const [billSearch, setBillSearch] = useState('');
+  const [billStatusFilter, setBillStatusFilter] = useState<'ALL' | 'Pending' | 'Partial' | 'Received'>('ALL');
+
+  const seasonPurchaseStats = useMemo(() => {
+    const seasonRows =
+      selectedSeason === 'ALL'
+        ? paddyPurchases
+        : paddyPurchases.filter(p => p.season === selectedSeason);
+    const seasonDisp =
+      selectedSeason === 'ALL'
+        ? dispatches
+        : dispatches.filter(d => d.season === selectedSeason);
+
+    const purchaseBags = seasonRows.reduce(
+      (s, r) => s + (Number(r.godownBags) || 0) + (Number(r.shedBags) || 0) + (Number(r.openBags) || 0),
+      0
+    );
+    const purchaseWeight = seasonRows.reduce(
+      (s, r) => s + (Number(r.godownWeight) || 0) + (Number(r.shedWeight) || 0) + (Number(r.openWeight) || 0),
+      0
+    );
+    const dispatchBags = seasonDisp.reduce((s, d) => s + (Number(d.bags) || 0), 0);
+    const dispatchWeight = seasonDisp.reduce((s, d) => s + (Number(d.weight) || 0), 0);
+
+    return { purchaseBags, purchaseWeight, dispatchBags, dispatchWeight };
+  }, [paddyPurchases, dispatches, selectedSeason]);
+
+  const entitlementStats = useMemo(() => {
+    const { purchaseBags, purchaseWeight, dispatchWeight } = seasonPurchaseStats;
+    const earnedCommission = Math.round(purchaseWeight * (currentConfig.commissionPerQtl || 0));
+    const hamaliUnits = currentConfig.hamaliMode === 'per_bag' ? purchaseBags : purchaseWeight;
+    const earnedHamali = Math.round(hamaliUnits * (currentConfig.hamaliRate || 0));
+    const earnedTransport = Math.round(dispatchWeight * (currentConfig.transportPerQtl || 0));
+    const earnedGodown = Math.round(purchaseWeight * (currentConfig.godownRentPerQtl || 0));
+    const earnedOther = Math.round(purchaseWeight * (currentConfig.otherPerQtl || 0));
+    const totalEntitled = earnedCommission + earnedHamali + earnedTransport + earnedGodown + earnedOther;
+    return {
+      earnedCommission,
+      earnedHamali,
+      earnedTransport,
+      earnedGodown,
+      earnedOther,
+      totalEntitled
+    };
+  }, [seasonPurchaseStats, currentConfig]);
+
+  const seasonBills = useMemo(() => {
+    return paddySocietyBills
+      .filter(b => selectedSeason === 'ALL' || b.season === selectedSeason)
+      .filter(b => billStatusFilter === 'ALL' || b.status === billStatusFilter)
+      .filter(b => {
+        if (!billSearch.trim()) return true;
+        const q = billSearch.trim().toLowerCase();
+        return (
+          (b.billNumber || '').toLowerCase().includes(q) ||
+          b.partyName.toLowerCase().includes(q) ||
+          BILL_TYPE_LABELS[b.billType].toLowerCase().includes(q) ||
+          (b.remarks || '').toLowerCase().includes(q)
+        );
+      })
+      .sort((a, b) => (b.billDate || '').localeCompare(a.billDate || '') || b.timestamp - a.timestamp);
+  }, [paddySocietyBills, selectedSeason, billStatusFilter, billSearch]);
+
+  const billTotals = useMemo(() => {
+    const allSeasonBills = paddySocietyBills.filter(
+      b => selectedSeason === 'ALL' || b.season === selectedSeason
+    );
+    const totalClaimed = allSeasonBills.reduce((s, b) => s + (Number(b.claimedAmount) || 0), 0);
+    const totalReceived = allSeasonBills.reduce((s, b) => s + (Number(b.receivedAmount) || 0), 0);
+    const totalTds = allSeasonBills.reduce((s, b) => s + (Number(b.tdsOrDeduction) || 0), 0);
+    const pendingByBills = Math.max(0, totalClaimed - totalReceived - totalTds);
+    const pendingByEntitled = Math.max(0, entitlementStats.totalEntitled - totalReceived - totalTds);
+    return { totalClaimed, totalReceived, totalTds, pendingByBills, pendingByEntitled };
+  }, [paddySocietyBills, selectedSeason, entitlementStats.totalEntitled]);
+
+  const knownParties = useMemo(() => {
+    const set = new Set<string>(['महाराष्ट्र राज्य सहकारी मार्केटिंग फेडरेशन / महामंडळ']);
+    paddyDOs.forEach(d => { if (d.millName) set.add(d.millName); });
+    dispatches.forEach(d => { if (d.millName) set.add(d.millName); });
+    return Array.from(set);
+  }, [paddyDOs, dispatches]);
+
+  const openNewBillModal = (prefillType?: PaddySocietyBill['billType'], prefillAmount?: number) => {
+    setEditingBillId(null);
+    setBillDate(format(new Date(), 'yyyy-MM-dd'));
+    setBillNumber('');
+    setBillType(prefillType || 'Commission');
+    setPartyName('महाराष्ट्र राज्य सहकारी मार्केटिंग फेडरेशन / महामंडळ');
+    setClaimedAmount(prefillAmount && prefillAmount > 0 ? String(prefillAmount) : '');
+    setReceivedAmount('0');
+    setTdsOrDeduction('0');
+    setReceivedDate('');
+    setBillRemarks('');
+    setShowBillModal(true);
+  };
+
+  const openEditBillModal = (b: PaddySocietyBill) => {
+    setEditingBillId(b.id);
+    setBillDate(b.billDate);
+    setBillNumber(b.billNumber || '');
+    setBillType(b.billType);
+    setPartyName(b.partyName);
+    setClaimedAmount(String(b.claimedAmount));
+    setReceivedAmount(String(b.receivedAmount));
+    setTdsOrDeduction(String(b.tdsOrDeduction || 0));
+    setReceivedDate(b.receivedDate || '');
+    setBillRemarks(b.remarks || '');
+    setShowBillModal(true);
+  };
+
+  const computeBillStatus = (claimed: number, received: number, tds: number): PaddySocietyBill['status'] => {
+    if (claimed > 0 && received + tds >= claimed) return 'Received';
+    if (received > 0) return 'Partial';
+    return 'Pending';
+  };
+
+  const handleSaveBill = (e: React.FormEvent) => {
+    e.preventDefault();
+    const claimed = Math.max(0, parseNum(claimedAmount));
+    const received = Math.max(0, parseNum(receivedAmount));
+    const tds = Math.max(0, parseNum(tdsOrDeduction));
+    if (claimed <= 0) {
+      alert('कृपया बिलाची रक्कम भरा.');
+      return;
+    }
+    const targetSeason = selectedSeason === 'ALL' ? defaultSeasonCode : selectedSeason;
+    const payload: PaddySocietyBill = {
+      id: editingBillId || `pbill_${Date.now()}`,
+      season: targetSeason,
+      billDate,
+      billNumber: billNumber.trim() || undefined,
+      billType,
+      partyName: partyName.trim() || 'महामंडळ',
+      claimedAmount: claimed,
+      receivedAmount: received,
+      tdsOrDeduction: tds,
+      receivedDate: received > 0 ? (receivedDate || format(new Date(), 'yyyy-MM-dd')) : undefined,
+      status: computeBillStatus(claimed, received, tds),
+      remarks: billRemarks.trim() || undefined,
+      timestamp: Date.now()
+    };
+    if (editingBillId) updatePaddySocietyBill(payload);
+    else addPaddySocietyBill(payload);
+    setShowBillModal(false);
+  };
+
+  const handleMarkBillReceived = (b: PaddySocietyBill) => {
+    const settledAmount = Math.max(0, b.claimedAmount - (b.tdsOrDeduction || 0));
+    updatePaddySocietyBill({
+      ...b,
+      receivedAmount: settledAmount,
+      receivedDate: format(new Date(), 'yyyy-MM-dd'),
+      status: 'Received',
+      timestamp: Date.now()
+    });
+  };
+
+  const handleExportCommissionExcel = async () => {
+    const wb = XLSXStyle.utils.book_new();
+    const wsSummary = buildGenericStyledSheet({
+      title: 'संस्था कमिशन, हमाली व वाहतूक बिल हिशोब (गोषवारा)',
+      subtitle: `हंगाम: ${selectedSeason} | तारीख: ${format(new Date(), 'dd-MM-yyyy')}`,
+      headers: ['बाब (Particulars)', 'आधार (Unit/Qty)', 'दर (Rate ₹)', 'अंदाजित देय हक्क (₹)'],
+      rows: [
+        ['संस्था कमिशन (Commission)', `${seasonPurchaseStats.purchaseWeight.toFixed(2)} Qtl`, currentConfig.commissionPerQtl, entitlementStats.earnedCommission],
+        [
+          `हमाली / तोलई (${currentConfig.hamaliMode === 'per_bag' ? 'प्रति पोते' : 'प्रति क्विंटल'})`,
+          currentConfig.hamaliMode === 'per_bag' ? `${seasonPurchaseStats.purchaseBags} Bags` : `${seasonPurchaseStats.purchaseWeight.toFixed(2)} Qtl`,
+          currentConfig.hamaliRate,
+          entitlementStats.earnedHamali
+        ],
+        ['वाहतूक बिल (Transport - Dispatch वर)', `${seasonPurchaseStats.dispatchWeight.toFixed(2)} Qtl`, currentConfig.transportPerQtl, entitlementStats.earnedTransport],
+        ['गोदाम भाडे (Godown Rent)', `${seasonPurchaseStats.purchaseWeight.toFixed(2)} Qtl`, currentConfig.godownRentPerQtl || 0, entitlementStats.earnedGodown],
+        ['इतर अनुषांगिक खर्च (Other)', `${seasonPurchaseStats.purchaseWeight.toFixed(2)} Qtl`, currentConfig.otherPerQtl || 0, entitlementStats.earnedOther],
+        ['--- प्रत्यक्ष जमा व येणे बाकी ---', '', '', ''],
+        ['एकूण बिल सादर केलेली रक्कम (Claimed)', `${seasonBills.length} बिले`, '', billTotals.totalClaimed],
+        ['प्रत्यक्ष प्राप्त रक्कम (Received)', '', '', billTotals.totalReceived],
+        ['कपात / TDS (Deduction)', '', '', billTotals.totalTds],
+        ['येणे बाकी (बिलाप्रमाणे)', '', '', billTotals.pendingByBills]
+      ],
+      totalsRow: ['अंदाजित देय हक्काप्रमाणे शिल्लक येणे', '', '', billTotals.pendingByEntitled],
+      alignments: ['left', 'center', 'right', 'right'],
+      colWidths: [38, 22, 16, 22]
+    });
+
+    const wsLedger = buildGenericStyledSheet({
+      title: 'संस्थेचे कमिशन / हमाली / वाहतूक बिले नोंदवही',
+      subtitle: `हंगाम: ${selectedSeason}`,
+      headers: ['अ.क्र.', 'दिनांक', 'बिल क्र.', 'प्रकार', 'पार्टी / महामंडळ / मिल', 'बिल रक्कम (₹)', 'जमा रक्कम (₹)', 'TDS/कपात (₹)', 'येणे बाकी (₹)', 'स्थिती', 'जमा दिनांक', 'शेरा'],
+      rows: seasonBills.map((b, idx) => [
+        idx + 1,
+        fmtDate(b.billDate),
+        b.billNumber || '-',
+        BILL_TYPE_LABELS[b.billType],
+        b.partyName,
+        b.claimedAmount,
+        b.receivedAmount,
+        b.tdsOrDeduction || 0,
+        Math.max(0, b.claimedAmount - b.receivedAmount - (b.tdsOrDeduction || 0)),
+        b.status === 'Received' ? 'जमा (Received)' : b.status === 'Partial' ? 'अंशतः जमा' : 'प्रलंबित (Pending)',
+        fmtDate(b.receivedDate),
+        b.remarks || ''
+      ]),
+      totalsRow: [
+        '', '', '', '', 'एकूण',
+        billTotals.totalClaimed,
+        billTotals.totalReceived,
+        billTotals.totalTds,
+        billTotals.pendingByBills,
+        '', '', ''
+      ],
+      alignments: ['center', 'center', 'center', 'left', 'left', 'right', 'right', 'right', 'right', 'center', 'center', 'left'],
+      colWidths: [7, 12, 12, 24, 30, 15, 15, 14, 15, 15, 13, 22]
+    });
+
+    XLSXStyle.utils.book_append_sheet(wb, wsSummary, 'Billing_Summary');
+    XLSXStyle.utils.book_append_sheet(wb, wsLedger, 'Bills_Ledger');
+    await saveWorkbookBlob(wb, `Society_Paddy_Billing_${selectedSeason}_${format(new Date(), 'yyyy-MM-dd')}.xlsx`);
+  };
+
+  // ---------- Phase 2: Farmer Token & Mahamandal Farmer ID Tracker State ----------
+  const [tokenView, setTokenView] = useState<TokenSubView>('tokens');
+  const [tokenSearch, setTokenSearch] = useState('');
+  const [tokenStatusFilter, setTokenStatusFilter] = useState<'ALL' | 'Pending' | 'Partial' | 'Paid'>('ALL');
+  const [tokenLinkFilter, setTokenLinkFilter] = useState<'ALL' | 'linked' | 'non_member'>('ALL');
+
+  const [showTokenModal, setShowTokenModal] = useState(false);
+  const [editingTokenId, setEditingTokenId] = useState<string | null>(null);
+  const [memberLookupSearch, setMemberLookupSearch] = useState('');
+  const [tkMemberId, setTkMemberId] = useState<string>('');
+  const [tkMemberNo, setTkMemberNo] = useState<string>('');
+  const [tkPaddyFarmerId, setTkPaddyFarmerId] = useState('');
+  const [tkFarmerName, setTkFarmerName] = useState('');
+  const [tkVillage, setTkVillage] = useState('');
+  const [tkMobile, setTkMobile] = useState('');
+  const [tkAadhar, setTkAadhar] = useState('');
+  const [tkBankAcc, setTkBankAcc] = useState('');
+  const [tkTokenNo, setTkTokenNo] = useState('');
+  const [tkPurchaseDate, setTkPurchaseDate] = useState(format(new Date(), 'yyyy-MM-dd'));
+  const [tkVariety, setTkVariety] = useState('सामान्य (Common)');
+  const [tkBags, setTkBags] = useState('');
+  const [tkWeightQtl, setTkWeightQtl] = useState('');
+  const [tkRatePerQtl, setTkRatePerQtl] = useState('2300');
+  const [tkGrossAmount, setTkGrossAmount] = useState('');
+  const [tkPaidAmount, setTkPaidAmount] = useState('0');
+  const [tkPaymentDate, setTkPaymentDate] = useState('');
+  const [tkUtrRef, setTkUtrRef] = useState('');
+  const [tkRemarks, setTkRemarks] = useState('');
+  const [syncPaddyIdToMember, setSyncPaddyIdToMember] = useState(true);
+
+  const [showImportModal, setShowImportModal] = useState(false);
+  const [saveMatchedPaddyIdToMembers, setSaveMatchedPaddyIdToMembers] = useState(true);
+  const [importSummary, setImportSummary] = useState<string | null>(null);
+
+  const memberMatchLookup = useMemo(() => {
+    const byPaddyId = new Map<string, Member>();
+    const byAadhar = new Map<string, Member>();
+    const byBank = new Map<string, Member>();
+    const byNameVillage = new Map<string, Member>();
+
+    members.forEach(m => {
+      if (m.paddyFarmerId) byPaddyId.set(normalizeText(m.paddyFarmerId), m);
+      const cleanAad = normalizeDigitsOnly(m.aadhar);
+      if (cleanAad.length >= 8) byAadhar.set(cleanAad, m);
+      const cleanBank = normalizeDigitsOnly(m.bankAccountNo);
+      if (cleanBank.length >= 6) byBank.set(cleanBank, m);
+      byNameVillage.set(`${normalizeText(m.name)}|${normalizeText(m.village)}`, m);
+      if (m.nameEn) {
+        byNameVillage.set(`${normalizeText(m.nameEn)}|${normalizeText(m.villageEn || m.village)}`, m);
+      }
+    });
+
+    return {
+      findMatch: (paddyFarmerId?: string, aadhar?: string, bankAcc?: string, name?: string, village?: string): Member | undefined => {
+        if (paddyFarmerId) {
+          const hit = byPaddyId.get(normalizeText(paddyFarmerId));
+          if (hit) return hit;
+        }
+        const cleanAad = normalizeDigitsOnly(aadhar);
+        if (cleanAad.length >= 8) {
+          const hit = byAadhar.get(cleanAad);
+          if (hit) return hit;
+        }
+        const cleanBank = normalizeDigitsOnly(bankAcc);
+        if (cleanBank.length >= 6) {
+          const hit = byBank.get(cleanBank);
+          if (hit) return hit;
+        }
+        if (name && village) {
+          const hit = byNameVillage.get(`${normalizeText(name)}|${normalizeText(village)}`);
+          if (hit) return hit;
+        }
+        return undefined;
+      }
+    };
+  }, [members]);
+
+  const seasonTokens = useMemo(() => {
+    return paddyTokens
+      .filter(t => selectedSeason === 'ALL' || t.season === selectedSeason)
+      .filter(t => tokenStatusFilter === 'ALL' || t.paymentStatus === tokenStatusFilter)
+      .filter(t => {
+        if (tokenLinkFilter === 'linked') return !!t.memberId;
+        if (tokenLinkFilter === 'non_member') return !t.memberId;
+        return true;
+      })
+      .filter(t => {
+        if (!tokenSearch.trim()) return true;
+        const q = tokenSearch.trim().toLowerCase();
+        return (
+          t.farmerName.toLowerCase().includes(q) ||
+          (t.paddyFarmerId || '').toLowerCase().includes(q) ||
+          (t.tokenNumber || '').toLowerCase().includes(q) ||
+          (t.village || '').toLowerCase().includes(q) ||
+          (t.memberNo || '').toLowerCase().includes(q) ||
+          (t.mobile || '').toLowerCase().includes(q)
+        );
+      })
+      .sort((a, b) => (b.purchaseDate || '').localeCompare(a.purchaseDate || '') || b.timestamp - a.timestamp);
+  }, [paddyTokens, selectedSeason, tokenStatusFilter, tokenLinkFilter, tokenSearch]);
+
+  const farmerAggregates = useMemo(() => {
+    const map = new Map<string, {
+      key: string;
+      paddyFarmerId: string;
+      memberId?: string;
+      memberNo?: string;
+      name: string;
+      village: string;
+      mobile?: string;
+      bankAccountNo?: string;
+      govtFarmerId?: string;
+      tokenCount: number;
+      totalBags: number;
+      totalWeightQtl: number;
+      totalGross: number;
+      totalPaid: number;
+    }>();
+
+    // Seed from registered Mahamandal profiles first (so zero-token imported profiles are visible too!)
+    paddyFarmerProfiles
+      .filter(p => selectedSeason === 'ALL' || p.season === selectedSeason)
+      .forEach(p => {
+        const key = `${p.season}_${(p.paddyFarmerId || p.name).trim().toLowerCase()}`;
+        const existing = map.get(key);
+        if (!existing) {
+          map.set(key, {
+            key,
+            paddyFarmerId: p.paddyFarmerId,
+            memberId: p.memberId,
+            memberNo: p.memberNo,
+            name: p.name,
+            village: p.village,
+            mobile: p.mobile,
+            bankAccountNo: p.bankAccountNo,
+            govtFarmerId: p.govtFarmerId,
+            tokenCount: 0,
+            totalBags: 0,
+            totalWeightQtl: 0,
+            totalGross: 0,
+            totalPaid: 0
+          });
+        }
+      });
+
+    paddyTokens
+      .filter(t => selectedSeason === 'ALL' || t.season === selectedSeason)
+      .forEach(t => {
+        const key = `${t.season}_${(t.paddyFarmerId || t.farmerName).trim().toLowerCase()}`;
+        const existing = map.get(key) || {
+          key,
+          paddyFarmerId: t.paddyFarmerId,
+          memberId: t.memberId,
+          memberNo: t.memberNo,
+          name: t.farmerName,
+          village: t.village,
+          mobile: t.mobile,
+          bankAccountNo: t.bankAccountNo,
+          tokenCount: 0,
+          totalBags: 0,
+          totalWeightQtl: 0,
+          totalGross: 0,
+          totalPaid: 0
+        };
+        existing.tokenCount += 1;
+        existing.totalBags += Number(t.bags) || 0;
+        existing.totalWeightQtl += Number(t.weightQtl) || 0;
+        existing.totalGross += Number(t.grossAmount) || 0;
+        existing.totalPaid += Number(t.paidAmount) || 0;
+        if (!existing.memberId && t.memberId) {
+          existing.memberId = t.memberId;
+          existing.memberNo = t.memberNo;
+        }
+        map.set(key, existing);
+      });
+
+    return Array.from(map.values())
+      .filter(f => {
+        if (tokenLinkFilter === 'linked') return !!f.memberId;
+        if (tokenLinkFilter === 'non_member') return !f.memberId;
+        return true;
+      })
+      .filter(f => {
+        if (tokenStatusFilter === 'ALL') return true;
+        const pending = Math.max(0, f.totalGross - f.totalPaid);
+        if (tokenStatusFilter === 'Paid') return f.totalGross > 0 && pending <= 0;
+        if (tokenStatusFilter === 'Partial') return f.totalPaid > 0 && pending > 0;
+        return f.totalPaid <= 0 && f.totalGross > 0;
+      })
+      .filter(f => {
+        if (!tokenSearch.trim()) return true;
+        const q = tokenSearch.trim().toLowerCase();
+        return (
+          f.name.toLowerCase().includes(q) ||
+          (f.paddyFarmerId || '').toLowerCase().includes(q) ||
+          (f.village || '').toLowerCase().includes(q) ||
+          (f.memberNo || '').toLowerCase().includes(q)
+        );
+      })
+      .sort((a, b) => b.totalWeightQtl - a.totalWeightQtl || a.name.localeCompare(b.name));
+  }, [paddyFarmerProfiles, paddyTokens, selectedSeason, tokenLinkFilter, tokenStatusFilter, tokenSearch]);
+
+  const tokenSummaryKPI = useMemo(() => {
+    const allInSeason = paddyTokens.filter(t => selectedSeason === 'ALL' || t.season === selectedSeason);
+    const profilesInSeason = paddyFarmerProfiles.filter(p => selectedSeason === 'ALL' || p.season === selectedSeason);
+    const uniqueFarmerKeys = new Set([
+      ...profilesInSeason.map(p => (p.paddyFarmerId || p.name).toLowerCase()),
+      ...allInSeason.map(t => (t.paddyFarmerId || t.farmerName).toLowerCase())
+    ]);
+    const linkedMemberIds = new Set(allInSeason.filter(t => t.memberId).map(t => t.memberId!));
+    const totalBags = allInSeason.reduce((s, t) => s + (Number(t.bags) || 0), 0);
+    const totalWeightQtl = allInSeason.reduce((s, t) => s + (Number(t.weightQtl) || 0), 0);
+    const totalGross = allInSeason.reduce((s, t) => s + (Number(t.grossAmount) || 0), 0);
+    const totalPaid = allInSeason.reduce((s, t) => s + (Number(t.paidAmount) || 0), 0);
+    const totalPending = Math.max(0, totalGross - totalPaid);
+    return {
+      farmerCount: uniqueFarmerKeys.size,
+      linkedMemberCount: linkedMemberIds.size,
+      tokenCount: allInSeason.length,
+      totalBags,
+      totalWeightQtl,
+      totalGross,
+      totalPaid,
+      totalPending
+    };
+  }, [paddyTokens, paddyFarmerProfiles, selectedSeason]);
+
+  const memberDropdownResults = useMemo(() => {
+    const q = memberLookupSearch.trim().toLowerCase();
+    if (!q) return [];
+    return members
+      .filter(m =>
+        m.name.toLowerCase().includes(q) ||
+        (m.nameEn || '').toLowerCase().includes(q) ||
+        m.memberNo.toLowerCase().includes(q) ||
+        (m.paddyFarmerId || '').toLowerCase().includes(q) ||
+        (m.farmerId || '').toLowerCase().includes(q) ||
+        (m.mobile || '').includes(q)
+      )
+      .slice(0, 8);
+  }, [members, memberLookupSearch]);
+
+  const handleSelectMemberForToken = (m: Member) => {
+    setTkMemberId(m.id);
+    setTkMemberNo(m.memberNo);
+    setTkFarmerName(m.name);
+    setTkVillage(m.village);
+    setTkMobile(m.mobile || '');
+    setTkAadhar(m.aadhar || '');
+    setTkBankAcc(m.bankAccountNo || '');
+    if (m.paddyFarmerId) setTkPaddyFarmerId(m.paddyFarmerId);
+    setMemberLookupSearch('');
+  };
+
+  const openNewTokenModal = () => {
+    setEditingTokenId(null);
+    setMemberLookupSearch('');
+    setTkMemberId('');
+    setTkMemberNo('');
+    setTkPaddyFarmerId('');
+    setTkFarmerName('');
+    setTkVillage('इळदा');
+    setTkMobile('');
+    setTkAadhar('');
+    setTkBankAcc('');
+    setTkTokenNo('');
+    setTkPurchaseDate(format(new Date(), 'yyyy-MM-dd'));
+    setTkVariety('सामान्य (Common)');
+    setTkBags('');
+    setTkWeightQtl('');
+    setTkRatePerQtl('2300');
+    setTkGrossAmount('');
+    setTkPaidAmount('0');
+    setTkPaymentDate('');
+    setTkUtrRef('');
+    setTkRemarks('');
+    setSyncPaddyIdToMember(true);
+    setShowTokenModal(true);
+  };
+
+  const openEditTokenModal = (t: PaddyTokenRecord) => {
+    setEditingTokenId(t.id);
+    setMemberLookupSearch('');
+    setTkMemberId(t.memberId || '');
+    setTkMemberNo(t.memberNo || '');
+    setTkPaddyFarmerId(t.paddyFarmerId);
+    setTkFarmerName(t.farmerName);
+    setTkVillage(t.village);
+    setTkMobile(t.mobile || '');
+    setTkAadhar(t.aadhar || '');
+    setTkBankAcc(t.bankAccountNo || '');
+    setTkTokenNo(t.tokenNumber);
+    setTkPurchaseDate(t.purchaseDate);
+    setTkVariety(t.paddyVariety || 'सामान्य (Common)');
+    setTkBags(String(t.bags));
+    setTkWeightQtl(String(t.weightQtl));
+    setTkRatePerQtl(String(t.ratePerQtl));
+    setTkGrossAmount(String(t.grossAmount));
+    setTkPaidAmount(String(t.paidAmount));
+    setTkPaymentDate(t.paymentDate || '');
+    setTkUtrRef(t.utrOrRef || '');
+    setTkRemarks(t.remarks || '');
+    setShowTokenModal(true);
+  };
+
+  const updateWeightOrRate = (nextWeight: string, nextRate: string) => {
+    setTkWeightQtl(nextWeight);
+    setTkRatePerQtl(nextRate);
+    const w = parseNum(nextWeight);
+    const r = parseNum(nextRate);
+    if (w > 0 && r > 0) {
+      setTkGrossAmount(String(Math.round(w * r)));
+    }
+  };
+
+  const handleSaveToken = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!tkFarmerName.trim() || !tkTokenNo.trim()) {
+      alert('शेतकऱ्याचे नाव आणि टोकन क्रमांक आवश्यक आहे.');
+      return;
+    }
+    const targetSeason = selectedSeason === 'ALL' ? defaultSeasonCode : selectedSeason;
+    const bags = Math.max(0, Math.round(parseNum(tkBags)));
+    const weightQtl = Math.max(0, parseNum(tkWeightQtl));
+    const ratePerQtl = Math.max(0, parseNum(tkRatePerQtl));
+    const grossAmount = Math.max(0, Math.round(parseNum(tkGrossAmount) || weightQtl * ratePerQtl));
+    const paidAmount = Math.max(0, Math.round(parseNum(tkPaidAmount)));
+    const paymentStatus: PaddyTokenRecord['paymentStatus'] =
+      grossAmount > 0 && paidAmount >= grossAmount ? 'Paid' : paidAmount > 0 ? 'Partial' : 'Pending';
+
+    // Auto-match member if not explicitly selected
+    const matched = tkMemberId
+      ? members.find(m => m.id === tkMemberId)
+      : memberMatchLookup.findMatch(tkPaddyFarmerId, tkAadhar, tkBankAcc, tkFarmerName, tkVillage);
+
+    const payload: PaddyTokenRecord = {
+      id: editingTokenId || `ptok_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      season: targetSeason,
+      paddyFarmerId: tkPaddyFarmerId.trim() || tkTokenNo.trim(),
+      memberId: matched?.id || undefined,
+      memberNo: matched?.memberNo || tkMemberNo || undefined,
+      farmerName: tkFarmerName.trim(),
+      village: tkVillage.trim() || 'इळदा',
+      mobile: tkMobile.trim() || undefined,
+      aadhar: tkAadhar.trim() || undefined,
+      bankAccountNo: tkBankAcc.trim() || undefined,
+      tokenNumber: tkTokenNo.trim(),
+      purchaseDate: tkPurchaseDate,
+      paddyVariety: tkVariety.trim() || undefined,
+      bags,
+      weightQtl,
+      ratePerQtl,
+      grossAmount,
+      paidAmount,
+      paymentDate: paidAmount > 0 ? (tkPaymentDate || format(new Date(), 'yyyy-MM-dd')) : undefined,
+      paymentStatus,
+      utrOrRef: tkUtrRef.trim() || undefined,
+      remarks: tkRemarks.trim() || undefined,
+      timestamp: Date.now()
+    };
+
+    if (editingTokenId) updatePaddyToken(payload);
+    else addPaddyToken(payload);
+
+    if (matched && tkPaddyFarmerId.trim() && syncPaddyIdToMember && !matched.paddyFarmerId) {
+      updateMember({ ...matched, paddyFarmerId: tkPaddyFarmerId.trim() });
+    }
+
+    setShowTokenModal(false);
+  };
+
+  const handleMarkTokenPaid = (t: PaddyTokenRecord) => {
+    updatePaddyToken({
+      ...t,
+      paidAmount: t.grossAmount,
+      paymentDate: format(new Date(), 'yyyy-MM-dd'),
+      paymentStatus: 'Paid',
+      timestamp: Date.now()
+    });
+  };
+
+  const handleDownloadTokenTemplate = () => {
+    const headers = [
+      'PaddyFarmerID',
+      'GovtFarmerID',
+      'FarmerName',
+      'Village',
+      'Mobile',
+      'Aadhar',
+      'BankAccountNo',
+      'TokenNo',
+      'PurchaseDate',
+      'Variety',
+      'Bags',
+      'WeightQtl',
+      'RatePerQtl',
+      'GrossAmount',
+      'PaidAmount',
+      'PaymentDate',
+      'UTR',
+      'Remarks'
+    ];
+    const sample1 = [
+      'MH-PADDY-10025',
+      '987654321012',
+      'सुजान इसर बागडेरीया',
+      'ईळदा',
+      '9876543210',
+      '123456789012',
+      '02003020001234',
+      'TK-2501',
+      '15-12-2025',
+      'सामान्य (Common)',
+      '50',
+      '20.00',
+      '2300',
+      '46000',
+      '46000',
+      '22-12-2025',
+      'PFMS998877',
+      'DBT पूर्ण'
+    ];
+    const wb = XLSX.utils.book_new();
+    const ws = XLSX.utils.aoa_to_sheet([headers, sample1]);
+    XLSX.utils.book_append_sheet(wb, ws, 'Mahamandal_Tokens');
+    XLSX.writeFile(wb, 'Mahamandal_Paddy_Tokens_Template.xlsx');
+  };
+
+  const handleImportMahamandalExcel = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const buf = await file.arrayBuffer();
+      const wb = XLSX.read(buf, { type: 'array', cellDates: true });
+      const ws = wb.Sheets[wb.SheetNames[0]];
+      const rows = XLSX.utils.sheet_to_json<any[]>(ws, { header: 1 });
+      if (!rows || rows.length < 2) {
+        alert('Excel फाईलमध्ये डेटा रिकामा आहे.');
+        e.target.value = '';
+        return;
+      }
+
+      const headers = (rows[0] as any[]).map(h => String(h || '').trim().toLowerCase());
+      const findCol = (candidates: string[]) =>
+        headers.findIndex(h => candidates.some(c => h === c || h.includes(c)));
+
+      const idxPaddyId = findCol(['paddyfarmerid', 'paddy farmer id', 'mahamandal', 'procurement id', 'किसान आयडी', 'महामंडळ', 'farmerid', 'farmer id', 'kisan id']);
+      const idxGovtId = findCol(['govtfarmerid', 'govt farmer id', 'agristack', '७/१२', '7/12']);
+      const idxName = findCol(['farmername', 'farmer name', 'name', 'शेतकरी नाव', 'शेतकऱ्याचे नाव', 'नाव']);
+      const idxVillage = findCol(['village', 'गाव', 'city']);
+      const idxMobile = findCol(['mobile', 'phone', 'मोबाईल']);
+      const idxAadhar = findCol(['aadhar', 'aadhaar', 'uid', 'आधार']);
+      const idxBank = findCol(['bankaccountno', 'bank account', 'bank acc', 'बँक खाते', 'account no']);
+      const idxToken = findCol(['tokenno', 'token no', 'token number', 'टोकन', 'receipt']);
+      const idxDate = findCol(['purchasedate', 'purchase date', 'date', 'दिनांक', 'तारीख']);
+      const idxVariety = findCol(['variety', 'grade', 'धान प्रकार', 'प्रकार']);
+      const idxBags = findCol(['bags', 'पोती', 'पोते']);
+      const idxWeight = findCol(['weightqtl', 'weight', 'qtl', 'quantity', 'वजन', 'क्विंटल']);
+      const idxRate = findCol(['rateperqtl', 'rate', 'msp', 'दर']);
+      const idxGross = findCol(['grossamount', 'gross', 'total amount', 'amount', 'रक्कम', 'देय']);
+      const idxPaid = findCol(['paidamount', 'paid', 'जमा रक्कम', 'जमा']);
+      const idxPayDate = findCol(['paymentdate', 'payment date', 'जमा तारीख']);
+      const idxPayStatus = findCol(['paymentstatus', 'payment status', 'status', 'स्थिती']);
+      const idxUtr = findCol(['utr', 'ref', 'संदर्भ']);
+      const idxRemarks = findCol(['remarks', 'note', 'शेरा']);
+
+      if (idxName === -1) {
+        alert("Excel मध्ये 'FarmerName' / 'नाव' हा कॉलम सापडला नाही.");
+        e.target.value = '';
+        return;
+      }
+
+      const targetSeason = selectedSeason === 'ALL' ? defaultSeasonCode : selectedSeason;
+      const newProfiles: PaddyFarmerProfile[] = [];
+      const newTokens: PaddyTokenRecord[] = [];
+      const memberUpdates: Array<{ memberId: string; paddyFarmerId: string }> = [];
+      let linkedCount = 0;
+      let nonMemberCount = 0;
+
+      for (let r = 1; r < rows.length; r++) {
+        const row = rows[r] as any[];
+        if (!row || row.every(c => c === undefined || c === null || String(c).trim() === '')) continue;
+
+        const name = String(row[idxName] || '').trim();
+        if (!name) continue;
+
+        const paddyFarmerId = idxPaddyId !== -1 ? String(row[idxPaddyId] || '').trim() : '';
+        const govtFarmerId = idxGovtId !== -1 ? String(row[idxGovtId] || '').trim() : '';
+        const village = idxVillage !== -1 ? String(row[idxVillage] || '').trim() : 'इळदा';
+        const mobile = idxMobile !== -1 ? String(row[idxMobile] || '').trim() : '';
+        const aadhar = idxAadhar !== -1 ? String(row[idxAadhar] || '').trim() : '';
+        const bankAcc = idxBank !== -1 ? String(row[idxBank] || '').trim() : '';
+
+        const matchedMember = memberMatchLookup.findMatch(paddyFarmerId, aadhar, bankAcc, name, village);
+        if (matchedMember) {
+          linkedCount++;
+          if (saveMatchedPaddyIdToMembers && paddyFarmerId && !matchedMember.paddyFarmerId) {
+            memberUpdates.push({ memberId: matchedMember.id, paddyFarmerId });
+          }
+        } else {
+          nonMemberCount++;
+        }
+
+        const effectivePaddyId = paddyFarmerId || (matchedMember?.paddyFarmerId || '') || `PF-${r}`;
+
+        newProfiles.push({
+          id: `pprof_${targetSeason}_${effectivePaddyId}`,
+          season: targetSeason,
+          paddyFarmerId: effectivePaddyId,
+          memberId: matchedMember?.id,
+          memberNo: matchedMember?.memberNo,
+          name,
+          village: village || matchedMember?.village || 'इळदा',
+          mobile: mobile || matchedMember?.mobile || undefined,
+          aadhar: aadhar || undefined,
+          bankAccountNo: bankAcc || matchedMember?.bankAccountNo || undefined,
+          govtFarmerId: govtFarmerId || matchedMember?.farmerId || undefined,
+          timestamp: Date.now()
+        });
+
+        const tokenNo = idxToken !== -1 ? String(row[idxToken] || '').trim() : '';
+        const bags = idxBags !== -1 ? Math.round(parseNum(row[idxBags])) : 0;
+        const weightQtl = idxWeight !== -1 ? parseNum(row[idxWeight]) : 0;
+        const ratePerQtl = idxRate !== -1 ? parseNum(row[idxRate]) : 2300;
+        const grossAmount =
+          idxGross !== -1 && parseNum(row[idxGross]) > 0
+            ? Math.round(parseNum(row[idxGross]))
+            : Math.round(weightQtl * (ratePerQtl || 2300));
+        let paidAmount = idxPaid !== -1 ? Math.round(parseNum(row[idxPaid])) : 0;
+        const rawStatusStr = idxPayStatus !== -1 ? String(row[idxPayStatus] || '').trim().toLowerCase() : '';
+        if (paidAmount === 0 && grossAmount > 0 && /paid|पूर्ण|जमा|completed|done/.test(rawStatusStr)) {
+          paidAmount = grossAmount;
+        }
+
+        // Only add a token record if token number or weight/bags/amount exist
+        if (tokenNo || weightQtl > 0 || bags > 0 || grossAmount > 0) {
+          const paymentStatus: PaddyTokenRecord['paymentStatus'] =
+            grossAmount > 0 && paidAmount >= grossAmount ? 'Paid' : paidAmount > 0 ? 'Partial' : 'Pending';
+
+          newTokens.push({
+            id: `ptok_${Date.now()}_${r}`,
+            season: targetSeason,
+            paddyFarmerId: effectivePaddyId,
+            memberId: matchedMember?.id,
+            memberNo: matchedMember?.memberNo,
+            farmerName: name,
+            village: village || matchedMember?.village || 'इळदा',
+            mobile: mobile || matchedMember?.mobile || undefined,
+            aadhar: aadhar || undefined,
+            bankAccountNo: bankAcc || matchedMember?.bankAccountNo || undefined,
+            tokenNumber: tokenNo || `TK-${r}`,
+            purchaseDate: idxDate !== -1 ? parseExcelDateToISO(row[idxDate]) : format(new Date(), 'yyyy-MM-dd'),
+            paddyVariety: idxVariety !== -1 ? String(row[idxVariety] || '').trim() || undefined : undefined,
+            bags,
+            weightQtl,
+            ratePerQtl: ratePerQtl || 2300,
+            grossAmount,
+            paidAmount,
+            paymentDate: paidAmount > 0 && idxPayDate !== -1 ? parseExcelDateToISO(row[idxPayDate]) : undefined,
+            paymentStatus,
+            utrOrRef: idxUtr !== -1 ? String(row[idxUtr] || '').trim() || undefined : undefined,
+            remarks: idxRemarks !== -1 ? String(row[idxRemarks] || '').trim() || undefined : undefined,
+            timestamp: Date.now()
+          });
+        }
+      }
+
+      importPaddyTokensAndProfiles(newProfiles, newTokens, memberUpdates);
+      setImportSummary(
+        `हंगाम ${targetSeason}: एकूण ${newProfiles.length} शेतकरी प्रोफाईल्स व ${newTokens.length} टोकन नोंदी इम्पोर्ट झाल्या (${linkedCount} सभासदांशी लिंक, ${nonMemberCount} बिगर-सभासद, ${memberUpdates.length} प्रोफाईलवर नवीन महामंडळ Farmer ID जतन).`
+      );
+    } catch (err) {
+      console.error('Import failed:', err);
+      alert('Excel फाईल वाचताना त्रुटी आली. कृपया फॉरमॅट तपासा.');
+    } finally {
+      e.target.value = '';
+    }
+  };
+
+  const handleExportTokensExcel = async () => {
+    const wb = XLSXStyle.utils.book_new();
+
+    const wsTokens = buildGenericStyledSheet({
+      title: 'शेतकरीनिहाय धान खरेदी टोकन व पेमेंट ट्रॅकर',
+      subtitle: `हंगाम: ${selectedSeason} | तारीख: ${format(new Date(), 'dd-MM-yyyy')}`,
+      headers: [
+        'अ.क्र.', 'महामंडळ Farmer ID', 'सभासद क्र.', 'शेतकऱ्याचे नाव', 'गाव',
+        'टोकन क्र.', 'खरेदी दिनांक', 'पोती', 'वजन (Qtl)', 'दर (₹)',
+        'एकूण देय (₹)', 'जमा रक्कम (₹)', 'येणे बाकी (₹)', 'पेमेंट स्थिती', 'UTR / संदर्भ'
+      ],
+      rows: seasonTokens.map((t, idx) => [
+        idx + 1,
+        t.paddyFarmerId,
+        t.memberNo || 'बिगर-सभासद',
+        t.farmerName,
+        t.village,
+        t.tokenNumber,
+        fmtDate(t.purchaseDate),
+        t.bags,
+        Number((t.weightQtl || 0).toFixed(2)),
+        t.ratePerQtl,
+        t.grossAmount,
+        t.paidAmount,
+        Math.max(0, t.grossAmount - t.paidAmount),
+        t.paymentStatus === 'Paid' ? 'पूर्ण जमा (Paid)' : t.paymentStatus === 'Partial' ? 'अंशतः जमा' : 'प्रलंबित (Pending)',
+        t.utrOrRef || '-'
+      ]),
+      totalsRow: [
+        '', '', '', `एकूण (${seasonTokens.length} टोकन)`, '', '', '',
+        seasonTokens.reduce((s, t) => s + t.bags, 0),
+        Number(seasonTokens.reduce((s, t) => s + t.weightQtl, 0).toFixed(2)),
+        '',
+        seasonTokens.reduce((s, t) => s + t.grossAmount, 0),
+        seasonTokens.reduce((s, t) => s + t.paidAmount, 0),
+        seasonTokens.reduce((s, t) => s + Math.max(0, t.grossAmount - t.paidAmount), 0),
+        '', ''
+      ],
+      alignments: ['center', 'center', 'center', 'left', 'center', 'center', 'center', 'right', 'right', 'right', 'right', 'right', 'right', 'center', 'center'],
+      colWidths: [7, 18, 13, 26, 14, 14, 12, 10, 12, 10, 15, 15, 15, 16, 18]
+    });
+
+    const wsFarmers = buildGenericStyledSheet({
+      title: 'महामंडळ शेतकरीनिहाय धान विक्री गोषवारा',
+      subtitle: `हंगाम: ${selectedSeason}`,
+      headers: [
+        'अ.क्र.', 'महामंडळ Farmer ID', 'प्रकार / सभासद क्र.', 'शेतकऱ्याचे नाव', 'गाव',
+        'एकूण टोकन', 'एकूण पोती', 'एकूण वजन (Qtl)', 'एकूण देय (₹)', 'जमा रक्कम (₹)', 'येणे बाकी (₹)'
+      ],
+      rows: farmerAggregates.map((f, idx) => [
+        idx + 1,
+        f.paddyFarmerId,
+        f.memberNo ? `सभासद (${f.memberNo})` : 'बिगर-सभासद',
+        f.name,
+        f.village,
+        f.tokenCount,
+        f.totalBags,
+        Number(f.totalWeightQtl.toFixed(2)),
+        f.totalGross,
+        f.totalPaid,
+        Math.max(0, f.totalGross - f.totalPaid)
+      ]),
+      totalsRow: [
+        '', '', '', `एकूण (${farmerAggregates.length} शेतकरी)`, '',
+        farmerAggregates.reduce((s, f) => s + f.tokenCount, 0),
+        farmerAggregates.reduce((s, f) => s + f.totalBags, 0),
+        Number(farmerAggregates.reduce((s, f) => s + f.totalWeightQtl, 0).toFixed(2)),
+        farmerAggregates.reduce((s, f) => s + f.totalGross, 0),
+        farmerAggregates.reduce((s, f) => s + f.totalPaid, 0),
+        farmerAggregates.reduce((s, f) => s + Math.max(0, f.totalGross - f.totalPaid), 0)
+      ],
+      alignments: ['center', 'center', 'center', 'left', 'center', 'center', 'right', 'right', 'right', 'right', 'right'],
+      colWidths: [7, 20, 18, 28, 15, 12, 12, 14, 15, 15, 15]
+    });
+
+    XLSXStyle.utils.book_append_sheet(wb, wsTokens, 'Paddy_Tokens_List');
+    XLSXStyle.utils.book_append_sheet(wb, wsFarmers, 'Farmer_Wise_Summary');
+    await saveWorkbookBlob(wb, `Paddy_Farmer_Tokens_${selectedSeason}_${format(new Date(), 'yyyy-MM-dd')}.xlsx`);
+  };
+
+  return (
+    <div className="p-4 md:p-6 pb-24 space-y-5">
+      {/* Page Header */}
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-white dark:bg-slate-800 p-4 rounded-2xl shadow-sm border border-slate-200 dark:border-slate-700">
+        <div className="flex items-center gap-3">
+          <button
+            onClick={() => navigate('/paddy-purchase')}
+            className="p-2 rounded-xl bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 transition"
+            title="धान खरेदीकडे परत जा"
+          >
+            <ArrowLeft size={18} />
+          </button>
+          <div>
+            <h1 className="text-xl md:text-2xl font-bold text-slate-800 dark:text-white flex items-center gap-2">
+              <Receipt className="text-emerald-600" />
+              धान कमिशन बिल व शेतकरी टोकन ट्रॅकर
+            </h1>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              संस्थेचे कमिशन/हमाली/वाहतूक हिशोब व महामंडळ शेतकरी ID नुसार स्वतंत्र हंगामनिहाय टोकन पेमेंट ट्रॅकर
+            </p>
+          </div>
+        </div>
+
+        {/* Season Selector & Main Tabs */}
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="flex items-center gap-2 bg-slate-50 dark:bg-slate-900 px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700">
+            <span className="text-xs font-bold text-slate-500 dark:text-slate-400">हंगाम:</span>
+            <select
+              value={selectedSeason}
+              onChange={(e) => setSelectedSeason(e.target.value)}
+              className="bg-transparent text-sm font-bold text-slate-800 dark:text-white outline-none"
+            >
+              {paddySeasons.map(s => (
+                <option key={s.id} value={s.code} className="bg-white dark:bg-slate-800">
+                  {s.name} ({s.code})
+                </option>
+              ))}
+              {!paddySeasons.some(s => s.code === defaultSeasonCode) && (
+                <option value={defaultSeasonCode} className="bg-white dark:bg-slate-800">
+                  {defaultSeasonCode}
+                </option>
+              )}
+              <option value="ALL" className="bg-white dark:bg-slate-800">सर्व हंगाम (All)</option>
+            </select>
+          </div>
+
+          <div className="flex p-1 bg-slate-100 dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-700">
+            <button
+              onClick={() => setMainTab('commission')}
+              className={`px-3.5 py-1.5 rounded-lg text-xs md:text-sm font-bold flex items-center gap-1.5 transition ${
+                mainTab === 'commission'
+                  ? 'bg-emerald-600 text-white shadow-sm'
+                  : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-800'
+              }`}
+            >
+              <Coins size={15} /> कमिशन व बिल हिशोब
+            </button>
+            <button
+              onClick={() => setMainTab('tokens')}
+              className={`px-3.5 py-1.5 rounded-lg text-xs md:text-sm font-bold flex items-center gap-1.5 transition ${
+                mainTab === 'tokens'
+                  ? 'bg-blue-600 text-white shadow-sm'
+                  : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-800'
+              }`}
+            >
+              <Users size={15} /> शेतकरी टोकन व पेमेंट
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* ===================== TAB 1: MILL & COMMISSION BILLING ===================== */}
+      {mainTab === 'commission' && (
+        <div className="space-y-5">
+          {/* KPI Cards */}
+          <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
+            <div className="bg-white dark:bg-slate-800 p-4 rounded-xl border border-slate-200 dark:border-slate-700 shadow-sm">
+              <div className="text-[11px] font-bold text-slate-500 uppercase">खरेदी व Dispatch आधार</div>
+              <div className="text-lg font-black text-slate-800 dark:text-white mt-1">
+                {seasonPurchaseStats.purchaseWeight.toFixed(2)} <span className="text-xs font-semibold">Qtl</span>
+              </div>
+              <div className="text-[11px] text-slate-500 mt-0.5">
+                {seasonPurchaseStats.purchaseBags.toLocaleString()} पोती | वाहतूक: {seasonPurchaseStats.dispatchWeight.toFixed(2)} Qtl
+              </div>
+            </div>
+
+            <div className="bg-emerald-50 dark:bg-emerald-950/30 p-4 rounded-xl border border-emerald-200 dark:border-emerald-800 shadow-sm">
+              <div className="text-[11px] font-bold text-emerald-700 dark:text-emerald-400 uppercase">अंदाजित एकूण हक्क</div>
+              <div className="text-lg font-black text-emerald-800 dark:text-emerald-300 mt-1">
+                ₹{entitlementStats.totalEntitled.toLocaleString()}
+              </div>
+              <div className="text-[11px] text-emerald-600 dark:text-emerald-400 mt-0.5">
+                कमिशन: ₹{entitlementStats.earnedCommission.toLocaleString()} | हमाली: ₹{entitlementStats.earnedHamali.toLocaleString()}
+              </div>
+            </div>
+
+            <div className="bg-blue-50 dark:bg-blue-950/30 p-4 rounded-xl border border-blue-200 dark:border-blue-800 shadow-sm">
+              <div className="text-[11px] font-bold text-blue-700 dark:text-blue-400 uppercase">सादर बिले (Claimed)</div>
+              <div className="text-lg font-black text-blue-800 dark:text-blue-300 mt-1">
+                ₹{billTotals.totalClaimed.toLocaleString()}
+              </div>
+              <div className="text-[11px] text-blue-600 dark:text-blue-400 mt-0.5">
+                वाहतूक + भाडे: ₹{(entitlementStats.earnedTransport + entitlementStats.earnedGodown).toLocaleString()}
+              </div>
+            </div>
+
+            <div className="bg-teal-50 dark:bg-teal-950/30 p-4 rounded-xl border border-teal-200 dark:border-teal-800 shadow-sm">
+              <div className="text-[11px] font-bold text-teal-700 dark:text-teal-400 uppercase">प्रत्यक्ष जमा (Received)</div>
+              <div className="text-lg font-black text-teal-800 dark:text-teal-300 mt-1">
+                ₹{billTotals.totalReceived.toLocaleString()}
+              </div>
+              <div className="text-[11px] text-teal-600 dark:text-teal-400 mt-0.5">
+                कपात/TDS: ₹{billTotals.totalTds.toLocaleString()}
+              </div>
+            </div>
+
+            <div className="bg-amber-50 dark:bg-amber-950/30 p-4 rounded-xl border border-amber-200 dark:border-amber-800 shadow-sm col-span-2 lg:col-span-1">
+              <div className="text-[11px] font-bold text-amber-700 dark:text-amber-400 uppercase">येणे बाकी (Pending)</div>
+              <div className="text-lg font-black text-amber-800 dark:text-amber-300 mt-1">
+                ₹{billTotals.pendingByBills.toLocaleString()}
+              </div>
+              <div className="text-[11px] text-amber-600 dark:text-amber-400 mt-0.5">
+                हक्काप्रमाणे: ₹{billTotals.pendingByEntitled.toLocaleString()}
+              </div>
+            </div>
+          </div>
+
+          {/* Season Rate Config Panel */}
+          <div className="bg-white dark:bg-slate-800 rounded-2xl border border-slate-200 dark:border-slate-700 p-4 shadow-sm">
+            <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
+              <div>
+                <h2 className="text-sm font-bold text-slate-800 dark:text-white flex items-center gap-2">
+                  <Settings2 size={16} className="text-emerald-600" />
+                  हंगाम {selectedSeason === 'ALL' ? defaultSeasonCode : selectedSeason} - कमिशन, हमाली व वाहतूक दर सेटिंग
+                </h2>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  या दरांनुसार धान खरेदी व Dispatch आकड्यांवरून संस्थेचा उत्पन्न हक्क आपोआप मोजला जातो.
+                </p>
+              </div>
+              {selectedSeason !== 'ALL' && (
+                <button
+                  onClick={() => (editingRates ? setEditingRates(false) : openRateEditor())}
+                  className="px-3 py-1.5 rounded-lg text-xs font-bold bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 transition"
+                >
+                  {editingRates ? 'रद्द करा' : 'दर बदला (Edit Rates)'}
+                </button>
+              )}
+            </div>
+
+            {editingRates ? (
+              <form onSubmit={handleSaveRates} className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-6 gap-3 pt-2 border-t dark:border-slate-700">
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-500 mb-1">कमिशन (₹/Qtl)</label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    value={rateDraft.commissionPerQtl}
+                    onChange={e => setRateDraft({ ...rateDraft, commissionPerQtl: parseNum(e.target.value) })}
+                    className="w-full p-2 text-sm border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-900 dark:text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-500 mb-1">हमाली आधार</label>
+                  <select
+                    value={rateDraft.hamaliMode}
+                    onChange={e => setRateDraft({ ...rateDraft, hamaliMode: e.target.value as 'per_bag' | 'per_qtl' })}
+                    className="w-full p-2 text-sm border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-900 dark:text-white"
+                  >
+                    <option value="per_bag">प्रति पोते (Per Bag)</option>
+                    <option value="per_qtl">प्रति क्विंटल (Per Qtl)</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-500 mb-1">हमाली दर (₹)</label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    value={rateDraft.hamaliRate}
+                    onChange={e => setRateDraft({ ...rateDraft, hamaliRate: parseNum(e.target.value) })}
+                    className="w-full p-2 text-sm border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-900 dark:text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-500 mb-1">वाहतूक (₹/Qtl)</label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    value={rateDraft.transportPerQtl}
+                    onChange={e => setRateDraft({ ...rateDraft, transportPerQtl: parseNum(e.target.value) })}
+                    className="w-full p-2 text-sm border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-900 dark:text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-500 mb-1">गोदाम / इतर (₹/Qtl)</label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    value={rateDraft.godownRentPerQtl || 0}
+                    onChange={e => setRateDraft({ ...rateDraft, godownRentPerQtl: parseNum(e.target.value) })}
+                    className="w-full p-2 text-sm border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-900 dark:text-white"
+                  />
+                </div>
+                <div className="flex items-end">
+                  <button
+                    type="submit"
+                    className="w-full py-2 px-3 bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold rounded-lg flex items-center justify-center gap-1.5 shadow-sm"
+                  >
+                    <Save size={16} /> जतन करा
+                  </button>
+                </div>
+              </form>
+            ) : (
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+                <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border dark:border-slate-700 flex justify-between items-center">
+                  <span className="text-slate-500">कमिशन (₹{currentConfig.commissionPerQtl}/Qtl)</span>
+                  <span className="font-bold text-slate-800 dark:text-white">₹{entitlementStats.earnedCommission.toLocaleString()}</span>
+                </div>
+                <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border dark:border-slate-700 flex justify-between items-center">
+                  <span className="text-slate-500">हमाली (₹{currentConfig.hamaliRate}/{currentConfig.hamaliMode === 'per_bag' ? 'Bag' : 'Qtl'})</span>
+                  <span className="font-bold text-slate-800 dark:text-white">₹{entitlementStats.earnedHamali.toLocaleString()}</span>
+                </div>
+                <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border dark:border-slate-700 flex justify-between items-center">
+                  <span className="text-slate-500">वाहतूक (₹{currentConfig.transportPerQtl}/Qtl)</span>
+                  <span className="font-bold text-slate-800 dark:text-white">₹{entitlementStats.earnedTransport.toLocaleString()}</span>
+                </div>
+                <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border dark:border-slate-700 flex justify-between items-center">
+                  <span className="text-slate-500">गोदाम/इतर (₹{currentConfig.godownRentPerQtl || 0}/Qtl)</span>
+                  <span className="font-bold text-slate-800 dark:text-white">₹{(entitlementStats.earnedGodown + entitlementStats.earnedOther).toLocaleString()}</span>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Bills Actions & Ledger */}
+          <div className="bg-white dark:bg-slate-800 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm overflow-hidden">
+            <div className="p-4 border-b dark:border-slate-700 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2 flex-1 min-w-[240px]">
+                <div className="relative flex-1 max-w-xs">
+                  <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                  <input
+                    type="text"
+                    placeholder="बिल क्र., पार्टी किंवा तपशील शोधा..."
+                    value={billSearch}
+                    onChange={e => setBillSearch(e.target.value)}
+                    className="w-full pl-8 pr-3 py-1.5 text-xs border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-900 dark:text-white outline-none"
+                  />
+                </div>
+                <select
+                  value={billStatusFilter}
+                  onChange={e => setBillStatusFilter(e.target.value as any)}
+                  className="px-3 py-1.5 text-xs font-bold border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-900 dark:text-white"
+                >
+                  <option value="ALL">सर्व स्थिती (All)</option>
+                  <option value="Pending">प्रलंबित (Pending)</option>
+                  <option value="Partial">अंशतः जमा (Partial)</option>
+                  <option value="Received">जमा पूर्ण (Received)</option>
+                </select>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  onClick={() => openNewBillModal('Commission', entitlementStats.earnedCommission)}
+                  className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold flex items-center gap-1.5 shadow-sm"
+                >
+                  <Plus size={15} /> नवीन बिल नोंद (Add Bill)
+                </button>
+                <button
+                  onClick={handleExportCommissionExcel}
+                  className="px-3.5 py-2 bg-teal-600 hover:bg-teal-700 text-white rounded-lg text-xs font-bold flex items-center gap-1.5 shadow-sm"
+                >
+                  <FileSpreadsheet size={15} /> Excel Export
+                </button>
+              </div>
+            </div>
+
+            <div className="overflow-x-auto max-h-[65vh]">
+              <table className="w-full text-sm text-left border-collapse">
+                <thead className="bg-slate-50 dark:bg-slate-900 sticky top-0 text-xs text-slate-500 uppercase">
+                  <tr>
+                    <th className="px-3 py-2.5">दिनांक</th>
+                    <th className="px-3 py-2.5">बिल क्र.</th>
+                    <th className="px-3 py-2.5">बिल प्रकार</th>
+                    <th className="px-3 py-2.5">पार्टी / महामंडळ / मिल</th>
+                    <th className="px-3 py-2.5 text-right">बिल रक्कम</th>
+                    <th className="px-3 py-2.5 text-right">जमा रक्कम</th>
+                    <th className="px-3 py-2.5 text-right">TDS/कपात</th>
+                    <th className="px-3 py-2.5 text-right">बाकी</th>
+                    <th className="px-3 py-2.5 text-center">स्थिती</th>
+                    <th className="px-3 py-2.5 text-right">कृती</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-700">
+                  {seasonBills.map(b => {
+                    const balance = Math.max(0, b.claimedAmount - b.receivedAmount - (b.tdsOrDeduction || 0));
+                    return (
+                      <tr key={b.id} className="hover:bg-slate-50 dark:hover:bg-slate-700/40">
+                        <td className="px-3 py-2.5 whitespace-nowrap">{fmtDate(b.billDate)}</td>
+                        <td className="px-3 py-2.5 font-mono text-xs">{b.billNumber || '-'}</td>
+                        <td className="px-3 py-2.5 whitespace-nowrap font-medium">{BILL_TYPE_LABELS[b.billType]}</td>
+                        <td className="px-3 py-2.5">{b.partyName}</td>
+                        <td className="px-3 py-2.5 text-right font-mono font-bold">₹{b.claimedAmount.toLocaleString()}</td>
+                        <td className="px-3 py-2.5 text-right font-mono text-emerald-600 font-bold">₹{b.receivedAmount.toLocaleString()}</td>
+                        <td className="px-3 py-2.5 text-right font-mono text-slate-500">₹{(b.tdsOrDeduction || 0).toLocaleString()}</td>
+                        <td className="px-3 py-2.5 text-right font-mono text-amber-600 font-bold">₹{balance.toLocaleString()}</td>
+                        <td className="px-3 py-2.5 text-center">
+                          <span className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${
+                            b.status === 'Received'
+                              ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300'
+                              : b.status === 'Partial'
+                              ? 'bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300'
+                              : 'bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300'
+                          }`}>
+                            {b.status === 'Received' ? 'जमा पूर्ण' : b.status === 'Partial' ? 'अंशतः' : 'प्रलंबित'}
+                          </span>
+                        </td>
+                        <td className="px-3 py-2.5 text-right whitespace-nowrap">
+                          <div className="flex items-center justify-end gap-1.5">
+                            {b.status !== 'Received' && (
+                              <button
+                                onClick={() => handleMarkBillReceived(b)}
+                                className="px-2 py-1 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300 rounded text-[11px] font-bold"
+                                title="पूर्ण जमा नोंदवा"
+                              >
+                                जमा करा
+                              </button>
+                            )}
+                            <button
+                              onClick={() => openEditBillModal(b)}
+                              className="p-1.5 text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-900/30 rounded"
+                              title="Edit"
+                            >
+                              <Edit size={15} />
+                            </button>
+                            <button
+                              onClick={() => { if (confirm('हे बिल काढून टाकायचे का?')) deletePaddySocietyBill(b.id); }}
+                              className="p-1.5 text-red-500 hover:bg-red-50 dark:hover:bg-red-900/30 rounded"
+                              title="Delete"
+                            >
+                              <Trash2 size={15} />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                  {seasonBills.length === 0 && (
+                    <tr>
+                      <td colSpan={10} className="p-8 text-center text-slate-400">
+                        या हंगामासाठी अद्याप कोणतीही बिल नोंद नाही. वरील &quot;+ नवीन बिल नोंद&quot; बटणावर क्लिक करा.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ===================== TAB 2: FARMER TOKEN & PAYMENT TRACKER ===================== */}
+      {mainTab === 'tokens' && (
+        <div className="space-y-5">
+          {/* Info Banner clarifying Govt vs Mahamandal Farmer ID */}
+          <div className="bg-blue-50 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-800 rounded-xl p-3.5 text-xs text-blue-900 dark:text-blue-200 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <b>महामंडळ Farmer ID स्वतंत्र संरक्षण:</b> हा विभाग फक्त <b>धान खरेदीसाठी महामंडळाने दिलेला Farmer ID</b> (`paddyFarmerId`) वापरतो — आपल्या सभासद प्रोफाईलवरील <b>शासकीय ७/१२ Farmer ID</b> (`farmerId`) ला कोणताही बदल होत नाही. तसेच सर्व टोकन हंगामनिहाय स्वतंत्र Cloud फाईलमध्ये जतन होतात.
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <button
+                onClick={handleDownloadTokenTemplate}
+                className="px-3 py-1.5 bg-white dark:bg-slate-800 border border-blue-300 dark:border-blue-700 rounded-lg font-bold text-blue-700 dark:text-blue-300 hover:bg-blue-100 flex items-center gap-1"
+              >
+                <Download size={14} /> Template
+              </button>
+              <button
+                onClick={() => { setImportSummary(null); setShowImportModal(true); }}
+                className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg font-bold flex items-center gap-1 shadow-sm"
+              >
+                <Upload size={14} /> महामंडळ यादी / टोकन Import
+              </button>
+              <button
+                onClick={openNewTokenModal}
+                className="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg font-bold flex items-center gap-1 shadow-sm"
+              >
+                <Plus size={14} /> नवीन टोकन नोंद
+              </button>
+              <button
+                onClick={handleExportTokensExcel}
+                className="px-3 py-1.5 bg-teal-600 hover:bg-teal-700 text-white rounded-lg font-bold flex items-center gap-1 shadow-sm"
+              >
+                <FileSpreadsheet size={14} /> Excel Export
+              </button>
+            </div>
+          </div>
+
+          {/* KPI Cards */}
+          <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
+            <div className="bg-white dark:bg-slate-800 p-4 rounded-xl border border-slate-200 dark:border-slate-700 shadow-sm">
+              <div className="text-[11px] font-bold text-slate-500 uppercase">शेतकरी व टोकन</div>
+              <div className="text-lg font-black text-slate-800 dark:text-white mt-1">
+                {tokenSummaryKPI.farmerCount} <span className="text-xs font-semibold">शेतकरी</span>
+              </div>
+              <div className="text-[11px] text-slate-500 mt-0.5">
+                टोकन: {tokenSummaryKPI.tokenCount} | सभासद लिंक: {tokenSummaryKPI.linkedMemberCount}
+              </div>
+            </div>
+
+            <div className="bg-white dark:bg-slate-800 p-4 rounded-xl border border-slate-200 dark:border-slate-700 shadow-sm">
+              <div className="text-[11px] font-bold text-slate-500 uppercase">एकूण खरेदी वजन</div>
+              <div className="text-lg font-black text-slate-800 dark:text-white mt-1">
+                {tokenSummaryKPI.totalWeightQtl.toFixed(2)} <span className="text-xs font-semibold">Qtl</span>
+              </div>
+              <div className="text-[11px] text-slate-500 mt-0.5">
+                {tokenSummaryKPI.totalBags.toLocaleString()} पोती
+              </div>
+            </div>
+
+            <div className="bg-blue-50 dark:bg-blue-950/30 p-4 rounded-xl border border-blue-200 dark:border-blue-800 shadow-sm">
+              <div className="text-[11px] font-bold text-blue-700 dark:text-blue-400 uppercase">एकूण देय रक्कम</div>
+              <div className="text-lg font-black text-blue-800 dark:text-blue-300 mt-1">
+                ₹{tokenSummaryKPI.totalGross.toLocaleString()}
+              </div>
+            </div>
+
+            <div className="bg-emerald-50 dark:bg-emerald-950/30 p-4 rounded-xl border border-emerald-200 dark:border-emerald-800 shadow-sm">
+              <div className="text-[11px] font-bold text-emerald-700 dark:text-emerald-400 uppercase">शेतकरी जमा (Paid)</div>
+              <div className="text-lg font-black text-emerald-800 dark:text-emerald-300 mt-1">
+                ₹{tokenSummaryKPI.totalPaid.toLocaleString()}
+              </div>
+            </div>
+
+            <div className="bg-amber-50 dark:bg-amber-950/30 p-4 rounded-xl border border-amber-200 dark:border-amber-800 shadow-sm col-span-2 lg:col-span-1">
+              <div className="text-[11px] font-bold text-amber-700 dark:text-amber-400 uppercase">पेमेंट बाकी (Pending)</div>
+              <div className="text-lg font-black text-amber-800 dark:text-amber-300 mt-1">
+                ₹{tokenSummaryKPI.totalPending.toLocaleString()}
+              </div>
+            </div>
+          </div>
+
+          {/* Filters & View Toggle */}
+          <div className="bg-white dark:bg-slate-800 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm overflow-hidden">
+            <div className="p-4 border-b dark:border-slate-700 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2 flex-1">
+                <div className="relative flex-1 min-w-[200px] max-w-xs">
+                  <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                  <input
+                    type="text"
+                    placeholder="Farmer ID, नाव, टोकन क्र., सभासद क्र. शोधा..."
+                    value={tokenSearch}
+                    onChange={e => setTokenSearch(e.target.value)}
+                    className="w-full pl-8 pr-3 py-1.5 text-xs border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-900 dark:text-white outline-none"
+                  />
+                </div>
+                <select
+                  value={tokenStatusFilter}
+                  onChange={e => setTokenStatusFilter(e.target.value as any)}
+                  className="px-3 py-1.5 text-xs font-bold border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-900 dark:text-white"
+                >
+                  <option value="ALL">सर्व पेमेंट स्थिती</option>
+                  <option value="Pending">बाकी (Pending)</option>
+                  <option value="Partial">अंशतः जमा (Partial)</option>
+                  <option value="Paid">जमा पूर्ण (Paid)</option>
+                </select>
+                <select
+                  value={tokenLinkFilter}
+                  onChange={e => setTokenLinkFilter(e.target.value as any)}
+                  className="px-3 py-1.5 text-xs font-bold border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-900 dark:text-white"
+                >
+                  <option value="ALL">सर्व शेतकरी</option>
+                  <option value="linked">संस्थेचे सभासद (Linked)</option>
+                  <option value="non_member">बिगर-सभासद (Non-Member)</option>
+                </select>
+              </div>
+
+              <div className="flex p-1 bg-slate-100 dark:bg-slate-900 rounded-lg border dark:border-slate-700">
+                <button
+                  onClick={() => setTokenView('tokens')}
+                  className={`px-3 py-1 text-xs font-bold rounded-md transition ${
+                    tokenView === 'tokens'
+                      ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-900'
+                      : 'text-slate-600 dark:text-slate-300'
+                  }`}
+                >
+                  टोकन नोंदी ({seasonTokens.length})
+                </button>
+                <button
+                  onClick={() => setTokenView('farmers')}
+                  className={`px-3 py-1 text-xs font-bold rounded-md transition ${
+                    tokenView === 'farmers'
+                      ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-900'
+                      : 'text-slate-600 dark:text-slate-300'
+                  }`}
+                >
+                  शेतकरीनिहाय गोषवारा ({farmerAggregates.length})
+                </button>
+              </div>
+            </div>
+
+            {tokenView === 'tokens' ? (
+              <div className="overflow-x-auto max-h-[65vh]">
+                <table className="w-full text-sm text-left border-collapse">
+                  <thead className="bg-slate-50 dark:bg-slate-900 sticky top-0 text-xs text-slate-500 uppercase">
+                    <tr>
+                      <th className="px-3 py-2.5">दिनांक / टोकन क्र.</th>
+                      <th className="px-3 py-2.5">महामंडळ Farmer ID</th>
+                      <th className="px-3 py-2.5">शेतकऱ्याचे नाव / गाव</th>
+                      <th className="px-3 py-2.5">सभासद लिंक</th>
+                      <th className="px-3 py-2.5 text-right">पोती / वजन (Qtl)</th>
+                      <th className="px-3 py-2.5 text-right">एकूण देय (₹)</th>
+                      <th className="px-3 py-2.5 text-right">जमा (₹)</th>
+                      <th className="px-3 py-2.5 text-right">बाकी (₹)</th>
+                      <th className="px-3 py-2.5 text-center">स्थिती</th>
+                      <th className="px-3 py-2.5 text-right">कृती</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-700">
+                    {seasonTokens.map(t => {
+                      const pending = Math.max(0, t.grossAmount - t.paidAmount);
+                      return (
+                        <tr key={t.id} className="hover:bg-slate-50 dark:hover:bg-slate-700/40">
+                          <td className="px-3 py-2.5 whitespace-nowrap">
+                            <div className="font-bold text-slate-800 dark:text-white font-mono text-xs">{t.tokenNumber}</div>
+                            <div className="text-[11px] text-slate-500">{fmtDate(t.purchaseDate)}</div>
+                          </td>
+                          <td className="px-3 py-2.5 font-mono text-xs font-semibold text-indigo-700 dark:text-indigo-300">
+                            {t.paddyFarmerId}
+                          </td>
+                          <td className="px-3 py-2.5">
+                            <div className="font-bold text-slate-800 dark:text-white">{t.farmerName}</div>
+                            <div className="text-[11px] text-slate-500">{t.village}{t.mobile ? ` • ${t.mobile}` : ''}</div>
+                          </td>
+                          <td className="px-3 py-2.5 whitespace-nowrap">
+                            {t.memberId ? (
+                              <button
+                                onClick={() => navigate(`/members/${t.memberId}`)}
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300 hover:underline"
+                                title="सभासद प्रोफाईल उघडा"
+                              >
+                                <UserCheck size={12} /> सभासद #{t.memberNo}
+                              </button>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-slate-100 text-slate-600 dark:bg-slate-700 dark:text-slate-300">
+                                <UserX size={12} /> बिगर-सभासद
+                              </span>
+                            )}
+                          </td>
+                          <td className="px-3 py-2.5 text-right whitespace-nowrap">
+                            <div className="font-bold">{t.weightQtl.toFixed(2)} Qtl</div>
+                            <div className="text-[11px] text-slate-500">{t.bags} पोती</div>
+                          </td>
+                          <td className="px-3 py-2.5 text-right font-mono font-bold">₹{t.grossAmount.toLocaleString()}</td>
+                          <td className="px-3 py-2.5 text-right font-mono text-emerald-600 font-bold">₹{t.paidAmount.toLocaleString()}</td>
+                          <td className="px-3 py-2.5 text-right font-mono text-amber-600 font-bold">₹{pending.toLocaleString()}</td>
+                          <td className="px-3 py-2.5 text-center">
+                            <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold ${
+                              t.paymentStatus === 'Paid'
+                                ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300'
+                                : t.paymentStatus === 'Partial'
+                                ? 'bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300'
+                                : 'bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300'
+                            }`}>
+                              {t.paymentStatus === 'Paid' ? <CheckCircle2 size={11} /> : t.paymentStatus === 'Partial' ? <AlertCircle size={11} /> : <Clock size={11} />}
+                              {t.paymentStatus === 'Paid' ? 'Paid' : t.paymentStatus === 'Partial' ? 'Partial' : 'Pending'}
+                            </span>
+                          </td>
+                          <td className="px-3 py-2.5 text-right whitespace-nowrap">
+                            <div className="flex items-center justify-end gap-1.5">
+                              {t.paymentStatus !== 'Paid' && (
+                                <button
+                                  onClick={() => handleMarkTokenPaid(t)}
+                                  className="px-2 py-1 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300 rounded text-[11px] font-bold"
+                                >
+                                  जमा करा
+                                </button>
+                              )}
+                              <button
+                                onClick={() => openEditTokenModal(t)}
+                                className="p-1.5 text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-900/30 rounded"
+                              >
+                                <Edit size={15} />
+                              </button>
+                              <button
+                                onClick={() => { if (confirm('ही टोकन नोंद काढायची का?')) deletePaddyToken(t.id); }}
+                                className="p-1.5 text-red-500 hover:bg-red-50 dark:hover:bg-red-900/30 rounded"
+                              >
+                                <Trash2 size={15} />
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                    {seasonTokens.length === 0 && (
+                      <tr>
+                        <td colSpan={10} className="p-8 text-center text-slate-400">
+                          अद्याप टोकन नोंदी नाहीत. वरील &quot;+ नवीन टोकन नोंद&quot; किंवा &quot;महामंडळ यादी Import&quot; वापरा.
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            ) : (
+              <div className="overflow-x-auto max-h-[65vh]">
+                <table className="w-full text-sm text-left border-collapse">
+                  <thead className="bg-slate-50 dark:bg-slate-900 sticky top-0 text-xs text-slate-500 uppercase">
+                    <tr>
+                      <th className="px-3 py-2.5">महामंडळ Farmer ID</th>
+                      <th className="px-3 py-2.5">शेतकऱ्याचे नाव / गाव</th>
+                      <th className="px-3 py-2.5">सभासद प्रोफाईल</th>
+                      <th className="px-3 py-2.5 text-center">टोकन</th>
+                      <th className="px-3 py-2.5 text-right">एकूण पोती</th>
+                      <th className="px-3 py-2.5 text-right">एकूण वजन (Qtl)</th>
+                      <th className="px-3 py-2.5 text-right">एकूण देय (₹)</th>
+                      <th className="px-3 py-2.5 text-right">जमा (₹)</th>
+                      <th className="px-3 py-2.5 text-right">बाकी (₹)</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-700">
+                    {farmerAggregates.map(f => {
+                      const pending = Math.max(0, f.totalGross - f.totalPaid);
+                      return (
+                        <tr key={f.key} className="hover:bg-slate-50 dark:hover:bg-slate-700/40">
+                          <td className="px-3 py-2.5 font-mono text-xs font-bold text-indigo-700 dark:text-indigo-300">
+                            {f.paddyFarmerId}
+                            {f.govtFarmerId && (
+                              <div className="text-[10px] text-slate-400 font-normal">७/१२ ID: {f.govtFarmerId}</div>
+                            )}
+                          </td>
+                          <td className="px-3 py-2.5">
+                            <div className="font-bold text-slate-800 dark:text-white">{f.name}</div>
+                            <div className="text-[11px] text-slate-500">{f.village}</div>
+                          </td>
+                          <td className="px-3 py-2.5 whitespace-nowrap">
+                            {f.memberId ? (
+                              <button
+                                onClick={() => navigate(`/members/${f.memberId}`)}
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300 hover:underline"
+                              >
+                                <BadgeCheck size={12} /> सभासद #{f.memberNo}
+                              </button>
+                            ) : (
+                              <span className="text-xs text-slate-500">बिगर-सभासद</span>
+                            )}
+                          </td>
+                          <td className="px-3 py-2.5 text-center font-bold">{f.tokenCount}</td>
+                          <td className="px-3 py-2.5 text-right font-mono">{f.totalBags.toLocaleString()}</td>
+                          <td className="px-3 py-2.5 text-right font-mono font-bold">{f.totalWeightQtl.toFixed(2)}</td>
+                          <td className="px-3 py-2.5 text-right font-mono font-bold">₹{f.totalGross.toLocaleString()}</td>
+                          <td className="px-3 py-2.5 text-right font-mono text-emerald-600 font-bold">₹{f.totalPaid.toLocaleString()}</td>
+                          <td className="px-3 py-2.5 text-right font-mono text-amber-600 font-bold">₹{pending.toLocaleString()}</td>
+                        </tr>
+                      );
+                    })}
+                    {farmerAggregates.length === 0 && (
+                      <tr>
+                        <td colSpan={9} className="p-8 text-center text-slate-400">
+                          शेतकरी माहिती आढळली नाही.
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* ===================== MODAL: ADD/EDIT BILL ===================== */}
+      {showBillModal && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white dark:bg-slate-800 rounded-2xl shadow-2xl w-full max-w-lg border dark:border-slate-700 overflow-hidden">
+            <div className="p-4 bg-emerald-600 text-white flex justify-between items-center">
+              <h3 className="font-bold text-lg">{editingBillId ? 'बिल संपादित करा' : 'नवीन संस्थेचे कमिशन / हमाली / वाहतूक बिल'}</h3>
+              <button onClick={() => setShowBillModal(false)}><X size={20} /></button>
+            </div>
+            <form onSubmit={handleSaveBill} className="p-5 space-y-3 text-sm">
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-500 mb-1">बिल दिनांक</label>
+                  <input type="date" value={billDate} onChange={e => setBillDate(e.target.value)} required className="w-full p-2 border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-900 dark:text-white" />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-500 mb-1">बिल क्रमांक</label>
+                  <input type="text" value={billNumber} onChange={e => setBillNumber(e.target.value)} placeholder="उदा. BILL-01" className="w-full p-2 border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-900 dark:text-white" />
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-500 mb-1">बिल प्रकार</label>
+                  <select value={billType} onChange={e => setBillType(e.target.value as any)} className="w-full p-2 border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-900 dark:text-white">
+                    {Object.entries(BILL_TYPE_LABELS).map(([k, lbl]) => (
+                      <option key={k} value={k}>{lbl}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-500 mb-1">पार्टी / महामंडळ / मिल</label>
+                  <input list="party-suggestions" type="text" value={partyName} onChange={e => setPartyName(e.target.value)} required className="w-full p-2 border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-900 dark:text-white" />
+                  <datalist id="party-suggestions">
+                    {knownParties.map(p => <option key={p} value={p} />)}
+                  </datalist>
+                </div>
+              </div>
+              <div className="grid grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-500 mb-1">बिल रक्कम (₹)</label>
+                  <input type="number" value={claimedAmount} onChange={e => setClaimedAmount(e.target.value)} required min="1" className="w-full p-2 border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-900 dark:text-white font-bold" />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-500 mb-1">जमा रक्कम (₹)</label>
+                  <input type="number" value={receivedAmount} onChange={e => setReceivedAmount(e.target.value)} min="0" className="w-full p-2 border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-900 dark:text-white" />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-500 mb-1">TDS / कपात (₹)</label>
+                  <input type="number" value={tdsOrDeduction} onChange={e => setTdsOrDeduction(e.target.value)} min="0" className="w-full p-2 border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-900 dark:text-white" />
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-500 mb-1">जमा दिनांक (असल्यास)</label>
+                  <input type="date" value={receivedDate} onChange={e => setReceivedDate(e.target.value)} className="w-full p-2 border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-900 dark:text-white" />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-500 mb-1">शेरा / तपशील</label>
+                  <input type="text" value={billRemarks} onChange={e => setBillRemarks(e.target.value)} className="w-full p-2 border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-900 dark:text-white" />
+                </div>
+              </div>
+              <div className="flex justify-end gap-2 pt-3 border-t dark:border-slate-700">
+                <button type="button" onClick={() => setShowBillModal(false)} className="px-4 py-2 rounded-lg bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200 font-bold">रद्द</button>
+                <button type="submit" className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold">जतन करा</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ===================== MODAL: ADD/EDIT FARMER TOKEN ===================== */}
+      {showTokenModal && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white dark:bg-slate-800 rounded-2xl shadow-2xl w-full max-w-2xl border dark:border-slate-700 overflow-hidden max-h-[92vh] flex flex-col">
+            <div className="p-4 bg-blue-600 text-white flex justify-between items-center shrink-0">
+              <h3 className="font-bold text-lg">{editingTokenId ? 'टोकन नोंद बदला' : 'नवीन शेतकरी धान खरेदी टोकन नोंद'}</h3>
+              <button onClick={() => setShowTokenModal(false)}><X size={20} /></button>
+            </div>
+            <form onSubmit={handleSaveToken} className="p-5 space-y-3 text-sm overflow-y-auto">
+              {/* Optional Link to existing Society Member */}
+              <div className="p-3 bg-slate-50 dark:bg-slate-900 rounded-xl border dark:border-slate-700">
+                <label className="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1">
+                  संस्थेचा सभासद असल्यास येथे शोधा व निवडा (ऐच्छिक):
+                </label>
+                <input
+                  type="text"
+                  value={memberLookupSearch}
+                  onChange={e => setMemberLookupSearch(e.target.value)}
+                  placeholder="नाव, सभासद क्र., महामंडळ Farmer ID किंवा ७/१२ ID ने शोधा..."
+                  className="w-full p-2 text-xs border dark:border-slate-600 rounded-lg bg-white dark:bg-slate-800 dark:text-white"
+                />
+                {memberDropdownResults.length > 0 && (
+                  <div className="mt-1.5 border dark:border-slate-700 rounded-lg divide-y dark:divide-slate-700 max-h-36 overflow-y-auto bg-white dark:bg-slate-800">
+                    {memberDropdownResults.map(m => (
+                      <button
+                        type="button"
+                        key={m.id}
+                        onClick={() => handleSelectMemberForToken(m)}
+                        className="w-full px-3 py-1.5 text-left text-xs hover:bg-blue-50 dark:hover:bg-blue-900/30 flex justify-between items-center"
+                      >
+                        <span className="font-bold text-slate-800 dark:text-white">#{m.memberNo} — {m.name} ({m.village})</span>
+                        <span className="text-[10px] text-slate-500">
+                          {m.paddyFarmerId ? `महामंडळ ID: ${m.paddyFarmerId}` : m.farmerId ? `७/१२ ID: ${m.farmerId}` : ''}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+                {tkMemberId && (
+                  <div className="mt-2 flex items-center justify-between text-xs text-emerald-700 dark:text-emerald-400 font-bold">
+                    <span>लिंक केलेला सभासद: #{tkMemberNo} ({tkFarmerName})</span>
+                    <button type="button" onClick={() => { setTkMemberId(''); setTkMemberNo(''); }} className="text-red-500 underline text-[11px]">लिंक काढा</button>
+                  </div>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-indigo-700 dark:text-indigo-300 mb-1">महामंडळ Farmer ID *</label>
+                  <input type="text" value={tkPaddyFarmerId} onChange={e => setTkPaddyFarmerId(e.target.value)} placeholder="उदा. MH-PADDY-1025" className="w-full p-2 border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-900 dark:text-white font-mono" />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-500 mb-1">शेतकऱ्याचे नाव *</label>
+                  <input type="text" value={tkFarmerName} onChange={e => setTkFarmerName(e.target.value)} required className="w-full p-2 border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-900 dark:text-white" />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-500 mb-1">गाव</label>
+                  <input type="text" value={tkVillage} onChange={e => setTkVillage(e.target.value)} className="w-full p-2 border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-900 dark:text-white" />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-500 mb-1">टोकन क्रमांक *</label>
+                  <input type="text" value={tkTokenNo} onChange={e => setTkTokenNo(e.target.value)} required placeholder="उदा. TK-2501" className="w-full p-2 border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-900 dark:text-white font-mono" />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-500 mb-1">खरेदी दिनांक</label>
+                  <input type="date" value={tkPurchaseDate} onChange={e => setTkPurchaseDate(e.target.value)} required className="w-full p-2 border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-900 dark:text-white" />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-500 mb-1">धान प्रकार</label>
+                  <input type="text" value={tkVariety} onChange={e => setTkVariety(e.target.value)} className="w-full p-2 border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-900 dark:text-white" />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-500 mb-1">पोती (Bags)</label>
+                  <input type="number" value={tkBags} onChange={e => setTkBags(e.target.value)} min="0" required className="w-full p-2 border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-900 dark:text-white" />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-500 mb-1">वजन (Qtl)</label>
+                  <input type="number" step="0.01" value={tkWeightQtl} onChange={e => updateWeightOrRate(e.target.value, tkRatePerQtl)} min="0" required className="w-full p-2 border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-900 dark:text-white font-bold" />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-500 mb-1">दर (₹/Qtl)</label>
+                  <input type="number" step="0.01" value={tkRatePerQtl} onChange={e => updateWeightOrRate(tkWeightQtl, e.target.value)} min="0" className="w-full p-2 border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-900 dark:text-white" />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-500 mb-1">एकूण देय (₹)</label>
+                  <input type="number" value={tkGrossAmount} onChange={e => setTkGrossAmount(e.target.value)} min="0" required className="w-full p-2 border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-900 dark:text-white font-bold" />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-500 mb-1">जमा रक्कम (₹)</label>
+                  <input type="number" value={tkPaidAmount} onChange={e => setTkPaidAmount(e.target.value)} min="0" className="w-full p-2 border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-900 dark:text-white" />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-500 mb-1">जमा दिनांक</label>
+                  <input type="date" value={tkPaymentDate} onChange={e => setTkPaymentDate(e.target.value)} className="w-full p-2 border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-900 dark:text-white" />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-500 mb-1">UTR / संदर्भ क्र.</label>
+                  <input type="text" value={tkUtrRef} onChange={e => setTkUtrRef(e.target.value)} className="w-full p-2 border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-900 dark:text-white" />
+                </div>
+              </div>
+
+              {tkMemberId && tkPaddyFarmerId.trim() && (
+                <label className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300 cursor-pointer pt-1">
+                  <input type="checkbox" checked={syncPaddyIdToMember} onChange={e => setSyncPaddyIdToMember(e.target.checked)} className="accent-blue-600" />
+                  हा महामंडळ Farmer ID संबंधित सभासदाच्या प्रोफाईलवर (`paddyFarmerId`) जतन करा (७/१२ ID न बदलता)
+                </label>
+              )}
+
+              <div className="flex justify-end gap-2 pt-3 border-t dark:border-slate-700">
+                <button type="button" onClick={() => setShowTokenModal(false)} className="px-4 py-2 rounded-lg bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200 font-bold">रद्द</button>
+                <button type="submit" className="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-bold">टोकन जतन करा</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ===================== MODAL: BULK MAHAMANDAL EXCEL IMPORT ===================== */}
+      {showImportModal && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white dark:bg-slate-800 rounded-2xl shadow-2xl w-full max-w-lg border dark:border-slate-700 overflow-hidden">
+            <div className="p-4 bg-indigo-600 text-white flex justify-between items-center">
+              <h3 className="font-bold text-lg">महामंडळ शेतकरी ID व टोकन Excel Import</h3>
+              <button onClick={() => setShowImportModal(false)}><X size={20} /></button>
+            </div>
+            <div className="p-5 space-y-4 text-sm">
+              <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                तुम्ही फक्त महामंडळाची <b>शेतकरी नोंदणी यादी</b> किंवा <b>खरेदी टोकन व पेमेंट यादी</b> Excel मधून अपलोड करू शकता. आधार, बँक खाते, नाव+गाव किंवा महामंडळ ID नुसार संस्थेच्या सभासदांशी आपोआप लिंक होईल.
+              </p>
+              <label className="flex items-start gap-2 text-xs text-slate-700 dark:text-slate-200 bg-slate-50 dark:bg-slate-900 p-3 rounded-xl border dark:border-slate-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={saveMatchedPaddyIdToMembers}
+                  onChange={e => setSaveMatchedPaddyIdToMembers(e.target.checked)}
+                  className="accent-indigo-600 mt-0.5"
+                />
+                <span>
+                  मॅच झालेल्या सभासदांच्या प्रोफाईलवर हा <b>महामंडळ Farmer ID</b> (`paddyFarmerId`) सेव्ह करा.
+                  <br />
+                  <span className="text-[11px] text-slate-500">* ७/१२ शासकीय Farmer ID मध्ये कोणताही बदल होणार नाही.</span>
+                </span>
+              </label>
+
+              <div className="flex flex-col gap-2">
+                <label className="w-full py-3 px-4 border-2 border-dashed border-indigo-400 rounded-xl text-center cursor-pointer hover:bg-indigo-50 dark:hover:bg-indigo-950/30 transition font-bold text-indigo-700 dark:text-indigo-300">
+                  <Upload size={18} className="inline mr-2" /> Excel फाईल निवडा (.xlsx / .csv)
+                  <input type="file" accept=".xlsx,.xls,.csv" onChange={handleImportMahamandalExcel} className="hidden" />
+                </label>
+              </div>
+
+              {importSummary && (
+                <div className="p-3 bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 rounded-xl text-xs font-bold text-emerald-800 dark:text-emerald-300">
+                  {importSummary}
+                </div>
+              )}
+
+              <div className="flex justify-end pt-2 border-t dark:border-slate-700">
+                <button onClick={() => setShowImportModal(false)} className="px-4 py-2 rounded-lg bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200 font-bold">बंद करा</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
+
+export default PaddyBilling;

@@ -1553,6 +1553,7 @@ const Members = () => {
         const idxDOB = findCol(['dob', 'date of birth', 'birthdate']);
         const idxAadhar = findCol(['aadhar', 'uid']);
         const idxFarmerId = findCol(['farmerid', 'farmer id', 'kisan id', 'farmer no']);
+        const idxPaddyFarmerId = findCol(['paddyfarmerid', 'paddy farmer id', 'mahamandal farmer id', 'महामंडळ शेतकरी id', 'धान शेतकरी id']);
         const idxOriginalLoanPrin = findCol(['originalloanprincipal', 'original loan principal', 'original principal', 'original loan amount']);
         const idxOriginalLoanDate = findCol(['originalloandate', 'original loan date', 'original date']);
         const idxLastLoanPrin = findCol(['lastloanprincipal', 'last loan principal', 'current principal', 'remaining principal', 'loanprincipal', 'loan principal', 'loan amount', 'principal', 'loan']);
@@ -1674,6 +1675,7 @@ const Members = () => {
               dob: getNewValue(idxDOB, () => dob, existing.dob) as string,
               aadhar: getNewValue(idxAadhar, v => v, existing.aadhar) as string,
               farmerId: getNewValue(idxFarmerId, v => v, existing.farmerId) as string,
+              paddyFarmerId: getNewValue(idxPaddyFarmerId, v => v, existing.paddyFarmerId) as string | undefined,
               bankAccountNo: getNewValue(idxBankAcc, v => v, existing.bankAccountNo) as string,
               landArea: getNewValue(idxLand, v => v, existing.landArea) as string,
               loanAccountNo: getNewValue(idxLoanAcc, v => v, existing.loanAccountNo) as string,
@@ -1716,6 +1718,7 @@ const Members = () => {
               dob: dob || '',
               aadhar: idxAadhar !== -1 ? (values[idxAadhar] || '') : '',
               farmerId: idxFarmerId !== -1 ? (values[idxFarmerId] || '') : '',
+              paddyFarmerId: idxPaddyFarmerId !== -1 ? (values[idxPaddyFarmerId] || '') : '',
               bankAccountNo: idxBankAcc !== -1 ? (values[idxBankAcc] || '') : '',
               landArea: idxLand !== -1 ? (values[idxLand] || '') : '',
               loanAccountNo: idxLoanAcc !== -1 ? (values[idxLoanAcc] || '') : '',

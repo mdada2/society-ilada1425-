@@ -2,7 +2,7 @@ import React, { useMemo, useState, useEffect, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useApp } from '../context/AppContext';
 import { useDialog } from '../context/DialogContext';
-import { ArrowLeft, Edit, Save, X, Info, CreditCard, Plus, User, Camera, ChevronDown, ChevronUp, FileText, Minus, Wallet, TrendingUp, Sparkles, Loader2, Trash2, AlertCircle, Share2, Download } from 'lucide-react';
+import { ArrowLeft, Edit, Save, X, Info, CreditCard, Plus, User, Camera, ChevronDown, ChevronUp, FileText, Minus, Wallet, TrendingUp, Sparkles, Loader2, Trash2, AlertCircle, Share2, Download, ShoppingBag } from 'lucide-react';
 import { format } from 'date-fns';
 import { TransactionType, AccountType, Member } from '../types';
 import { calculateLoanInterest } from '../utils/loanCalculator';
@@ -16,13 +16,14 @@ import { Capacitor } from '@capacitor/core';
 const MemberDetails = () => {
     const { id } = useParams();
     const navigate = useNavigate();
-    const { members, getMember, transactions, updateMember, deleteTransaction, settings } = useApp();
+    const { members, getMember, transactions, updateMember, deleteTransaction, settings, paddyTokens, paddyFarmerProfiles } = useApp();
     const { showConfirm } = useDialog();
     const member = getMember(id || '');
 
     // Edit Mode State
     const [isEditing, setIsEditing] = useState(false);
     const [formData, setFormData] = useState<Member | null>(null);
+    const [historySubTab, setHistorySubTab] = useState<'transactions' | 'paddy'>('transactions');
 
     // Accrued Interest State
     const [accruedInterest, setAccruedInterest] = useState(0);
@@ -178,6 +179,23 @@ const MemberDetails = () => {
     };
 
     if (!member || !formData) return <div className="p-6 text-slate-800 dark:text-white">Member not found</div>;
+
+    const normalizedMemberPaddyId = (member.paddyFarmerId || '').trim().toLowerCase();
+    const memberPaddyTokens = paddyTokens
+        .filter(
+            t =>
+                t.memberId === member.id ||
+                (normalizedMemberPaddyId && t.paddyFarmerId.trim().toLowerCase() === normalizedMemberPaddyId)
+        )
+        .sort((a, b) => (b.purchaseDate || '').localeCompare(a.purchaseDate || '') || b.timestamp - a.timestamp);
+
+    const memberPaddyProfileList = paddyFarmerProfiles.filter(
+        p =>
+            p.memberId === member.id ||
+            (normalizedMemberPaddyId && p.paddyFarmerId.trim().toLowerCase() === normalizedMemberPaddyId)
+    );
+    const resolvedPaddyFarmerId =
+        member.paddyFarmerId || memberPaddyTokens[0]?.paddyFarmerId || memberPaddyProfileList[0]?.paddyFarmerId || '';
 
     const handleSave = () => {
         if (formData) {
@@ -748,9 +766,14 @@ const MemberDetails = () => {
                                 className="bg-white text-slate-900 border-slate-300 w-full p-2 border rounded dark:bg-slate-800 dark:border-slate-600 dark:text-white" />
                         </div>
                         <div>
-                            <label className="text-xs font-bold text-slate-500 dark:text-slate-400 mb-1 block">Farmer ID (शेतकरी आयडी)</label>
+                            <label className="text-xs font-bold text-slate-500 dark:text-slate-400 mb-1 block">Govt Farmer ID (७/१२ शासकीय)</label>
                             <input type="text" value={formData.farmerId || ''} onChange={e => setFormData({ ...formData, farmerId: e.target.value })}
-                                className="bg-white text-slate-900 border-slate-300 w-full p-2 border rounded dark:bg-slate-800 dark:border-slate-600 dark:text-white" placeholder="12+ digit Farmer ID" />
+                                className="bg-white text-slate-900 border-slate-300 w-full p-2 border rounded dark:bg-slate-800 dark:border-slate-600 dark:text-white" placeholder="AgriStack / 7/12 ID" />
+                        </div>
+                        <div>
+                            <label className="text-xs font-bold text-indigo-600 dark:text-indigo-400 mb-1 block">Mahamandal Paddy Farmer ID (धान खरेदी)</label>
+                            <input type="text" value={formData.paddyFarmerId || ''} onChange={e => setFormData({ ...formData, paddyFarmerId: e.target.value })}
+                                className="bg-white text-slate-900 border-slate-300 w-full p-2 border rounded dark:bg-slate-800 dark:border-slate-600 dark:text-white" placeholder="महामंडळ शेतकरी ID" />
                         </div>
                         <div>
                             <label className="text-xs font-bold text-slate-500 dark:text-slate-400 mb-1 block">Loan Acc No</label>
@@ -840,7 +863,8 @@ const MemberDetails = () => {
                         <div><span className="text-slate-500 dark:text-slate-400 font-medium">Category:</span> {member.category}</div>
                         <div><span className="text-slate-500 dark:text-slate-400 font-medium">Farmer Type:</span> {member.farmerType || 'Small Farmer'}</div>
                         <div><span className="text-slate-500 dark:text-slate-400 font-medium">Aadhar:</span> {member.aadhar}</div>
-                        <div><span className="text-slate-500 dark:text-slate-400 font-medium">Farmer ID:</span> {member.farmerId || 'N/A'}</div>
+                        <div><span className="text-slate-500 dark:text-slate-400 font-medium">Govt Farmer ID (७/१२):</span> {member.farmerId || 'N/A'}</div>
+                        <div><span className="text-indigo-600 dark:text-indigo-400 font-medium">Paddy Farmer ID (महामंडळ):</span> {resolvedPaddyFarmerId || 'N/A'}</div>
                         <div><span className="text-slate-500 dark:text-slate-400 font-medium">Loan Acc:</span> {member.loanAccountNo}</div>
                         <div><span className="text-slate-500 dark:text-slate-400 font-medium">Loan Ledger Page No. (खाते पान क्र.):</span> {member.ledgerPageNo || '-'}</div>
                         <div><span className="text-slate-500 dark:text-slate-400 font-medium">Land:</span> {member.landArea}</div>
@@ -857,73 +881,193 @@ const MemberDetails = () => {
                 )}
             </div>
 
-            {/* Transactions History */}
+            {/* History Section with Sub-Tabs (Transactions + Paddy Sales/Tokens) */}
             <div className="bg-white dark:bg-slate-800 rounded-xl shadow-sm border dark:border-slate-700 overflow-hidden print:border-t print:border-black print:text-black w-full max-w-full">
-                <div className="p-4 border-b dark:border-slate-700 bg-slate-50 dark:bg-slate-700/50 flex justify-between items-center">
-                    <h3 className="font-bold text-slate-700 dark:text-white">Transaction History</h3>
-                    <div className="flex gap-2">
+                <div className="p-3 md:p-4 border-b dark:border-slate-700 bg-slate-50 dark:bg-slate-700/50 flex flex-wrap justify-between items-center gap-3">
+                    <div className="flex flex-wrap items-center gap-2">
                         <button
-                            onClick={handleShareTransactions}
-                            className="flex items-center gap-2 px-3 py-1.5 bg-purple-600 text-white rounded hover:bg-purple-700 transition text-xs md:text-sm font-medium no-print"
-                            title="Share Transactions"
+                            type="button"
+                            onClick={() => setHistorySubTab('transactions')}
+                            className={`px-3.5 py-1.5 rounded-lg text-xs md:text-sm font-bold transition flex items-center gap-1.5 ${
+                                historySubTab === 'transactions'
+                                    ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-900 shadow-sm'
+                                    : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border dark:border-slate-600'
+                            }`}
                         >
-                            <Share2 size={16} /> Share
+                            Transaction History ({memberTransactions.length})
                         </button>
                         <button
-                            onClick={exportTransactions}
-                            className="flex items-center gap-2 px-3 py-1.5 bg-emerald-600 text-white rounded hover:bg-emerald-700 transition text-xs md:text-sm font-medium no-print"
-                            title="Export Excel"
+                            type="button"
+                            onClick={() => setHistorySubTab('paddy')}
+                            className={`px-3.5 py-1.5 rounded-lg text-xs md:text-sm font-bold transition flex items-center gap-1.5 ${
+                                historySubTab === 'paddy'
+                                    ? 'bg-emerald-600 text-white shadow-sm'
+                                    : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border dark:border-slate-600'
+                            }`}
                         >
-                            <Download size={16} /> Export Excel
+                            <ShoppingBag size={14} />
+                            धान खरेदी नोंदी (Paddy Tokens)
+                            {memberPaddyTokens.length > 0 && (
+                                <span className={`px-1.5 py-0.2 rounded-full text-[11px] ${
+                                    historySubTab === 'paddy' ? 'bg-white/25 text-white' : 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/50 dark:text-emerald-300'
+                                }`}>
+                                    {memberPaddyTokens.length}
+                                </span>
+                            )}
                         </button>
                     </div>
+
+                    {historySubTab === 'transactions' ? (
+                        <div className="flex gap-2">
+                            <button
+                                onClick={handleShareTransactions}
+                                className="flex items-center gap-2 px-3 py-1.5 bg-purple-600 text-white rounded hover:bg-purple-700 transition text-xs md:text-sm font-medium no-print"
+                                title="Share Transactions"
+                            >
+                                <Share2 size={16} /> Share
+                            </button>
+                            <button
+                                onClick={exportTransactions}
+                                className="flex items-center gap-2 px-3 py-1.5 bg-emerald-600 text-white rounded hover:bg-emerald-700 transition text-xs md:text-sm font-medium no-print"
+                                title="Export Excel"
+                            >
+                                <Download size={16} /> Export Excel
+                            </button>
+                        </div>
+                    ) : (
+                        <button
+                            type="button"
+                            onClick={() => navigate('/paddy-billing')}
+                            className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded text-xs font-bold no-print"
+                        >
+                            सर्व टोकन ट्रॅकर उघडा
+                        </button>
+                    )}
                 </div>
-                <div className="w-full overflow-x-auto">
-                    <table className="w-full text-sm text-left">
-                        <thead>
-                            <tr className="bg-slate-50 dark:bg-slate-700 border-b dark:border-slate-600">
-                                <th className="p-3 font-medium text-slate-500 dark:text-slate-300 whitespace-nowrap">Date</th>
-                                <th className="p-3 font-medium text-slate-500 dark:text-slate-300 whitespace-nowrap">Type</th>
-                                <th className="p-3 font-medium text-slate-500 dark:text-slate-300 whitespace-nowrap">Account</th>
-                                <th className="p-3 font-medium text-slate-500 dark:text-slate-300 min-w-[200px]">Details</th>
-                                <th className="p-3 font-medium text-slate-500 dark:text-slate-300 text-right whitespace-nowrap">Amount</th>
-                                <th className="p-3 font-medium text-slate-500 dark:text-slate-300 text-right whitespace-nowrap no-print">Action</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            {memberTransactions.map((t) => (
-                                <tr key={t.id} className="border-b dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700/50">
-                                    <td className="p-3 text-slate-700 dark:text-slate-300 whitespace-nowrap">{formatDateDisplay(t.date)}</td>
-                                    <td className="p-3 whitespace-nowrap">
-                                        <span className={`px-2 py-0.5 rounded text-xs ${t.type === TransactionType.CREDIT ? 'bg-green-100 dark:bg-green-900/40 text-green-700 dark:text-green-300' : 'bg-red-100 dark:bg-red-900/40 text-red-700 dark:text-red-300'}`}>
-                                            {t.type}
-                                        </span>
-                                    </td>
-                                    <td className="p-3 text-slate-700 dark:text-slate-300 whitespace-nowrap">{t.accountType}</td>
-                                    <td className="p-3 text-slate-600 dark:text-slate-400 max-w-xs truncate">{t.details}</td>
-                                    <td className={`p-3 text-right font-mono whitespace-nowrap ${t.type === TransactionType.CREDIT ? 'text-green-600 dark:text-green-400' : 'text-red-600 dark:text-red-400'}`}>
-                                        {t.type === TransactionType.CREDIT ? '+' : '-'}₹{t.amount.toLocaleString()}
-                                    </td>
-                                    <td className="p-3 text-right no-print">
-                                        <div className="relative z-10">
-                                            <button
-                                                type="button"
-                                                onClick={(e) => { e.stopPropagation(); initiateDelete(t.id); }}
-                                                className="p-2 bg-red-50 text-red-600 border border-red-100 rounded hover:bg-red-100 dark:bg-red-900/30 dark:text-red-400 dark:border-red-800 dark:hover:bg-red-900/50 transition shadow-sm cursor-pointer"
-                                                title="Delete Transaction"
-                                            >
-                                                <Trash2 size={16} className="pointer-events-none" />
-                                            </button>
-                                        </div>
-                                    </td>
+
+                {historySubTab === 'transactions' ? (
+                    <div className="w-full overflow-x-auto">
+                        <table className="w-full text-sm text-left">
+                            <thead>
+                                <tr className="bg-slate-50 dark:bg-slate-700 border-b dark:border-slate-600">
+                                    <th className="p-3 font-medium text-slate-500 dark:text-slate-300 whitespace-nowrap">Date</th>
+                                    <th className="p-3 font-medium text-slate-500 dark:text-slate-300 whitespace-nowrap">Type</th>
+                                    <th className="p-3 font-medium text-slate-500 dark:text-slate-300 whitespace-nowrap">Account</th>
+                                    <th className="p-3 font-medium text-slate-500 dark:text-slate-300 min-w-[200px]">Details</th>
+                                    <th className="p-3 font-medium text-slate-500 dark:text-slate-300 text-right whitespace-nowrap">Amount</th>
+                                    <th className="p-3 font-medium text-slate-500 dark:text-slate-300 text-right whitespace-nowrap no-print">Action</th>
                                 </tr>
-                            ))}
-                            {memberTransactions.length === 0 && (
-                                <tr><td colSpan={6} className="p-6 text-center text-slate-500 dark:text-slate-400">No transactions recorded.</td></tr>
-                            )}
-                        </tbody>
-                    </table>
-                </div>
+                            </thead>
+                            <tbody>
+                                {memberTransactions.map((t) => (
+                                    <tr key={t.id} className="border-b dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700/50">
+                                        <td className="p-3 text-slate-700 dark:text-slate-300 whitespace-nowrap">{formatDateDisplay(t.date)}</td>
+                                        <td className="p-3 whitespace-nowrap">
+                                            <span className={`px-2 py-0.5 rounded text-xs ${t.type === TransactionType.CREDIT ? 'bg-green-100 dark:bg-green-900/40 text-green-700 dark:text-green-300' : 'bg-red-100 dark:bg-red-900/40 text-red-700 dark:text-red-300'}`}>
+                                                {t.type}
+                                            </span>
+                                        </td>
+                                        <td className="p-3 text-slate-700 dark:text-slate-300 whitespace-nowrap">{t.accountType}</td>
+                                        <td className="p-3 text-slate-600 dark:text-slate-400 max-w-xs truncate">{t.details}</td>
+                                        <td className={`p-3 text-right font-mono whitespace-nowrap ${t.type === TransactionType.CREDIT ? 'text-green-600 dark:text-green-400' : 'text-red-600 dark:text-red-400'}`}>
+                                            {t.type === TransactionType.CREDIT ? '+' : '-'}₹{t.amount.toLocaleString()}
+                                        </td>
+                                        <td className="p-3 text-right no-print">
+                                            <div className="relative z-10">
+                                                <button
+                                                    type="button"
+                                                    onClick={(e) => { e.stopPropagation(); initiateDelete(t.id); }}
+                                                    className="p-2 bg-red-50 text-red-600 border border-red-100 rounded hover:bg-red-100 dark:bg-red-900/30 dark:text-red-400 dark:border-red-800 dark:hover:bg-red-900/50 transition shadow-sm cursor-pointer"
+                                                    title="Delete Transaction"
+                                                >
+                                                    <Trash2 size={16} className="pointer-events-none" />
+                                                </button>
+                                            </div>
+                                        </td>
+                                    </tr>
+                                ))}
+                                {memberTransactions.length === 0 && (
+                                    <tr><td colSpan={6} className="p-6 text-center text-slate-500 dark:text-slate-400">No transactions recorded.</td></tr>
+                                )}
+                            </tbody>
+                        </table>
+                    </div>
+                ) : (
+                    <div className="p-4 space-y-4">
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+                            <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-900 border dark:border-slate-700">
+                                <span className="text-slate-500 block">महामंडळ Farmer ID</span>
+                                <span className="font-mono font-bold text-indigo-700 dark:text-indigo-300">{resolvedPaddyFarmerId || 'नोंद नाही'}</span>
+                            </div>
+                            <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-900 border dark:border-slate-700">
+                                <span className="text-slate-500 block">एकूण वजन / पोती</span>
+                                <span className="font-bold text-slate-800 dark:text-white">
+                                    {memberPaddyTokens.reduce((s, t) => s + (t.weightQtl || 0), 0).toFixed(2)} Qtl ({memberPaddyTokens.reduce((s, t) => s + (t.bags || 0), 0)} पोती)
+                                </span>
+                            </div>
+                            <div className="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800">
+                                <span className="text-emerald-700 dark:text-emerald-400 block">मिळालेली रक्कम (Paid)</span>
+                                <span className="font-mono font-bold text-emerald-700 dark:text-emerald-300">
+                                    ₹{memberPaddyTokens.reduce((s, t) => s + (t.paidAmount || 0), 0).toLocaleString()}
+                                </span>
+                            </div>
+                            <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800">
+                                <span className="text-amber-700 dark:text-amber-400 block">येणे बाकी (Pending)</span>
+                                <span className="font-mono font-bold text-amber-700 dark:text-amber-300">
+                                    ₹{memberPaddyTokens.reduce((s, t) => s + Math.max(0, (t.grossAmount || 0) - (t.paidAmount || 0)), 0).toLocaleString()}
+                                </span>
+                            </div>
+                        </div>
+
+                        <div className="w-full overflow-x-auto">
+                            <table className="w-full text-sm text-left">
+                                <thead>
+                                    <tr className="bg-slate-50 dark:bg-slate-700 border-b dark:border-slate-600 text-xs">
+                                        <th className="p-2.5">हंगाम</th>
+                                        <th className="p-2.5">दिनांक</th>
+                                        <th className="p-2.5">टोकन क्र.</th>
+                                        <th className="p-2.5 text-right">पोती / वजन (Qtl)</th>
+                                        <th className="p-2.5 text-right">एकूण देय (₹)</th>
+                                        <th className="p-2.5 text-right">जमा (₹)</th>
+                                        <th className="p-2.5 text-right">बाकी (₹)</th>
+                                        <th className="p-2.5 text-center">स्थिती</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {memberPaddyTokens.map(t => (
+                                        <tr key={t.id} className="border-b dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700/40">
+                                            <td className="p-2.5 font-mono text-xs">{t.season}</td>
+                                            <td className="p-2.5 whitespace-nowrap">{formatDateDisplay(t.purchaseDate)}</td>
+                                            <td className="p-2.5 font-mono font-bold text-xs">{t.tokenNumber}</td>
+                                            <td className="p-2.5 text-right">{t.weightQtl.toFixed(2)} Qtl ({t.bags})</td>
+                                            <td className="p-2.5 text-right font-mono font-bold">₹{t.grossAmount.toLocaleString()}</td>
+                                            <td className="p-2.5 text-right font-mono text-emerald-600 font-bold">₹{t.paidAmount.toLocaleString()}</td>
+                                            <td className="p-2.5 text-right font-mono text-amber-600 font-bold">₹{Math.max(0, t.grossAmount - t.paidAmount).toLocaleString()}</td>
+                                            <td className="p-2.5 text-center">
+                                                <span className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${
+                                                    t.paymentStatus === 'Paid'
+                                                        ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300'
+                                                        : t.paymentStatus === 'Partial'
+                                                        ? 'bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300'
+                                                        : 'bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300'
+                                                }`}>
+                                                    {t.paymentStatus}
+                                                </span>
+                                            </td>
+                                        </tr>
+                                    ))}
+                                    {memberPaddyTokens.length === 0 && (
+                                        <tr>
+                                            <td colSpan={8} className="p-6 text-center text-slate-500 dark:text-slate-400">
+                                                या सभासदाची अद्याप कोणतीही धान खरेदी टोकन नोंद आढळली नाही.
+                                            </td>
+                                        </tr>
+                                    )}
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                )}
             </div>
 
             {/* Delete Confirmation Modal */}

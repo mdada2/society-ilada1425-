@@ -205,6 +205,15 @@ const QUICK_NAV_ITEMS: QuickNavItem[] = [
     keywords: 'report incentive 3% panjabrao deshmukh ३% अनुदान परतावा',
     icon: <FileText size={18} className="text-green-500" />,
     badge: 'Report'
+  },
+  {
+    id: 'page-paddy-billing',
+    title: 'धान कमिशन बिल व शेतकरी टोकन ट्रॅकर',
+    subtitle: 'कमिशन, हमाली, वाहतूक बिल हिशोब व महामंडळ Farmer ID टोकन',
+    path: '/paddy-billing',
+    keywords: 'paddy commission hamali transport token farmer id billing कमिशन हमाली वाहतूक टोकन महामंडळ',
+    icon: <FileText size={18} className="text-emerald-600" />,
+    badge: 'Paddy'
   }
 ];
 
@@ -303,6 +312,7 @@ const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({ isOpen, onClose }
       const loanAcc = (m.loanAccountNo || '').toLowerCase();
       const bankAcc = (m.bankAccountNo || '').toLowerCase();
       const farmerId = (m.farmerId || '').toLowerCase();
+      const paddyFarmerId = (m.paddyFarmerId || '').toLowerCase();
 
       let score = 0;
       if (mNo === q) score = 100;
@@ -313,7 +323,7 @@ const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({ isOpen, onClose }
       else if (mNo.includes(q)) score = 45;
       else if (mobile.includes(q)) score = 40;
       else if (village.includes(q) || villageEn.includes(q)) score = 30;
-      else if (aadhar.includes(q) || loanAcc.includes(q) || bankAcc.includes(q) || farmerId.includes(q)) score = 20;
+      else if (aadhar.includes(q) || loanAcc.includes(q) || bankAcc.includes(q) || farmerId.includes(q) || paddyFarmerId.includes(q)) score = 20;
 
       if (score > 0) {
         if (m.isActive) score += 5;

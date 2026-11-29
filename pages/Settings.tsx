@@ -82,36 +82,46 @@ const Settings = () => {
         updateLocalSettings({ enableAI: !localSettings.enableAI });
     };
 
+    const readJsonLocal = (key: string) => {
+        try {
+            const raw = localStorage.getItem(key);
+            return raw ? JSON.parse(raw) : [];
+        } catch (e) {
+            console.error(e);
+            return [];
+        }
+    };
+
+    const BACKUP_ARRAY_KEYS = [
+        'members',
+        'transactions',
+        'meetings',
+        'paddyPurchases',
+        'paddySeasons',
+        'dispatches',
+        'paddyDOs',
+        'inventoryAdjustments',
+        'paddyCommissionConfigs',
+        'paddySocietyBills',
+        'paddyFarmerProfiles',
+        'paddyTokens'
+    ] as const;
+
+    const applyBackupToLocalStorage = (data: Record<string, any>) => {
+        BACKUP_ARRAY_KEYS.forEach(key => {
+            if (data[key]) localStorage.setItem(key, JSON.stringify(data[key]));
+        });
+        if (data.settings) localStorage.setItem('settings', JSON.stringify(data.settings));
+    };
+
     const handleDownloadBackup = () => {
         setIsLoading(true);
         setTimeout(() => {
-            let membersData = [];
-            let transactionsData = [];
-            let meetingsData = [];
-            let paddyData = [];
-            try {
-                const storedMembers = localStorage.getItem('members');
-                const storedTrans = localStorage.getItem('transactions');
-                const storedMeetings = localStorage.getItem('meetings');
-                const storedPaddy = localStorage.getItem('paddyPurchases');
-                if (storedMembers) membersData = JSON.parse(storedMembers);
-                if (storedTrans) transactionsData = JSON.parse(storedTrans);
-                if (storedMeetings) meetingsData = JSON.parse(storedMeetings);
-                if (storedPaddy) paddyData = JSON.parse(storedPaddy);
-            } catch (e) { console.error(e); }
-            const timestamp = Date.now();
-            const backupData = {
-                members: membersData,
-                transactions: transactionsData,
-                meetings: meetingsData,
-                paddyPurchases: paddyData,
-                settings: { ...settings, lastBackupDate: timestamp },
-                timestamp: timestamp, version: "1.0"
-            };
+            const backupData = getFullBackupData();
             const fileName = `Society_Ilada_Backup_${format(new Date(), 'dd-MM-yyyy')}.json`;
             const blob = new Blob([JSON.stringify(backupData, null, 2)], { type: "application/json" });
             downloadBlob(blob, fileName);
-            updateSettings({ lastBackupDate: timestamp });
+            updateSettings({ lastBackupDate: backupData.timestamp });
             setIsLoading(false);
         }, 1000);
     };
@@ -143,11 +153,7 @@ const Settings = () => {
 
                 if (confirmed) {
                     setIsLoading(true);
-                    if (data.members) localStorage.setItem('members', JSON.stringify(data.members));
-                    if (data.transactions) localStorage.setItem('transactions', JSON.stringify(data.transactions));
-                    if (data.meetings) localStorage.setItem('meetings', JSON.stringify(data.meetings));
-                    if (data.paddyPurchases) localStorage.setItem('paddyPurchases', JSON.stringify(data.paddyPurchases));
-                    if (data.settings) localStorage.setItem('settings', JSON.stringify(data.settings));
+                    applyBackupToLocalStorage(data);
 
                     alert("Data restored successfully! The app will reload.");
                     window.location.reload();
@@ -182,31 +188,17 @@ const Settings = () => {
     };
 
     const getFullBackupData = () => {
-        let membersData = [];
-        let transactionsData = [];
-        let meetingsData = [];
-        let paddyData = [];
-        try {
-            const storedMembers = localStorage.getItem('members');
-            const storedTrans = localStorage.getItem('transactions');
-            const storedMeetings = localStorage.getItem('meetings');
-            const storedPaddy = localStorage.getItem('paddyPurchases');
-            if (storedMembers) membersData = JSON.parse(storedMembers);
-            if (storedTrans) transactionsData = JSON.parse(storedTrans);
-            if (storedMeetings) meetingsData = JSON.parse(storedMeetings);
-            if (storedPaddy) paddyData = JSON.parse(storedPaddy);
-        } catch (e) { console.error(e); }
-
-        return {
-            members: membersData,
-            transactions: transactionsData,
-            meetings: meetingsData,
-            paddyPurchases: paddyData,
-            settings: { ...settings, lastBackupDate: Date.now() },
-            timestamp: Date.now(),
-            version: "1.0",
+        const timestamp = Date.now();
+        const backupObj: Record<string, any> = {
+            settings: { ...settings, lastBackupDate: timestamp },
+            timestamp,
+            version: "1.1",
             appName: "Society Ilada Manager"
         };
+        BACKUP_ARRAY_KEYS.forEach(key => {
+            backupObj[key] = readJsonLocal(key);
+        });
+        return backupObj;
     };
 
     const handleGoogleDriveBackup = async () => {
@@ -293,12 +285,7 @@ const Settings = () => {
 
             if (data) {
                 setDriveStatus("Restoring Data...");
-                // Saving to LocalStorage
-                if (data.members) localStorage.setItem('members', JSON.stringify(data.members));
-                if (data.transactions) localStorage.setItem('transactions', JSON.stringify(data.transactions));
-                if (data.meetings) localStorage.setItem('meetings', JSON.stringify(data.meetings));
-                if (data.paddyPurchases) localStorage.setItem('paddyPurchases', JSON.stringify(data.paddyPurchases));
-                if (data.settings) localStorage.setItem('settings', JSON.stringify(data.settings));
+                applyBackupToLocalStorage(data);
 
                 alert("Data restored successfully! The app will reload.");
                 window.location.reload();
@@ -505,6 +492,19 @@ const Settings = () => {
                             {renderBar(metrics.txn.name, metrics.txn.size, metrics.txn.limit)}
                             {renderBar(metrics.archive.name, metrics.archive.size, metrics.archive.limit)}
                             {renderBar(metrics.paddy.name, metrics.paddy.size, metrics.paddy.limit)}
+                            {renderBar(metrics.paddyTokens.name, metrics.paddyTokens.size, metrics.paddyTokens.limit)}
+                            {metrics.paddyTokens.perSeason.length > 0 && (
+                                <div className="flex flex-wrap gap-2 pl-2">
+                                    {metrics.paddyTokens.perSeason.map(ps => (
+                                        <span
+                                            key={ps.season}
+                                            className="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300"
+                                        >
+                                            हंगाम {ps.season}: {formatKB(ps.size)} / 1024 KB ({ps.profileCount} शेतकरी, {ps.tokenCount} टोकन)
+                                        </span>
+                                    ))}
+                                </div>
+                            )}
 
                             <div className="border-t dark:border-slate-700 pt-3 flex justify-between items-center text-sm font-bold text-slate-800 dark:text-white">
                                 <span>एकूण साठवलेला डेटा (Total Space Used)</span>

@@ -1,6 +1,11 @@
 
 import React, { createContext, useContext, useState, useEffect, ReactNode, useRef, useMemo } from 'react';
-import { Member, Transaction, AppSettings, LocalSettings, TransactionType, AccountType, Meeting, PaddyPurchaseRecord, PaddySeason, SocietyBank, AuditNote, DispatchRecord, InventoryAdjustment, StaffSalary, PaddyDO, NclRecord } from '../types';
+import {
+  Member, Transaction, AppSettings, LocalSettings, TransactionType, AccountType,
+  Meeting, PaddyPurchaseRecord, PaddySeason, SocietyBank, AuditNote, DispatchRecord,
+  InventoryAdjustment, StaffSalary, PaddyDO, NclRecord,
+  PaddyCommissionConfig, PaddySocietyBill, PaddyFarmerProfile, PaddyTokenRecord
+} from '../types';
 import { db, auth, signInWithEmail, signUpWithEmail, signOutUser, sendPasswordResetEmail as sendResetEmail, setupRecaptcha, signInWithPhone, verifyOTP, clearRecaptcha } from '../services/firebase';
 import { doc, setDoc, getDoc, onSnapshot } from 'firebase/firestore';
 import { onAuthStateChanged, User, ConfirmationResult, ApplicationVerifier } from 'firebase/auth';
@@ -14,6 +19,10 @@ interface AppContextType {
   dispatches: DispatchRecord[];
   paddyDOs: PaddyDO[];
   inventoryAdjustments: InventoryAdjustment[];
+  paddyCommissionConfigs: PaddyCommissionConfig[];
+  paddySocietyBills: PaddySocietyBill[];
+  paddyFarmerProfiles: PaddyFarmerProfile[];
+  paddyTokens: PaddyTokenRecord[];
   societyBanks: SocietyBank[];
   auditNotes: AuditNote[];
   staffSalaries: StaffSalary[];
@@ -61,6 +70,19 @@ interface AppContextType {
   addInventoryAdjustment: (record: InventoryAdjustment) => void;
   updateInventoryAdjustment: (record: InventoryAdjustment) => void;
   deleteInventoryAdjustment: (id: string) => void;
+  upsertPaddyCommissionConfig: (config: PaddyCommissionConfig) => void;
+  addPaddySocietyBill: (bill: PaddySocietyBill) => void;
+  updatePaddySocietyBill: (bill: PaddySocietyBill) => void;
+  deletePaddySocietyBill: (id: string) => void;
+  upsertPaddyFarmerProfiles: (profiles: PaddyFarmerProfile[]) => void;
+  addPaddyToken: (token: PaddyTokenRecord) => void;
+  updatePaddyToken: (token: PaddyTokenRecord) => void;
+  deletePaddyToken: (id: string) => void;
+  importPaddyTokensAndProfiles: (
+    profiles: PaddyFarmerProfile[],
+    tokens: PaddyTokenRecord[],
+    memberUpdates?: Array<{ memberId: string; paddyFarmerId: string }>
+  ) => void;
   addSocietyBank: (bank: SocietyBank) => void;
   updateSocietyBank: (bank: SocietyBank) => void;
   deleteSocietyBank: (id: string) => void;
@@ -90,6 +112,12 @@ interface AppContextType {
     txn: { name: string; size: number; limit: number };
     archive: { name: string; size: number; limit: number };
     paddy: { name: string; size: number; limit: number };
+    paddyTokens: {
+      name: string;
+      size: number;
+      limit: number;
+      perSeason: Array<{ season: string; size: number; limit: number; profileCount: number; tokenCount: number }>;
+    };
     totalUsed: number;
     totalLimit: number;
   };
@@ -185,6 +213,24 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     const saved = localStorage.getItem('nclRecords');
     return saved ? JSON.parse(saved) : [];
   });
+  const [paddyCommissionConfigs, setPaddyCommissionConfigs] = useState<PaddyCommissionConfig[]>(() => {
+    const saved = localStorage.getItem('paddyCommissionConfigs');
+    return saved ? JSON.parse(saved) : [];
+  });
+  const [paddySocietyBills, setPaddySocietyBills] = useState<PaddySocietyBill[]>(() => {
+    const saved = localStorage.getItem('paddySocietyBills');
+    return saved ? JSON.parse(saved) : [];
+  });
+  const [paddyFarmerProfiles, setPaddyFarmerProfiles] = useState<PaddyFarmerProfile[]>(() => {
+    const saved = localStorage.getItem('paddyFarmerProfiles');
+    return saved ? JSON.parse(saved) : [];
+  });
+  const [paddyTokens, setPaddyTokens] = useState<PaddyTokenRecord[]>(() => {
+    const saved = localStorage.getItem('paddyTokens');
+    return saved ? JSON.parse(saved) : [];
+  });
+
+  const sanitizeSeasonCode = (code?: string) => (code || 'DEFAULT').trim().replace(/[^a-zA-Z0-9_-]/g, '_') || 'DEFAULT';
 
   const [settings, setSettings] = useState<AppSettings>(() => {
     const saved = localStorage.getItem('settings');
@@ -345,6 +391,8 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
             if (data.inventoryAdjustments) setInventoryAdjustments(data.inventoryAdjustments);
             if (data.staffSalaries) setStaffSalaries(data.staffSalaries);
             if (data.nclRecords) setNclRecords(data.nclRecords);
+            if (data.paddyCommissionConfigs) setPaddyCommissionConfigs(data.paddyCommissionConfigs);
+            if (data.paddySocietyBills) setPaddySocietyBills(data.paddySocietyBills);
             setTimeout(() => { isRestoring.current = false; }, 1000);
           }
         }
@@ -356,6 +404,46 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     const unsubscribe = setupListener();
     return () => unsubscribe();
   }, []);
+
+  // Season-isolated Firestore listeners for Farmer Profiles & Paddy Tokens (keeps ilada_main_paddy under 1 MB limit)
+  const seasonCodesKey = useMemo(() => {
+    const codes = new Set<string>();
+    paddySeasons.forEach(s => { if (s.code) codes.add(sanitizeSeasonCode(s.code)); });
+    if (settings.paddySettings?.currentSeason) codes.add(sanitizeSeasonCode(settings.paddySettings.currentSeason));
+    return Array.from(codes).sort().join(',');
+  }, [paddySeasons, settings.paddySettings?.currentSeason]);
+
+  useEffect(() => {
+    const codes = seasonCodesKey ? seasonCodesKey.split(',').filter(Boolean) : [];
+    if (codes.length === 0) return;
+
+    const unsubs = codes.map(code =>
+      onSnapshot(doc(db, "societies", `ilada_paddy_season_${code}`), (docSnap) => {
+        if (docSnap.exists()) {
+          const data = docSnap.data();
+          const cloudTS = data.lastUpdated || 0;
+          if (cloudTS > (lastCloudTimestamp.current - 5000)) {
+            isRestoring.current = true;
+            if (Array.isArray(data.farmerProfiles)) {
+              setPaddyFarmerProfiles(prev => [
+                ...prev.filter(p => sanitizeSeasonCode(p.season) !== code),
+                ...data.farmerProfiles
+              ]);
+            }
+            if (Array.isArray(data.tokens)) {
+              setPaddyTokens(prev => [
+                ...prev.filter(t => sanitizeSeasonCode(t.season) !== code),
+                ...data.tokens
+              ]);
+            }
+            setTimeout(() => { isRestoring.current = false; }, 1000);
+          }
+        }
+      }, (error) => { console.warn(`Firebase connection error (paddy season ${code}):`, error.code); })
+    );
+
+    return () => { unsubs.forEach(u => u()); };
+  }, [seasonCodesKey]);
 
   const syncToCloud = async () => {
     if (!isInitialized.current || !navigator.onLine || isRestoring.current) return;
@@ -401,7 +489,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         lastUpdated: timestamp
       });
 
-      // Doc 4: Paddy + other data
+      // Doc 4: Paddy + billing config/bills (lightweight)
       const paddyDoc = sanitize({
         paddyPurchases,
         paddySeasons,
@@ -410,7 +498,36 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         inventoryAdjustments,
         staffSalaries,
         nclRecords,
+        paddyCommissionConfigs,
+        paddySocietyBills,
         lastUpdated: timestamp
+      });
+
+      // Doc 5+: Season-isolated Paddy Farmer Profiles & Tokens
+      const seasonCodesToSync = new Set<string>();
+      paddySeasons.forEach(s => { if (s.code) seasonCodesToSync.add(sanitizeSeasonCode(s.code)); });
+      if (settings.paddySettings?.currentSeason) seasonCodesToSync.add(sanitizeSeasonCode(settings.paddySettings.currentSeason));
+      paddyFarmerProfiles.forEach(p => { if (p.season) seasonCodesToSync.add(sanitizeSeasonCode(p.season)); });
+      paddyTokens.forEach(t => { if (t.season) seasonCodesToSync.add(sanitizeSeasonCode(t.season)); });
+
+      const currentSeasonCode = sanitizeSeasonCode(settings.paddySettings?.currentSeason);
+      const seasonDocPromises: Promise<void>[] = [];
+      seasonCodesToSync.forEach(code => {
+        const seasonProfiles = paddyFarmerProfiles.filter(p => sanitizeSeasonCode(p.season) === code);
+        const seasonTokens = paddyTokens.filter(t => sanitizeSeasonCode(t.season) === code);
+        if (seasonProfiles.length > 0 || seasonTokens.length > 0 || code === currentSeasonCode) {
+          seasonDocPromises.push(
+            setDoc(
+              doc(db, "societies", `ilada_paddy_season_${code}`),
+              sanitize({
+                season: code,
+                farmerProfiles: seasonProfiles,
+                tokens: seasonTokens,
+                lastUpdated: timestamp
+              })
+            )
+          );
+        }
       });
 
       await Promise.all([
@@ -418,6 +535,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         ...memberChunkPromises,
         setDoc(doc(db, "societies", "ilada_main_txn"), txnDoc),
         setDoc(doc(db, "societies", "ilada_main_paddy"), paddyDoc),
+        ...seasonDocPromises,
       ]);
 
       lastCloudTimestamp.current = timestamp;
@@ -447,12 +565,16 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       ]);
       
       isRestoring.current = true;
+      let restoredSettings = settings;
       if (coreSnap.exists()) {
         const data = coreSnap.data();
         setSocietyBanks(data.societyBanks || []);
         setMeetings(data.meetings || []);
         setAuditNotes(data.auditNotes || []);
-        if (data.settings) setSettings(data.settings);
+        if (data.settings) {
+          setSettings(data.settings);
+          restoredSettings = data.settings;
+        }
       }
       
       let loadedChunkedMembers: Member[] = [];
@@ -477,16 +599,46 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         const data = archiveSnap.data();
         setArchivedTransactions(data.archivedTransactions || []);
       }
+      let restoredSeasons = paddySeasons;
       if (paddySnap.exists()) {
         const data = paddySnap.data();
         setPaddyPurchases(data.paddyPurchases || []);
-        setPaddySeasons(data.paddySeasons || []);
+        if (data.paddySeasons) {
+          setPaddySeasons(data.paddySeasons);
+          restoredSeasons = data.paddySeasons;
+        }
         setDispatches(data.dispatches || []);
         setPaddyDOs(data.paddyDOs || []);
         setInventoryAdjustments(data.inventoryAdjustments || []);
         setStaffSalaries(data.staffSalaries || []);
         setNclRecords(data.nclRecords || []);
+        setPaddyCommissionConfigs(data.paddyCommissionConfigs || []);
+        setPaddySocietyBills(data.paddySocietyBills || []);
       }
+
+      // Restore season-isolated farmer profiles & tokens
+      const seasonCodes = new Set<string>();
+      (restoredSeasons || []).forEach((s: PaddySeason) => { if (s.code) seasonCodes.add(sanitizeSeasonCode(s.code)); });
+      if (restoredSettings?.paddySettings?.currentSeason) {
+        seasonCodes.add(sanitizeSeasonCode(restoredSettings.paddySettings.currentSeason));
+      }
+      if (seasonCodes.size > 0) {
+        const seasonSnaps = await Promise.all(
+          Array.from(seasonCodes).map(code => getDoc(doc(db, "societies", `ilada_paddy_season_${code}`)))
+        );
+        const restoredProfiles: PaddyFarmerProfile[] = [];
+        const restoredTokens: PaddyTokenRecord[] = [];
+        seasonSnaps.forEach(snap => {
+          if (snap.exists()) {
+            const sData = snap.data();
+            if (Array.isArray(sData.farmerProfiles)) restoredProfiles.push(...sData.farmerProfiles);
+            if (Array.isArray(sData.tokens)) restoredTokens.push(...sData.tokens);
+          }
+        });
+        setPaddyFarmerProfiles(restoredProfiles);
+        setPaddyTokens(restoredTokens);
+      }
+
       isRestoring.current = false;
       setIsCloudSynced(true);
       return coreSnap.exists() || membersSnap.exists() || txnSnap.exists() || archiveSnap.exists() || paddySnap.exists();
@@ -504,6 +656,10 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     localStorage.setItem('dispatches', JSON.stringify(dispatches));
     localStorage.setItem('paddyDOs', JSON.stringify(paddyDOs));
     localStorage.setItem('inventoryAdjustments', JSON.stringify(inventoryAdjustments));
+    localStorage.setItem('paddyCommissionConfigs', JSON.stringify(paddyCommissionConfigs));
+    localStorage.setItem('paddySocietyBills', JSON.stringify(paddySocietyBills));
+    localStorage.setItem('paddyFarmerProfiles', JSON.stringify(paddyFarmerProfiles));
+    localStorage.setItem('paddyTokens', JSON.stringify(paddyTokens));
     localStorage.setItem('societyBanks', JSON.stringify(societyBanks));
     localStorage.setItem('auditNotes', JSON.stringify(auditNotes));
     localStorage.setItem('staffSalaries', JSON.stringify(staffSalaries));
@@ -512,7 +668,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     setIsCloudSynced(false);
     const timeout = setTimeout(syncToCloud, 3000);
     return () => clearTimeout(timeout);
-  }, [members, activeTransactions, archivedTransactions, meetings, paddyPurchases, paddySeasons, dispatches, paddyDOs, inventoryAdjustments, societyBanks, auditNotes, staffSalaries, nclRecords, settings]);
+  }, [members, activeTransactions, archivedTransactions, meetings, paddyPurchases, paddySeasons, dispatches, paddyDOs, inventoryAdjustments, paddyCommissionConfigs, paddySocietyBills, paddyFarmerProfiles, paddyTokens, societyBanks, auditNotes, staffSalaries, nclRecords, settings]);
 
   // Database Auto-Repair Migration for Negative Loan Principal or Interest
   useEffect(() => {
@@ -805,6 +961,62 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const updateInventoryAdjustment = (updatedRecord: InventoryAdjustment) => setInventoryAdjustments(prev => prev.map(p => p.id === updatedRecord.id ? updatedRecord : p));
   const deleteInventoryAdjustment = (id: string) => setInventoryAdjustments(prev => prev.filter(p => p.id !== id));
 
+  // Paddy Billing & Farmer Token CRUD
+  const upsertPaddyCommissionConfig = (config: PaddyCommissionConfig) => {
+    setPaddyCommissionConfigs(prev => {
+      const idx = prev.findIndex(c => c.season === config.season);
+      if (idx >= 0) return prev.map((c, i) => (i === idx ? config : c));
+      return [config, ...prev];
+    });
+  };
+
+  const addPaddySocietyBill = (bill: PaddySocietyBill) => setPaddySocietyBills(prev => [bill, ...prev]);
+  const updatePaddySocietyBill = (bill: PaddySocietyBill) => setPaddySocietyBills(prev => prev.map(b => b.id === bill.id ? bill : b));
+  const deletePaddySocietyBill = (id: string) => setPaddySocietyBills(prev => prev.filter(b => b.id !== id));
+
+  const upsertPaddyFarmerProfiles = (profiles: PaddyFarmerProfile[]) => {
+    setPaddyFarmerProfiles(prev => {
+      const map = new Map<string, PaddyFarmerProfile>();
+      prev.forEach(p => map.set(`${sanitizeSeasonCode(p.season)}_${p.paddyFarmerId.trim().toLowerCase()}`, p));
+      profiles.forEach(p => map.set(`${sanitizeSeasonCode(p.season)}_${p.paddyFarmerId.trim().toLowerCase()}`, p));
+      return Array.from(map.values());
+    });
+  };
+
+  const addPaddyToken = (token: PaddyTokenRecord) => setPaddyTokens(prev => [token, ...prev]);
+  const updatePaddyToken = (token: PaddyTokenRecord) => setPaddyTokens(prev => prev.map(t => t.id === token.id ? token : t));
+  const deletePaddyToken = (id: string) => setPaddyTokens(prev => prev.filter(t => t.id !== id));
+
+  const importPaddyTokensAndProfiles = (
+    profiles: PaddyFarmerProfile[],
+    tokens: PaddyTokenRecord[],
+    memberUpdates?: Array<{ memberId: string; paddyFarmerId: string }>
+  ) => {
+    if (profiles.length > 0) upsertPaddyFarmerProfiles(profiles);
+    if (tokens.length > 0) {
+      setPaddyTokens(prev => {
+        const map = new Map<string, PaddyTokenRecord>();
+        prev.forEach(t => {
+          const key = `${sanitizeSeasonCode(t.season)}_${t.tokenNumber.trim()}_${t.paddyFarmerId.trim().toLowerCase()}`;
+          map.set(key, t);
+        });
+        tokens.forEach(t => {
+          const key = `${sanitizeSeasonCode(t.season)}_${t.tokenNumber.trim()}_${t.paddyFarmerId.trim().toLowerCase()}`;
+          const existing = map.get(key);
+          map.set(key, existing ? { ...t, id: existing.id } : t);
+        });
+        return Array.from(map.values()).sort((a, b) => (b.purchaseDate || '').localeCompare(a.purchaseDate || '') || b.timestamp - a.timestamp);
+      });
+    }
+    if (memberUpdates && memberUpdates.length > 0) {
+      const patchMap = new Map(memberUpdates.map(u => [u.memberId, u.paddyFarmerId]));
+      setMembers(prev => prev.map(m => {
+        const pfId = patchMap.get(m.id);
+        return pfId && !m.paddyFarmerId ? { ...m, paddyFarmerId: pfId } : m;
+      }));
+    }
+  };
+
   const addSocietyBank = (bank: SocietyBank) => setSocietyBanks(prev => [...prev, bank]);
   const updateSocietyBank = (bank: SocietyBank) => setSocietyBanks(prev => prev.map(b => b.id === bank.id ? bank : b));
   const deleteSocietyBank = (id: string) => setSocietyBanks(prev => prev.filter(b => b.id !== id));
@@ -868,6 +1080,10 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     setDispatches(data.dispatches || []);
     setPaddyDOs(data.paddyDOs || []);
     setInventoryAdjustments(data.inventoryAdjustments || []);
+    setPaddyCommissionConfigs(data.paddyCommissionConfigs || []);
+    setPaddySocietyBills(data.paddySocietyBills || []);
+    setPaddyFarmerProfiles(data.paddyFarmerProfiles || []);
+    setPaddyTokens(data.paddyTokens || []);
     setSocietyBanks(data.societyBanks || []);
     setAuditNotes(data.auditNotes || []);
     setStaffSalaries(data.staffSalaries || []);
@@ -901,16 +1117,43 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     const membersSize = sanitizeSize({ members });
     const txnSize = sanitizeSize({ transactions: activeTransactions });
     const archiveSize = sanitizeSize({ archivedTransactions });
-    const paddySize = sanitizeSize({ paddyPurchases, paddySeasons, dispatches, paddyDOs, inventoryAdjustments, staffSalaries, nclRecords });
+    const paddySize = sanitizeSize({ paddyPurchases, paddySeasons, dispatches, paddyDOs, inventoryAdjustments, staffSalaries, nclRecords, paddyCommissionConfigs, paddySocietyBills });
+
+    const distinctSeasons = Array.from(new Set([
+      ...paddySeasons.map(s => sanitizeSeasonCode(s.code)),
+      ...paddyFarmerProfiles.map(p => sanitizeSeasonCode(p.season)),
+      ...paddyTokens.map(t => sanitizeSeasonCode(t.season))
+    ])).filter(Boolean);
+
+    const perSeason = distinctSeasons.map(code => {
+      const seasonProfiles = paddyFarmerProfiles.filter(p => sanitizeSeasonCode(p.season) === code);
+      const seasonTokens = paddyTokens.filter(t => sanitizeSeasonCode(t.season) === code);
+      return {
+        season: code,
+        size: sanitizeSize({ season: code, farmerProfiles: seasonProfiles, tokens: seasonTokens }),
+        limit: 1048576,
+        profileCount: seasonProfiles.length,
+        tokenCount: seasonTokens.length
+      };
+    });
+
+    const paddyTokensSize = perSeason.reduce((s, x) => s + x.size, 0);
+    const paddyTokensLimit = Math.max(1048576, perSeason.length * 1048576);
 
     return {
       core: { name: 'Core Metadata (बँक माहिती, बैठका, ऑडिट)', size: coreSize, limit: 1048576 },
       members: { name: 'Members List (सर्व सभासदांची माहिती)', size: membersSize, limit: 5242880 }, // 5 chunks
       txn: { name: 'Transactions (चालू वर्षाचे व्यवहार)', size: txnSize, limit: 1048576 },
       archive: { name: 'Archived Transactions (मागील वर्षांचे व्यवहार)', size: archiveSize, limit: 1048576 },
-      paddy: { name: 'Paddy & Operations (धान खरेदी व इतर)', size: paddySize, limit: 1048576 },
-      totalUsed: coreSize + membersSize + txnSize + archiveSize + paddySize,
-      totalLimit: 9437184 // 9 MB
+      paddy: { name: 'Paddy & Operations (धान खरेदी, बिल व इतर)', size: paddySize, limit: 1048576 },
+      paddyTokens: {
+        name: `Paddy Farmers & Tokens (${Math.max(1, perSeason.length)} हंगाम स्वतंत्र फाईल्स)`,
+        size: paddyTokensSize,
+        limit: paddyTokensLimit,
+        perSeason
+      },
+      totalUsed: coreSize + membersSize + txnSize + archiveSize + paddySize + paddyTokensSize,
+      totalLimit: 9437184 + (perSeason.length * 1048576) // Base 9 MB + 1 MB per season doc
     };
   };
 
@@ -918,7 +1161,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
  
    return (
      <AppContext.Provider value={{
-       members: displayedMembers, transactions: transactions, archivedTransactions, meetings, paddyPurchases, paddySeasons, dispatches, paddyDOs, inventoryAdjustments, societyBanks, auditNotes, staffSalaries, nclRecords, settings, localSettings, isAuthenticated, currentUser, isCloudSynced, isSyncing, cloudPermissionError,
+       members: displayedMembers, transactions: transactions, archivedTransactions, meetings, paddyPurchases, paddySeasons, dispatches, paddyDOs, inventoryAdjustments, paddyCommissionConfigs, paddySocietyBills, paddyFarmerProfiles, paddyTokens, societyBanks, auditNotes, staffSalaries, nclRecords, settings, localSettings, isAuthenticated, currentUser, isCloudSynced, isSyncing, cloudPermissionError,
       setTransactions: setActiveTransactions as React.Dispatch<React.SetStateAction<Transaction[]>>, setSocietyBanks,
       login, signup, logout, resetPassword, loginWithPhone, verifyPhoneOTP, setupPhoneAuth, clearPhoneAuth, addMember, deleteMember, addTransaction, deleteTransaction,
       addMeeting, updateMeeting, deleteMeeting,
@@ -927,6 +1170,8 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       addPaddyDO, updatePaddyDO, deletePaddyDO,
       addDispatch, updateDispatch, deleteDispatch,
       addInventoryAdjustment, updateInventoryAdjustment, deleteInventoryAdjustment,
+      upsertPaddyCommissionConfig, addPaddySocietyBill, updatePaddySocietyBill, deletePaddySocietyBill,
+      upsertPaddyFarmerProfiles, addPaddyToken, updatePaddyToken, deletePaddyToken, importPaddyTokensAndProfiles,
       addSocietyBank, updateSocietyBank, deleteSocietyBank,
       addAuditNote, updateAuditNote, deleteAuditNote,
       addStaffSalary, updateStaffSalary, deleteStaffSalary, getStaffSalariesByMonth,

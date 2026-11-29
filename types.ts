@@ -176,6 +176,75 @@ export interface InventoryAdjustment {
   timestamp: number;
 }
 
+export interface PaddyCommissionConfig {
+  season: string;              // Season code (e.g., "25K", "26R")
+  commissionPerQtl: number;    // संस्था कमिशन दर प्रति क्विंटल (₹)
+  hamaliMode: 'per_bag' | 'per_qtl';
+  hamaliRate: number;          // हमाली/तोलई दर (₹)
+  transportPerQtl: number;     // वाहतूक बिल दर प्रति क्विंटल (₹)
+  godownRentPerQtl?: number;   // गोदाम भाडे / साठवणूक दर प्रति क्विंटल (₹)
+  otherPerQtl?: number;        // इतर अनुषांगिक खर्च प्रति क्विंटल (₹)
+  updatedAt?: number;
+}
+
+export interface PaddySocietyBill {
+  id: string;
+  season: string;
+  billDate: string;
+  billNumber?: string;
+  billType: 'Commission' | 'Hamali' | 'Transport' | 'GodownRent' | 'Combined' | 'Other';
+  partyName: string;           // महामंडळ / मिलचे नाव
+  claimedAmount: number;       // एकूण बिल केलेली रक्कम (₹)
+  receivedAmount: number;      // प्रत्यक्ष जमा झालेली रक्कम (₹)
+  tdsOrDeduction?: number;     // TDS / घट / कपात (₹)
+  receivedDate?: string;
+  status: 'Pending' | 'Partial' | 'Received';
+  remarks?: string;
+  timestamp: number;
+}
+
+export interface PaddyFarmerProfile {
+  id: string;
+  season: string;
+  paddyFarmerId: string;       // महामंडळ धान खरेदी Farmer ID
+  memberId?: string;           // Linked Society Member ID (if society member)
+  memberNo?: string;
+  name: string;
+  village: string;
+  mobile?: string;
+  aadhar?: string;
+  bankAccountNo?: string;
+  registeredAcres?: number;
+  govtFarmerId?: string;       // शासकीय ७/१२ Farmer ID (असल्यास)
+  timestamp: number;
+}
+
+export interface PaddyTokenRecord {
+  id: string;
+  season: string;
+  paddyFarmerId: string;       // महामंडळ धान खरेदी Farmer ID
+  memberId?: string;           // Linked Society Member ID (if society member)
+  memberNo?: string;
+  farmerName: string;
+  village: string;
+  mobile?: string;
+  aadhar?: string;
+  bankAccountNo?: string;
+  tokenNumber: string;         // टोकन क्रमांक
+  purchaseDate: string;        // खरेदी / टोकन दिनांक
+  paddyVariety?: string;       // सामान्य / अव्वल / Grade-A
+  bags: number;                // एकूण पोती
+  weightQtl: number;           // एकूण वजन (क्विंटल)
+  ratePerQtl: number;          // MSP दर प्रति क्विंटल (₹)
+  grossAmount: number;         // एकूण देय रक्कम (₹)
+  paidAmount: number;          // शेतकऱ्याच्या खात्यात जमा रक्कम (₹)
+  paymentDate?: string;
+  paymentStatus: 'Pending' | 'Partial' | 'Paid';
+  utrOrRef?: string;           // DBT / UTR / पावती संदर्भ क्र.
+  remarks?: string;
+  timestamp: number;
+}
+
 export interface Member {
   id: string;
   name: string;
@@ -195,7 +264,8 @@ export interface Member {
   farmerType?: 'Small Farmer' | 'Large Farmer';
   mobile: string;
   aadhar: string;
-  farmerId: string;
+  farmerId: string;            // शासकीय ७/१२ Farmer ID
+  paddyFarmerId?: string;      // महामंडळ धान खरेदी Farmer ID
   photoUrl?: string;
   signatureUrl?: string;
   isActive: boolean;

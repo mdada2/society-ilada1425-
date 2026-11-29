@@ -23,6 +23,7 @@ export const exportMembersToExcel = (members: Member[], returnBlob: boolean = fa
         'DOB': m.dob || '',
         'Aadhar': m.aadhar || '',
         'FarmerId': m.farmerId || '',
+        'PaddyFarmerId': m.paddyFarmerId || '',
         'OriginalLoanPrincipal': m.loanPrincipal || 0,
         'OriginalLoanDate': m.originalLoanDate || '',
         'LastLoanPrincipal': m.loanPrincipal || 0,
@@ -55,6 +56,7 @@ export const exportMembersToExcel = (members: Member[], returnBlob: boolean = fa
         { wch: 15 }, // DOB
         { wch: 15 }, // Aadhar
         { wch: 16 }, // FarmerId
+        { wch: 18 }, // PaddyFarmerId
         { wch: 20 }, // OriginalLoanPrincipal
         { wch: 15 }, // OriginalLoanDate
         { wch: 20 }, // LastLoanPrincipal

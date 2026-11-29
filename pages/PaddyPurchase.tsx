@@ -1,11 +1,12 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { Link } from 'react-router-dom';
 import { useApp } from '../context/AppContext';
 import { format } from 'date-fns';
 import {
     ShoppingBag, Save, Copy, Share2, Trash2, Edit, Plus, Settings, X,
     Archive, Check, Calculator, ShieldCheck, Warehouse, Lock, Unlock,
     ChevronUp, ChevronDown, Calendar, Filter, Download, FileSpreadsheet,
-    RotateCcw, Search, Image as ImageIcon, MessageSquare, Users, Package
+    RotateCcw, Search, Image as ImageIcon, MessageSquare, Users, Package, Receipt
 } from 'lucide-react';
 import { PaddyPurchaseRecord, PaddySeason } from '../types';
 import { Share } from '@capacitor/share';
@@ -801,7 +802,15 @@ const PaddyPurchase = () => {
                 <h2 className="text-2xl font-bold text-slate-800 dark:text-white flex items-center gap-2">
                     <ShoppingBag className="text-amber-600" /> Paddy Purchase (धान खरेदी)
                 </h2>
-                <div className="flex gap-2">
+                <div className="flex items-center gap-2">
+                    <Link
+                        to="/paddy-billing"
+                        className="px-3 py-1.5 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-sm transition"
+                        title="कमिशन बिल हिशोब आणि शेतकरी टोकन ट्रॅकर उघडा"
+                    >
+                        <Receipt size={15} />
+                        <span className="hidden sm:inline">कमिशन बिल व टोकन</span>
+                    </Link>
                     <button
                         onClick={() => { setShowCalculator(!showCalculator); setShowSettings(false); }}
                         className={`p-2 rounded-full transition-all ${showCalculator ? 'bg-blue-600 text-white shadow-lg' : 'bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-300 dark:hover:bg-slate-600'}`}
