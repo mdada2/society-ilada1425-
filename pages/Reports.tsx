@@ -448,9 +448,9 @@ const Reports = () => {
         accruedInterest = result.interest;
       }
 
-      // Repaid members (principal = 0 किंवा negative waiver): व्याज 0 दाखवा
+      // Repaid members (principal = 0 किंवा negative waiver): व्याज 0 दाखवा + दामदुपट नियम (व्याज <= मुद्दल)
       const totalInterest = safePrincipal > 0
-        ? (Math.max(0, Number(m.loanInterestDue)) + accruedInterest)
+        ? Math.min(safePrincipal, Math.max(0, Number(m.loanInterestDue || 0)) + accruedInterest)
         : 0;
       const total = safePrincipal + totalInterest;
 
@@ -3436,7 +3436,9 @@ const Reports = () => {
         const isCurrentFYLoan = new Date(loanDateStr) >= new Date(`${targetYear}-04-01`);
         const days = Math.max(0, differenceInDays(new Date(demandDate), new Date(loanDateStr)));
         const rate = isShortTerm ? (settings.firstYearInterestRate || 6) : (settings.subsequentYearInterestRate || 12);
-        const calculatedInterest = isCurrentFYLoan ? 0 : Math.round((remainingPrincipal * days * rate) / 36500);
+        const rawInterest = isCurrentFYLoan ? 0 : Math.round((remainingPrincipal * days * rate) / 36500);
+        // दामदुपट नियम (Damdupat Cap - Section 44A): व्याज कधीही मुद्दल रकमेपेक्षा जास्त असू शकत नाही
+        const calculatedInterest = Math.min(rawInterest, remainingPrincipal);
 
         // Map into columns
         const isSt = isShortTerm;

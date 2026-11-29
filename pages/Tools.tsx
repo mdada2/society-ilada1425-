@@ -138,14 +138,16 @@ const Tools: React.FC = () => {
         const isCurrentFYLoan = new Date(loanDateStr) >= new Date(`${targetYear}-04-01`);
         const days = Math.max(0, differenceInDays(new Date(simDate), new Date(loanDateStr)));
 
-        // 1. Current rates logic
+        // 1. Current rates logic (with Damdupat cap: interest <= principal)
         const currentRate = isShortTerm ? (settings.firstYearInterestRate || 6) : (settings.subsequentYearInterestRate || 12);
-        const currentInt = isCurrentFYLoan ? 0 : Math.round((remainingPrincipal * days * currentRate) / 36500);
+        const rawCurrentInt = isCurrentFYLoan ? 0 : Math.round((remainingPrincipal * days * currentRate) / 36500);
+        const currentInt = Math.min(rawCurrentInt, remainingPrincipal);
         currentInterest += currentInt;
 
-        // 2. Simulated rates logic
+        // 2. Simulated rates logic (with Damdupat cap: interest <= principal)
         const simRate = isShortTerm ? sim1stYearRate : simSubsequentRate;
-        const simInt = isCurrentFYLoan ? 0 : Math.round((remainingPrincipal * days * simRate) / 36500);
+        const rawSimInt = isCurrentFYLoan ? 0 : Math.round((remainingPrincipal * days * simRate) / 36500);
+        const simInt = Math.min(rawSimInt, remainingPrincipal);
         simulatedInterest += simInt;
       });
 
