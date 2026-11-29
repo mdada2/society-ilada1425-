@@ -266,9 +266,9 @@ function ReportTable<T extends { id?: string | number }>({
     };
 
     return (
-        <div className="bg-white dark:bg-slate-800 rounded-xl shadow-lg border border-slate-200 dark:border-slate-700 flex flex-col h-full relative">
+        <div className="bg-white dark:bg-slate-800 rounded-xl shadow-lg border border-slate-200 dark:border-slate-700 flex flex-col relative">
             {/* Header Controls */}
-            <div className="p-3 md:p-4 border-b dark:border-slate-700 flex flex-col gap-2.5">
+            <div className="p-3 border-b dark:border-slate-700 flex flex-col gap-2">
                 <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-2">
                     <h2 className="text-base md:text-xl font-bold text-slate-800 dark:text-white shrink-0">{title}</h2>
                     
@@ -355,7 +355,7 @@ function ReportTable<T extends { id?: string | number }>({
             <div 
                 ref={tableContainerRef}
                 onScroll={handleScroll}
-                className="flex-1 overflow-auto custom-scrollbar relative"
+                className="flex-1 min-h-[340px] md:min-h-[420px] max-h-[72vh] overflow-auto custom-scrollbar relative"
             >
                 <table className="w-full min-w-max text-left border-collapse">
                     <thead className="bg-slate-50 dark:bg-slate-900 sticky top-0 z-10">
@@ -364,7 +364,7 @@ function ReportTable<T extends { id?: string | number }>({
                                 <th
                                     key={idx}
                                     onClick={() => handleSort(col.accessorKey as string)}
-                                    className={`p-4 text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider whitespace-nowrap cursor-pointer select-none hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors ${col.className || ''}`}
+                                    className={`px-3 py-2.5 text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider whitespace-nowrap cursor-pointer select-none hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors ${col.className || ''}`}
                                     style={{ width: col.width }}
                                 >
                                     <div className="flex items-center gap-1">
@@ -375,7 +375,7 @@ function ReportTable<T extends { id?: string | number }>({
                                     </div>
                                 </th>
                             ))}
-                            {onDelete && <th className="p-4 w-16 sticky right-0 bg-slate-50 dark:bg-slate-900 shadow-[-10px_0_15px_-3px_rgba(0,0,0,0.1)] dark:shadow-none"></th>}
+                            {onDelete && <th className="px-3 py-2.5 w-16 sticky right-0 bg-slate-50 dark:bg-slate-900 shadow-[-10px_0_15px_-3px_rgba(0,0,0,0.1)] dark:shadow-none"></th>}
                         </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
@@ -392,20 +392,20 @@ function ReportTable<T extends { id?: string | number }>({
                                     {columns.map((col, colIdx) => (
                                         <td
                                             key={colIdx}
-                                            className={`p-4 text-sm text-slate-700 dark:text-slate-300 ${col.accessorKey === 'name' ? 'whitespace-normal min-w-[120px]' : 'whitespace-nowrap'} ${col.className || ''}`}
+                                            className={`px-3 py-2.5 text-sm text-slate-700 dark:text-slate-300 ${col.accessorKey === 'name' ? 'whitespace-normal min-w-[120px]' : 'whitespace-nowrap'} ${col.className || ''}`}
                                         >
                                             {col.render ? col.render(item) : (item as any)[col.accessorKey]}
                                         </td>
                                     ))}
 
                                     {onDelete && (
-                                        <td className="p-4 w-16 sticky right-0 bg-white dark:bg-slate-800 group-hover:bg-blue-50/50 dark:group-hover:bg-slate-800/50 shadow-[-10px_0_15px_-3px_rgba(0,0,0,0.05)] dark:shadow-none transition-colors text-center">
+                                        <td className="px-3 py-2.5 w-16 sticky right-0 bg-white dark:bg-slate-800 group-hover:bg-blue-50/50 dark:group-hover:bg-slate-800/50 shadow-[-10px_0_15px_-3px_rgba(0,0,0,0.05)] dark:shadow-none transition-colors text-center">
                                             <button
                                                 onClick={(e) => {
                                                     e.stopPropagation();
                                                     onDelete(item);
                                                 }}
-                                                className="p-2 text-red-500 hover:bg-red-50 dark:hover:bg-red-900/30 rounded-lg transition"
+                                                className="p-1.5 text-red-500 hover:bg-red-50 dark:hover:bg-red-900/30 rounded-lg transition"
                                                 title="Delete Record"
                                             >
                                                 <Trash2 size={18} />
@@ -451,13 +451,13 @@ function ReportTable<T extends { id?: string | number }>({
                                     return (
                                         <td
                                             key={idx}
-                                            className={`p-4 text-sm font-bold whitespace-nowrap ${col.className || ''}`}
+                                            className={`px-3 py-2.5 text-sm font-bold whitespace-nowrap ${col.className || ''}`}
                                         >
                                             {content}
                                         </td>
                                     );
                                 })}
-                                {onDelete && <td className="p-4 w-16 sticky right-0 bg-slate-50 dark:bg-slate-900 shadow-[-10px_0_15px_-3px_rgba(0,0,0,0.1)] dark:shadow-none"></td>}
+                                {onDelete && <td className="px-3 py-2.5 w-16 sticky right-0 bg-slate-50 dark:bg-slate-900 shadow-[-10px_0_15px_-3px_rgba(0,0,0,0.1)] dark:shadow-none"></td>}
                             </tr>
                         </tfoot>
                     )}
@@ -465,7 +465,7 @@ function ReportTable<T extends { id?: string | number }>({
             </div>
 
             {/* Footer / Pagination (simplified for now) */}
-            <div className="p-4 border-t dark:border-slate-700 bg-slate-50 dark:bg-slate-900 rounded-b-xl text-xs text-slate-500 dark:text-slate-400 flex justify-between">
+            <div className="px-3.5 py-2.5 border-t dark:border-slate-700 bg-slate-50 dark:bg-slate-900 rounded-b-xl text-xs text-slate-500 dark:text-slate-400 flex justify-between">
                 <span>Showing {sortedData.length} entries</span>
                 <span>{title} System Report</span>
             </div>

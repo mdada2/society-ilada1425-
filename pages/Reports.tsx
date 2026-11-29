@@ -2305,7 +2305,7 @@ const Reports = () => {
             </div>
           </div>
 
-          <div className="flex-1 overflow-auto min-h-[500px] md:min-h-0">
+          <div className="flex-1 overflow-auto min-h-[380px] max-h-[75vh]">
             <table className="w-full text-xs border-collapse">
               <thead className="bg-slate-100 dark:bg-slate-900 sticky top-0 z-10">
                 {/* Row 1: Periods */}
@@ -3106,8 +3106,8 @@ const Reports = () => {
       };
 
       return (
-        <div className="flex flex-col gap-4 h-full min-h-0">
-          <div className="bg-white dark:bg-slate-800 p-4 rounded-xl shadow-sm border dark:border-slate-700 flex flex-wrap items-center justify-between gap-4">
+        <div className="flex flex-col gap-3 min-h-0">
+          <div className="bg-white dark:bg-slate-800 p-3 rounded-xl shadow-sm border dark:border-slate-700 flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-4">
               <div className="flex items-center gap-3">
                 <span className="text-sm font-bold text-slate-700 dark:text-slate-300">मागणी यादी तारीख (Report Date):</span>
@@ -4212,7 +4212,7 @@ const Reports = () => {
               </button>
             </div>
           </div>
-          <div className="flex-1 flex flex-col min-h-0 p-6 overflow-hidden">
+          <div className="flex-1 flex flex-col min-h-0 p-4">
             <ReportTable title="" columns={columns} data={summaryData} enableSearch={false} />
           </div>
         </div>
@@ -4362,7 +4362,7 @@ const Reports = () => {
               </button>
             </div>
           </div>
-          <div className="flex-1 flex flex-col min-h-0 p-6 overflow-hidden">
+          <div className="flex-1 flex flex-col min-h-0 p-4">
             <ReportTable title="" columns={columns} data={crossTabData} enableSearch={false} />
           </div>
         </div>
@@ -4494,7 +4494,7 @@ const Reports = () => {
               </button>
             </div>
           </div>
-          <div className="flex-1 flex flex-col min-h-0 p-6 overflow-hidden">
+          <div className="flex-1 flex flex-col min-h-0 p-4">
             <ReportTable title="" columns={columns} data={villageData} enableSearch={false} />
           </div>
         </div>
@@ -4678,7 +4678,7 @@ const Reports = () => {
               </button>
             </div>
           </div>
-          <div className="flex-1 flex flex-col min-h-0 p-6 overflow-hidden">
+          <div className="flex-1 flex flex-col min-h-0 p-4">
             <ReportTable title="" columns={columns} data={financialData} enableSearch={false} />
           </div>
         </div>
@@ -5008,7 +5008,7 @@ const Reports = () => {
               </button>
             </div>
           </div>
-          <div className="flex-1 flex flex-col min-h-0 p-6 overflow-hidden">
+          <div className="flex-1 flex flex-col min-h-0 p-4">
             {fySelector}
             <div className="flex-1 overflow-auto">
               <ReportTable title="" columns={columns} data={incentiveData} enableDateFilter={false} enableExport={false} enableShare={false} onRowClick={(item) => handleMemberClick(item.realId)} />
@@ -5054,7 +5054,7 @@ const Reports = () => {
               </button>
             </div>
           </div>
-          <div className="flex-1 flex flex-col min-h-0 p-6 overflow-hidden">
+          <div className="flex-1 flex flex-col min-h-0 p-4">
             {fySelector}
             <div className="flex-1 overflow-auto">
               <ReportTable title="" columns={columns} data={summaryData} enableExport={false} enableShare={false} />
@@ -5814,10 +5814,10 @@ const Reports = () => {
   const currentCategory = REPORT_CATEGORIES.find(c => c.id === selectedCategory);
 
   return (
-    <div className="flex flex-col h-auto md:h-screen overflow-visible md:overflow-hidden">
+    <div className="flex flex-col min-h-screen">
       {/* Top Navigation Bar */}
-      <div className="bg-white dark:bg-slate-800 border-b dark:border-slate-700 p-4 shadow-sm z-10">
-        <div className="flex flex-col gap-4">
+      <div className="bg-white dark:bg-slate-800 border-b dark:border-slate-700 p-3 md:px-5 md:py-3 shadow-sm z-10">
+        <div className="flex flex-col gap-2.5">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-3">
               <button onClick={handleBack} className="p-2 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-full transition text-slate-600 dark:text-slate-300">
@@ -5841,7 +5841,7 @@ const Reports = () => {
           </div>
 
           {/* Sub-Tabs Scroller */}
-          <div className="flex gap-2 overflow-x-auto pb-2 scrollbar-none">
+          <div className="flex gap-2 overflow-x-auto pb-1 scrollbar-none">
             {currentCategory?.subTabs.map((tab) => (
               <button
                 key={tab}
@@ -5874,7 +5874,7 @@ const Reports = () => {
       </div>
 
       {/* Main Content Area */}
-      <div className="flex-1 flex flex-col min-h-0 p-4 md:p-6 pb-24 md:pb-6 bg-slate-50 dark:bg-slate-900 overflow-y-visible md:overflow-y-auto md:overflow-hidden">
+      <div className="flex-1 flex flex-col min-h-0 p-3 md:p-5 pb-24 bg-slate-50 dark:bg-slate-900">
         {renderContent()}
       </div>
 
