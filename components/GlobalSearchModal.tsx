@@ -165,7 +165,7 @@ const QUICK_NAV_ITEMS: QuickNavItem[] = [
     id: 'rep-crop',
     title: '७/१२ व ८-अ पीक पेरा अहवाल (Crop-wise 7/12)',
     subtitle: 'अहवाल > कर्ज > जमीन क्षेत्र व पीक पेरा तपशील',
-    path: '/reports/loan/Crop-wise 7/12',
+    path: `/reports/loan/${encodeURIComponent('Crop-wise 7/12')}`,
     keywords: 'report 7/12 8a crop pik pera ७/१२ पीक पेरा अहवाल',
     icon: <FileText size={18} className="text-green-600" />,
     badge: 'Report'

@@ -654,6 +654,7 @@ const MainLayout = () => {
           <Route path="/reports" element={<Reports />} />
           <Route path="/reports/:categoryId" element={<Reports />} />
           <Route path="/reports/:categoryId/:subTab" element={<Reports />} />
+          <Route path="/reports/:categoryId/*" element={<Reports />} />
           <Route path="/loan-calculator" element={<LoanCalculatorPage />} />
           <Route path="/ncl" element={<NclManager />} />
           <Route path="/tools" element={<Tools />} />

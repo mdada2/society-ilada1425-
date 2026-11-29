@@ -125,10 +125,17 @@ const Reports = () => {
   } = useApp();
   const { showConfirm } = useDialog();
   const navigate = useNavigate();
-  const { categoryId, subTab } = useParams<{ categoryId: CategoryId; subTab: string }>();
+  const { categoryId, subTab, '*': splatSubTab } = useParams<{ categoryId: CategoryId; subTab?: string; '*': string }>();
 
   const selectedCategory = categoryId || null;
-  const activeSubTab = subTab || '';
+  const rawSubTab = subTab || splatSubTab || '';
+  const activeSubTab = (() => {
+    try {
+      return decodeURIComponent(rawSubTab);
+    } catch {
+      return rawSubTab;
+    }
+  })();
 
   // Shares Import Mode States
   const [showImportModeModal, setShowImportModeModal] = useState(false);
@@ -184,7 +191,7 @@ const Reports = () => {
     setSharesMaxAmount('');
     setSharesQuickFilter('all');
     setSharesPeriod('today');
-  }, [categoryId, subTab]);
+  }, [categoryId, activeSubTab]);
 
   const getFYLoans = (startDateStr: string, endDateStr: string, isNPAMode = false) => {
     const toYMD = (d?: string | null): string => {
@@ -424,13 +431,13 @@ const Reports = () => {
 
   // Set default subtab if category is selected but no subtab is specified
   useEffect(() => {
-    if (categoryId && !subTab) {
+    if (categoryId && !rawSubTab) {
       const category = REPORT_CATEGORIES.find(c => c.id === categoryId);
       if (category && category.subTabs.length > 0) {
-        navigate(`/reports/${categoryId}/${category.subTabs[0]}`, { replace: true });
+        navigate(`/reports/${categoryId}/${encodeURIComponent(category.subTabs[0])}`, { replace: true });
       }
     }
-  }, [categoryId, subTab, navigate]);
+  }, [categoryId, rawSubTab, navigate]);
 
   // --- Derived Data ---
 
@@ -515,14 +522,14 @@ const Reports = () => {
   const handleCategoryClick = (catId: CategoryId) => {
     const category = REPORT_CATEGORIES.find(c => c.id === catId);
     if (category && category.subTabs.length > 0) {
-      navigate(`/reports/${catId}/${category.subTabs[0]}`);
+      navigate(`/reports/${catId}/${encodeURIComponent(category.subTabs[0])}`);
     } else {
       navigate(`/reports/${catId}`);
     }
   };
 
   const handleBack = () => {
-    if (subTab) {
+    if (rawSubTab) {
       navigate('/reports');
     } else if (categoryId) {
       navigate('/reports');
@@ -5845,7 +5852,7 @@ const Reports = () => {
             {currentCategory?.subTabs.map((tab) => (
               <button
                 key={tab}
-                onClick={() => navigate(`/reports/${categoryId}/${tab}`)}
+                onClick={() => navigate(`/reports/${categoryId}/${encodeURIComponent(tab)}`)}
                 className={`
                    px-4 py-2 rounded-full text-sm font-medium whitespace-nowrap transition-all
                    ${activeSubTab === tab
