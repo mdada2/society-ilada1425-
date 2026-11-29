@@ -4,6 +4,41 @@ import { Member, Transaction, AppSettings } from '../types';
 import { calculateLoanInterest } from './loanCalculator';
 import { downloadBlob } from './downloadUtils';
 
+const normalizeDigits = (val?: string | number): string =>
+  String(val ?? '')
+    .trim()
+    .replace(/[०-९]/g, d => String('०१२३४५६७८९'.indexOf(d)));
+
+export const compareLedgerPageAsc = (
+  pageA?: string | number,
+  pageB?: string | number,
+  fallbackA?: string,
+  fallbackB?: string
+): number => {
+  const rawA = normalizeDigits(pageA);
+  const rawB = normalizeDigits(pageB);
+  const isBlankA = !rawA || rawA === '-';
+  const isBlankB = !rawB || rawB === '-';
+
+  if (isBlankA && !isBlankB) return 1;
+  if (!isBlankA && isBlankB) return -1;
+
+  if (!isBlankA && !isBlankB) {
+    const matchA = rawA.match(/\d+/);
+    const matchB = rawB.match(/\d+/);
+    const numA = matchA ? parseInt(matchA[0], 10) : Number.MAX_SAFE_INTEGER;
+    const numB = matchB ? parseInt(matchB[0], 10) : Number.MAX_SAFE_INTEGER;
+    if (numA !== numB) return numA - numB;
+    const strCmp = rawA.localeCompare(rawB, ['mr', 'en'], { numeric: true, sensitivity: 'base' });
+    if (strCmp !== 0) return strCmp;
+  }
+
+  return (fallbackA || '').trim().localeCompare((fallbackB || '').trim(), ['mr', 'en'], {
+    sensitivity: 'base',
+    numeric: true
+  });
+};
+
 export const saveWorkbookBlob = async (wb: any, filename: string) => {
   const excelBuffer = XLSXStyle.write(wb, { bookType: 'xlsx', type: 'array' });
   const blob = new Blob([excelBuffer], {
@@ -237,7 +272,8 @@ export const computeDemandRegisterData = (
       isCurrentFY: isCurrentFYLoan,
       remarks: lastRepayDate !== '-' ? `मागील भरणा: ${lastRepayDate.split('-').reverse().join('-')}` : '-'
     };
-  }).filter((item): item is NonNullable<typeof item> => item !== null);
+  }).filter((item): item is NonNullable<typeof item> => item !== null)
+    .sort((a, b) => compareLedgerPageAsc(a.ledgerPageNo, b.ledgerPageNo, a.name, b.name));
 
   const memberMap = new Map(members.map(m => [m.id, m]));
   const demandWithMaster = demandData.map(d => {
@@ -417,7 +453,8 @@ export const buildDemandDetailedSheet = (
   };
   const rowHeights: any[] = [{ hpt: 28 }, { hpt: 24 }, { hpt: 26 }, { hpt: 26 }];
 
-  rows.forEach((item, idx) => {
+  const sortedRows = [...rows].sort((a, b) => compareLedgerPageAsc(a.ledgerPageNo, b.ledgerPageNo, a.name, b.name));
+  sortedRows.forEach((item, idx) => {
     const r = 4 + idx;
     rowHeights.push({ hpt: 20 });
 
@@ -770,7 +807,8 @@ export const computeDeshmukhIncentiveData = (
       if (!item) return false;
       const parsedLoanDate = new Date(item.loanDate);
       return parsedLoanDate >= startDate && parsedLoanDate <= endDate;
-    });
+    })
+    .sort((a, b) => compareLedgerPageAsc(a.ledgerPageNo, b.ledgerPageNo, a.name, b.name));
 
   const getCategoryLabel = (cat: string) => {
     switch (cat) {
@@ -881,7 +919,10 @@ export const buildDeshmukhDetailedSheet = (
     .forEach(([sr, sc, er, ec]) => merges.push({ s: { r: sr, c: sc }, e: { r: er, c: ec } }));
 
   let rowIdx = 10, totalPrincipal = 0, totalRecovery = 0, totalProduct = 0, totalSubsidy = 0;
-  incentiveData.forEach((item, idx) => {
+  const sortedData = [...incentiveData].sort((a, b) =>
+    compareLedgerPageAsc(a.ledgerPageNo, b.ledgerPageNo, a.name, b.name)
+  );
+  sortedData.forEach((item, idx) => {
     const isRepaidVal = item.repaymentDate !== 'Ongoing (सुरु)' && item.repaymentDate !== '-';
     const recAmt = isRepaidVal ? item.principal : 0;
     const subAmt = item.subsidy || 0;

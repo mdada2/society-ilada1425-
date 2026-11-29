@@ -1,6 +1,7 @@
 import * as XLSX from 'xlsx';
 import { Member, Transaction, PaddyDO, DispatchRecord } from '../types';
 import { format } from 'date-fns';
+import { compareLedgerPageAsc } from '../utils/reportExcelBuilders';
 
 // ============================================================================
 // EXCEL EXPORT SERVICE
@@ -8,8 +9,9 @@ import { format } from 'date-fns';
 
 // --- 1. Export Members to Excel ---
 export const exportMembersToExcel = (members: Member[], returnBlob: boolean = false): void | { blob: Blob, fileName: string } => {
-    // Prepare data for Excel using exact same headers as the Import Template
-    const data = members.map(m => ({
+    // Prepare data for Excel using exact same headers as the Import Template (sorted ascending by खाते पान क्र.)
+    const sortedMembers = [...members].sort((a, b) => compareLedgerPageAsc(a.ledgerPageNo, b.ledgerPageNo, a.name, b.name));
+    const data = sortedMembers.map(m => ({
         'MemberNo': m.memberNo,
         'Name': m.name,
         'Designation': m.designation || 'शेतकरी',

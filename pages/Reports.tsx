@@ -30,6 +30,7 @@ import { Capacitor } from '@capacitor/core';
 import { Share } from '@capacitor/share';
 import { calculateLoanInterest } from '../utils/loanCalculator';
 import {
+  compareLedgerPageAsc,
   saveWorkbookBlob,
   buildGenericStyledSheet,
   computeDemandRegisterData,
@@ -2066,7 +2067,7 @@ const Reports = () => {
         });
 
         return row;
-      });
+      }).sort((a, b) => compareLedgerPageAsc(a.ledgerPage, b.ledgerPage, a.name, b.name));
 
       const npaColumns: Column<any>[] = [
         { header: 'अ. क्र.', accessorKey: 'memberNo', width: '50px' },
@@ -5970,7 +5971,15 @@ const Reports = () => {
         if (!npaMap.has(key)) npaMap.set(key, []);
         npaMap.get(key)!.push(item);
       });
-      const npaRows = Array.from(npaMap.values()).map((groupItems, idx) => {
+      const sortedNpaGroups = Array.from(npaMap.values()).sort((a, b) =>
+        compareLedgerPageAsc(
+          a[0]?.member?.ledgerPageNo || a[0]?.member?.memberNo,
+          b[0]?.member?.ledgerPageNo || b[0]?.member?.memberNo,
+          a[0]?.member?.name,
+          b[0]?.member?.name
+        )
+      );
+      const npaRows = sortedNpaGroups.map((groupItems, idx) => {
         const first = groupItems[0];
         let stPrin = 0, mtPrin = 0, stInt = 0, mtInt = 0;
         groupItems.forEach(item => {
