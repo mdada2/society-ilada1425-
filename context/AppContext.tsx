@@ -81,7 +81,7 @@ interface AppContextType {
   importPaddyTokensAndProfiles: (
     profiles: PaddyFarmerProfile[],
     tokens: PaddyTokenRecord[],
-    memberUpdates?: Array<{ memberId: string; paddyFarmerId: string }>
+    memberUpdates?: Array<{ memberId: string; farmerId?: string; paddyFarmerId?: string; nameEn?: string; villageEn?: string }>
   ) => void;
   addSocietyBank: (bank: SocietyBank) => void;
   updateSocietyBank: (bank: SocietyBank) => void;
@@ -990,7 +990,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const importPaddyTokensAndProfiles = (
     profiles: PaddyFarmerProfile[],
     tokens: PaddyTokenRecord[],
-    memberUpdates?: Array<{ memberId: string; paddyFarmerId: string }>
+    memberUpdates?: Array<{ memberId: string; farmerId?: string; paddyFarmerId?: string; nameEn?: string; villageEn?: string }>
   ) => {
     if (profiles.length > 0) upsertPaddyFarmerProfiles(profiles);
     if (tokens.length > 0) {
@@ -1009,10 +1009,17 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       });
     }
     if (memberUpdates && memberUpdates.length > 0) {
-      const patchMap = new Map(memberUpdates.map(u => [u.memberId, u.paddyFarmerId]));
+      const patchMap = new Map(memberUpdates.map(u => [u.memberId, u]));
       setMembers(prev => prev.map(m => {
-        const pfId = patchMap.get(m.id);
-        return pfId && !m.paddyFarmerId ? { ...m, paddyFarmerId: pfId } : m;
+        const u = patchMap.get(m.id);
+        if (!u) return m;
+        return {
+          ...m,
+          farmerId: (!m.farmerId && u.farmerId) ? u.farmerId : m.farmerId,
+          paddyFarmerId: (!m.paddyFarmerId && u.paddyFarmerId) ? u.paddyFarmerId : m.paddyFarmerId,
+          nameEn: (!m.nameEn && u.nameEn) ? u.nameEn : m.nameEn,
+          villageEn: (!m.villageEn && u.villageEn) ? u.villageEn : m.villageEn
+        };
       }));
     }
   };

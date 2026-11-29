@@ -97,6 +97,7 @@ const PaddyPurchase = () => {
         paddyPurchases, dispatches, addPaddyPurchase, updatePaddyPurchase,
         deletePaddyPurchase, paddySeasons, addPaddySeason, setActiveSeason,
         getActiveSeason, getPurchasesBySeason, getSuggestedSeason,
+        paddyTokens, members,
         settings, updateSettings
     } = useApp();
 
@@ -207,6 +208,55 @@ const PaddyPurchase = () => {
     const formTotalMembers = (Number(tribalMembers) || 0) + (Number(nonTribalMembers) || 0);
     const formTotalBags = (Number(newBags) || 0) + (Number(oldBags) || 0) + (Number(usedOnceBags) || 0);
     const formTotalWeight = (Number(newWeight) || 0) + (Number(oldWeight) || 0) + (Number(usedOnceWeight) || 0);
+
+    const dateTokensSummary = useMemo(() => {
+        if (!currentSeasonCode || !date) {
+            return { tokenCount: 0, uniqueFarmerCount: 0, tribalCount: 0, nonTribalCount: 0, unclassifiedCount: 0, totalBags: 0, totalWeightQtl: 0 };
+        }
+        const memberCategoryById = new Map<string, string>();
+        members.forEach(m => memberCategoryById.set(m.id, m.category));
+
+        const matching = paddyTokens.filter(
+            t => t.season === currentSeasonCode && t.purchaseDate === date
+        );
+        const farmerGroups = new Map<string, { isTribal?: boolean }>();
+        let totalBags = 0;
+        let totalWeightQtl = 0;
+
+        matching.forEach(t => {
+            totalBags += Number(t.bags) || 0;
+            totalWeightQtl += Number(t.weightQtl) || 0;
+            const key = (t.paddyFarmerId || t.farmerName || t.id).trim().toLowerCase();
+            let resolvedTribal = t.isTribal;
+            if (resolvedTribal === undefined && t.memberId) {
+                const cat = memberCategoryById.get(t.memberId);
+                if (cat) resolvedTribal = cat === 'ST';
+            }
+            const existing = farmerGroups.get(key);
+            if (!existing || (existing.isTribal === undefined && resolvedTribal !== undefined)) {
+                farmerGroups.set(key, { isTribal: resolvedTribal });
+            }
+        });
+
+        let tribalCount = 0;
+        let nonTribalCount = 0;
+        let unclassifiedCount = 0;
+        farmerGroups.forEach(g => {
+            if (g.isTribal === true) tribalCount++;
+            else if (g.isTribal === false) nonTribalCount++;
+            else unclassifiedCount++;
+        });
+
+        return {
+            tokenCount: matching.length,
+            uniqueFarmerCount: farmerGroups.size,
+            tribalCount,
+            nonTribalCount,
+            unclassifiedCount,
+            totalBags,
+            totalWeightQtl
+        };
+    }, [paddyTokens, members, currentSeasonCode, date]);
 
     // Unique center names for autocomplete & quick chips
     const uniqueCenters = useMemo(() => {
@@ -1322,7 +1372,21 @@ const PaddyPurchase = () => {
 
                     {/* Members Input */}
                     <div className="p-4 bg-slate-50 dark:bg-slate-900 rounded-lg border dark:border-slate-700">
-                        <h4 className="text-sm font-bold text-slate-500 dark:text-slate-400 uppercase mb-3">Members (सभासद)</h4>
+                        <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                            <h4 className="text-sm font-bold text-slate-500 dark:text-slate-400 uppercase">Members (सभासद)</h4>
+                            {dateTokensSummary.tokenCount > 0 && (
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        setTribalMembers(dateTokensSummary.tribalCount);
+                                        setNonTribalMembers(dateTokensSummary.nonTribalCount);
+                                    }}
+                                    className="px-2.5 py-1 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-[11px] font-bold shadow-sm transition"
+                                >
+                                    टोकनमधून आकडे भरा (आदि: {dateTokensSummary.tribalCount}, गैर-आदि: {dateTokensSummary.nonTribalCount})
+                                </button>
+                            )}
+                        </div>
                         <div className="grid grid-cols-3 gap-4">
                             <div>
                                 <label className="block text-xs font-bold mb-1 text-slate-600 dark:text-slate-400">आदि सभा (Tribal)</label>
@@ -1349,6 +1413,12 @@ const PaddyPurchase = () => {
                                 <div className="w-full p-2.5 bg-slate-200 dark:bg-slate-700 rounded-lg font-bold text-center text-slate-800 dark:text-white">{formTotalMembers}</div>
                             </div>
                         </div>
+                        {dateTokensSummary.tokenCount > 0 && (
+                            <div className="mt-2 text-[11px] text-indigo-700 dark:text-indigo-300 font-medium">
+                                या दिनांकाच्या {dateTokensSummary.tokenCount} टोकन नोंदींमध्ये {dateTokensSummary.uniqueFarmerCount} अद्वितीय शेतकरी ({dateTokensSummary.totalBags} पोती / {dateTokensSummary.totalWeightQtl.toFixed(2)} Qtl) आढळले
+                                {dateTokensSummary.unclassifiedCount > 0 ? ` — टीप: ${dateTokensSummary.unclassifiedCount} शेतकऱ्यांचा आदि/गैर-आदि प्रवर्ग टोकनमध्ये नमूद नाही.` : '.'}
+                            </div>
+                        )}
                     </div>
 
                     {/* Bag Details */}

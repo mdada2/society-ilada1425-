@@ -210,12 +210,16 @@ export interface PaddyFarmerProfile {
   memberId?: string;           // Linked Society Member ID (if society member)
   memberNo?: string;
   name: string;
+  nameEn?: string;             // इंग्रजी नाव (Excel मधून असल्यास)
   village: string;
+  villageEn?: string;
   mobile?: string;
   aadhar?: string;
   bankAccountNo?: string;
   registeredAcres?: number;
   govtFarmerId?: string;       // शासकीय ७/१२ Farmer ID (असल्यास)
+  isTribal?: boolean;          // true = आदिवासी (ST), false = गैर-आदिवासी
+  farmerCategory?: string;     // 'आदिवासी (ST)' | 'गैर-आदिवासी'
   timestamp: number;
 }
 
@@ -226,10 +230,14 @@ export interface PaddyTokenRecord {
   memberId?: string;           // Linked Society Member ID (if society member)
   memberNo?: string;
   farmerName: string;
+  farmerNameEn?: string;
   village: string;
   mobile?: string;
   aadhar?: string;
   bankAccountNo?: string;
+  govtFarmerId?: string;
+  isTribal?: boolean;          // true = आदिवासी (ST), false = गैर-आदिवासी
+  farmerCategory?: string;     // 'आदिवासी (ST)' | 'गैर-आदिवासी'
   tokenNumber: string;         // टोकन क्रमांक
   purchaseDate: string;        // खरेदी / टोकन दिनांक
   paddyVariety?: string;       // सामान्य / अव्वल / Grade-A
