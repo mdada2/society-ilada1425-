@@ -30,7 +30,6 @@ import { Capacitor } from '@capacitor/core';
 import { Share } from '@capacitor/share';
 import { calculateLoanInterest } from '../utils/loanCalculator';
 import {
-  compareLedgerPageAsc,
   saveWorkbookBlob,
   buildGenericStyledSheet,
   computeDemandRegisterData,
@@ -38,7 +37,13 @@ import {
   buildDemandSummarySheet,
   computeDeshmukhIncentiveData,
   buildDeshmukhDetailedSheet,
-  buildDeshmukhSummarySheet
+  buildDeshmukhSummarySheet,
+  NPA_SUMMARY_CATEGORIES,
+  NPA_TIME_PERIODS,
+  computeNPAReportData,
+  buildNPADetailedSheet,
+  buildNPAYearwiseSummarySheet,
+  buildNPACategorySummarySheet
 } from '../utils/reportExcelBuilders';
 
 // --- Real Data Integration helpers ---
@@ -1966,108 +1971,13 @@ const Reports = () => {
 
     if (activeSubTab === 'NPA List') {
       const unpaidLoans = getFYLoans(activeStart, activeEnd, true).filter(item => !item.isRepaid);
+      const { npaData } = computeNPAReportData(unpaidLoans, activeEnd, npaCategoryFilter);
 
-      let filteredUnpaidLoans = unpaidLoans;
-      if (npaCategoryFilter !== 'ALL') {
-        filteredUnpaidLoans = unpaidLoans.filter(item => {
-          const m = item.member;
-          const isTribal = m.category === 'ST';
-          if (npaCategoryFilter === 'LARGE_TRIBAL') {
-            return m.farmerType === 'Large Farmer' && isTribal;
-          }
-          if (npaCategoryFilter === 'LARGE_NON_TRIBAL') {
-            return m.farmerType === 'Large Farmer' && !isTribal;
-          }
-          if (npaCategoryFilter === 'SMALL_TRIBAL') {
-            return m.farmerType === 'Small Farmer' && isTribal;
-          }
-          if (npaCategoryFilter === 'SMALL_NON_TRIBAL') {
-            return m.farmerType === 'Small Farmer' && !isTribal;
-          }
-          return true;
-        });
-      }
-
-      // Group unpaid loans by member name + village to merge ST and MT loans for the same person
-      const groupedMap = new Map<string, any[]>();
-      filteredUnpaidLoans.forEach(item => {
-        const key = `${item.member.name.trim()}_${item.member.village.trim()}`;
-        if (!groupedMap.has(key)) {
-          groupedMap.set(key, []);
-        }
-        groupedMap.get(key)!.push(item);
-      });
-
-      const npaData = Array.from(groupedMap.values()).map((groupItems) => {
-        const first = groupItems[0];
-        
-        // Combine member numbers (e.g. "83, 83-M")
-        const memberNo = groupItems.map(item => item.member.memberNo).filter((v, idx, arr) => arr.indexOf(v) === idx).join(', ');
-
-        const row: any = {
-          id: first.member.id,
-          memberNo: memberNo,
-          name: first.member.name,
-          village: first.member.village,
-          ledgerPage: first.member.ledgerPageNo || memberNo || '-',
-          
-          stTotal: 0,
-          mtTotal: 0,
-          
-          st1: 0, mt1: 0,
-          st2: 0, mt2: 0,
-          st3: 0, mt3: 0,
-          st4: 0, mt4: 0,
-          st5: 0, mt5: 0,
-          stAbove5: 0, mtAbove5: 0,
-          
-          stOverdueAmt: 0,
-          mtOverdueAmt: 0,
-          stOverdueInt: 0,
-          mtOverdueInt: 0
-        };
-
-        const getFYStartYear = (d: Date) => {
-          const y = d.getFullYear();
-          const month = d.getMonth();
-          return month >= 3 ? y : y - 1;
-        };
-        const activeEndFY = getFYStartYear(new Date(activeEnd));
-
-        groupItems.forEach(item => {
-          const loanFY = getFYStartYear(new Date(item.loanDate));
-          const ageYears = activeEndFY - loanFY + 1;
-          const principal = item.remainingPrincipal;
-          const interest = item.interest6 || 0;
-
-          if (item.member.loanType === 'Medium Term') {
-            row.mtTotal += principal;
-            row.mtOverdueAmt += principal;
-            row.mtOverdueInt += interest;
-
-            if (ageYears <= 1) row.mt1 += principal;
-            else if (ageYears === 2) row.mt2 += principal;
-            else if (ageYears === 3) row.mt3 += principal;
-            else if (ageYears === 4) row.mt4 += principal;
-            else if (ageYears === 5) row.mt5 += principal;
-            else if (ageYears > 5) row.mtAbove5 += principal;
-          } else {
-            // Default to Short Term
-            row.stTotal += principal;
-            row.stOverdueAmt += principal;
-            row.stOverdueInt += interest;
-
-            if (ageYears <= 1) row.st1 += principal;
-            else if (ageYears === 2) row.st2 += principal;
-            else if (ageYears === 3) row.st3 += principal;
-            else if (ageYears === 4) row.st4 += principal;
-            else if (ageYears === 5) row.st5 += principal;
-            else if (ageYears > 5) row.stAbove5 += principal;
-          }
-        });
-
-        return row;
-      }).sort((a, b) => compareLedgerPageAsc(a.ledgerPage, b.ledgerPage, a.name, b.name));
+      const handleExportNPADetailedExcel = async () => {
+        const wb = XLSXStyle.utils.book_new();
+        XLSXStyle.utils.book_append_sheet(wb, buildNPADetailedSheet(npaData, activeEnd, npaCategoryFilter), 'NPA_List');
+        await saveWorkbookBlob(wb, `NPA_List_${activeEnd}.xlsx`);
+      };
 
       const npaColumns: Column<any>[] = [
         { header: 'अ. क्र.', accessorKey: 'memberNo', width: '50px' },
@@ -2124,6 +2034,23 @@ const Reports = () => {
                 <option value="SMALL_NON_TRIBAL">लघु कृषक गैर आदिवासी</option>
               </select>
             </div>
+            <div className="flex flex-wrap items-center gap-2 print:hidden mb-2">
+              <button
+                onClick={handleExportNPADetailedExcel}
+                className="px-3.5 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-all shadow bg-emerald-600 hover:bg-emerald-700 text-white flex items-center gap-2"
+              >
+                <Download size={16} />
+                Export Excel
+              </button>
+              <button
+                onClick={() => handleExportNPACombinedExcel(npaCategoryFilter)}
+                className="px-3.5 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-all shadow bg-teal-600 hover:bg-teal-700 text-white flex items-center gap-2"
+                title="वर्ष निहाय NPA यादी व गोषवारा दोन्ही एकाच Excel फाईलमध्ये डाउनलोड करा"
+              >
+                <FileSpreadsheet size={16} />
+                Combined Excel (NPA यादी + गोषवारा)
+              </button>
+            </div>
           </div>
           <ReportTable
             title={`दिनांक ${activeEnd.split('-').reverse().join('.')} ची थकीत कर्जदार व चालू कर्ज बाकी यादी`}
@@ -2137,679 +2064,41 @@ const Reports = () => {
     }
 
     if (activeSubTab === 'Summary') {
-      // Define loan categories based on Farmer Type and Member Category
-      const categories = [
-        { id: 1, label: 'मोठे कृषक आदिवासी', farmerType: 'Large Farmer', isTribal: true },
-        { id: 2, label: 'मोठे कृषक गैर आदिवासी', farmerType: 'Large Farmer', isTribal: false },
-        { id: 3, label: 'लघु कृषक आदिवासी', farmerType: 'Small Farmer', isTribal: true },
-        { id: 4, label: 'लघु कृषक गैर आदिवासी', farmerType: 'Small Farmer', isTribal: false },
-      ];
-
-      // Time period buckets (shifted by 365 days for year-end logic)
-      const timePeriods = [
-        { key: 'total', label: 'एकूण कर्ज बाकी', minDays: 0, maxDays: Infinity },
-        { key: '1yr', label: '१ वर्ष वरीत', minDays: -1, maxDays: 365 },
-        { key: '2yr', label: '२ वर्ष वरीत', minDays: 365, maxDays: 730 },
-        { key: '3yr', label: '३ वर्ष वरीत', minDays: 730, maxDays: 1095 },
-        { key: '4yr', label: '४ वर्ष वरीत', minDays: 1095, maxDays: 1460 },
-        { key: '5yr', label: '५ वर्ष वरीत', minDays: 1460, maxDays: 1825 },
-        { key: 'above5yr', label: '५ वर्ष वरील वरीत', minDays: 1825, maxDays: Infinity },
-      ];
-
+      const categories = NPA_SUMMARY_CATEGORIES;
+      const timePeriods = NPA_TIME_PERIODS;
       const activeUnpaid = getFYLoans(activeStart, activeEnd, true).filter(item => !item.isRepaid);
+      const {
+        summaryData,
+        largeFarmerTotal,
+        smallFarmerTotal,
+        tribalTotal,
+        generalTotal,
+        grandTotal,
+        yearwiseData
+      } = computeNPAReportData(activeUnpaid, activeEnd, 'ALL');
 
-      // Calculate summary data
-      const summaryData = categories.map(category => {
-        const row: any = {
-          id: category.id,
-          category: category.label,
-        };
-
-        // Filter active unpaid loans for this category
-        const categoryUnpaid = activeUnpaid.filter(item => {
-          const m = item.member;
-          if (m.farmerType !== category.farmerType) return false;
-          const isTribal = m.category === 'ST';
-          if (isTribal !== category.isTribal) return false;
-          return true;
-        });
-
-        // Calculate Total Overdue Interest for the category
-        row.overdueInterest_amount = categoryUnpaid.reduce((sum, item) => sum + (item.interest6 || 0), 0);
-        row.overdueInterest_count = categoryUnpaid.filter(item => (item.interest6 || 0) > 0).length;
-
-        // Calculate separate Alp and Madhyam interest for the category
-        const categoryAlpUnpaid = categoryUnpaid.filter(item => item.member.loanType === 'Short Term');
-        row.overdueInterest_alp_amount = categoryAlpUnpaid.reduce((sum, item) => sum + (item.interest6 || 0), 0);
-        row.overdueInterest_alp_count = categoryAlpUnpaid.filter(item => (item.interest6 || 0) > 0).length;
-
-        const categoryMadhyamUnpaid = categoryUnpaid.filter(item => item.member.loanType === 'Medium Term');
-        row.overdueInterest_madhyam_amount = categoryMadhyamUnpaid.reduce((sum, item) => sum + (item.interest6 || 0), 0);
-        row.overdueInterest_madhyam_count = categoryMadhyamUnpaid.filter(item => (item.interest6 || 0) > 0).length;
-
-        timePeriods.forEach(period => {
-          const filteredItems = categoryUnpaid.filter(item => {
-            const days = item.daysUpToCutoff;
-
-            // For total, include all loans
-            if (period.key === 'total') return days >= 0;
-
-            // For specific periods, check if overdue falls in range
-            return days > period.minDays && days <= period.maxDays;
-          });
-
-          // Alp Mudat (Short Term)
-          const alpItems = filteredItems.filter(item => item.member.loanType === 'Short Term');
-          const alp_count = alpItems.length;
-          const alp_amount = alpItems.reduce((sum, item) => sum + item.remainingPrincipal, 0);
-
-          // Madhyam Mudat (Medium Term)
-          const madhyamItems = filteredItems.filter(item => item.member.loanType === 'Medium Term');
-          const madhyam_count = madhyamItems.length;
-          const madhyam_amount = madhyamItems.reduce((sum, item) => sum + item.remainingPrincipal, 0);
-
-          row[`${period.key}_alp_count`] = alp_count;
-          row[`${period.key}_alp_amount`] = alp_amount;
-          row[`${period.key}_madhyam_count`] = madhyam_count;
-          row[`${period.key}_madhyam_amount`] = madhyam_amount;
-        });
-
-        return row;
-      });
-
-      // Calculate subtotals and totals
-      const largeFarmerTotal: any = { id: 0, category: 'एकूण मोठे कृषक', isSubtotal: true };
-      const smallFarmerTotal: any = { id: 0, category: 'एकूण लघु कृषक', isSubtotal: true };
-      const tribalTotal: any = { id: 0, category: 'आदिवासी घटक' };
-      const generalTotal: any = { id: 0, category: 'सर्व साधारण घटक' };
-      const grandTotal: any = { id: 0, category: 'एकूण योगिदा' };
-
-      // Helper to sum properties
-      const sumProps = (target: any, source1: any, source2: any, key: string) => {
-        target[key] = (source1[key] || 0) + (source2[key] || 0);
-      };
-
-      // Sum Interest first
-      sumProps(largeFarmerTotal, summaryData[0], summaryData[1], 'overdueInterest_amount');
-      sumProps(largeFarmerTotal, summaryData[0], summaryData[1], 'overdueInterest_count');
-      sumProps(largeFarmerTotal, summaryData[0], summaryData[1], 'overdueInterest_alp_amount');
-      sumProps(largeFarmerTotal, summaryData[0], summaryData[1], 'overdueInterest_alp_count');
-      sumProps(largeFarmerTotal, summaryData[0], summaryData[1], 'overdueInterest_madhyam_amount');
-      sumProps(largeFarmerTotal, summaryData[0], summaryData[1], 'overdueInterest_madhyam_count');
-
-      sumProps(smallFarmerTotal, summaryData[2], summaryData[3], 'overdueInterest_amount');
-      sumProps(smallFarmerTotal, summaryData[2], summaryData[3], 'overdueInterest_count');
-      sumProps(smallFarmerTotal, summaryData[2], summaryData[3], 'overdueInterest_alp_amount');
-      sumProps(smallFarmerTotal, summaryData[2], summaryData[3], 'overdueInterest_alp_count');
-      sumProps(smallFarmerTotal, summaryData[2], summaryData[3], 'overdueInterest_madhyam_amount');
-      sumProps(smallFarmerTotal, summaryData[2], summaryData[3], 'overdueInterest_madhyam_count');
-
-      sumProps(tribalTotal, summaryData[0], summaryData[2], 'overdueInterest_amount');
-      sumProps(tribalTotal, summaryData[0], summaryData[2], 'overdueInterest_count');
-      sumProps(tribalTotal, summaryData[0], summaryData[2], 'overdueInterest_alp_amount');
-      sumProps(tribalTotal, summaryData[0], summaryData[2], 'overdueInterest_alp_count');
-      sumProps(tribalTotal, summaryData[0], summaryData[2], 'overdueInterest_madhyam_amount');
-      sumProps(tribalTotal, summaryData[0], summaryData[2], 'overdueInterest_madhyam_count');
-
-      sumProps(generalTotal, summaryData[1], summaryData[3], 'overdueInterest_amount');
-      sumProps(generalTotal, summaryData[1], summaryData[3], 'overdueInterest_count');
-      sumProps(generalTotal, summaryData[1], summaryData[3], 'overdueInterest_alp_amount');
-      sumProps(generalTotal, summaryData[1], summaryData[3], 'overdueInterest_alp_count');
-      sumProps(generalTotal, summaryData[1], summaryData[3], 'overdueInterest_madhyam_amount');
-      sumProps(generalTotal, summaryData[1], summaryData[3], 'overdueInterest_madhyam_count');
-
-      sumProps(grandTotal, tribalTotal, generalTotal, 'overdueInterest_amount');
-      sumProps(grandTotal, tribalTotal, generalTotal, 'overdueInterest_count');
-      sumProps(grandTotal, tribalTotal, generalTotal, 'overdueInterest_alp_amount');
-      sumProps(grandTotal, tribalTotal, generalTotal, 'overdueInterest_alp_count');
-      sumProps(grandTotal, tribalTotal, generalTotal, 'overdueInterest_madhyam_amount');
-      sumProps(grandTotal, tribalTotal, generalTotal, 'overdueInterest_madhyam_count');
-
-      timePeriods.forEach(period => {
-        // Large Farmer subtotal (rows 1 and 2)
-        sumProps(largeFarmerTotal, summaryData[0], summaryData[1], `${period.key}_alp_count`);
-        sumProps(largeFarmerTotal, summaryData[0], summaryData[1], `${period.key}_alp_amount`);
-        sumProps(largeFarmerTotal, summaryData[0], summaryData[1], `${period.key}_madhyam_count`);
-        sumProps(largeFarmerTotal, summaryData[0], summaryData[1], `${period.key}_madhyam_amount`);
-
-        // Small Farmer subtotal (rows 3 and 4)
-        sumProps(smallFarmerTotal, summaryData[2], summaryData[3], `${period.key}_alp_count`);
-        sumProps(smallFarmerTotal, summaryData[2], summaryData[3], `${period.key}_alp_amount`);
-        sumProps(smallFarmerTotal, summaryData[2], summaryData[3], `${period.key}_madhyam_count`);
-        sumProps(smallFarmerTotal, summaryData[2], summaryData[3], `${period.key}_madhyam_amount`);
-
-        // Tribal total (rows 1 and 3)
-        sumProps(tribalTotal, summaryData[0], summaryData[2], `${period.key}_alp_count`);
-        sumProps(tribalTotal, summaryData[0], summaryData[2], `${period.key}_alp_amount`);
-        sumProps(tribalTotal, summaryData[0], summaryData[2], `${period.key}_madhyam_count`);
-        sumProps(tribalTotal, summaryData[0], summaryData[2], `${period.key}_madhyam_amount`);
-
-        // General total (rows 2 and 4)
-        sumProps(generalTotal, summaryData[1], summaryData[3], `${period.key}_alp_count`);
-        sumProps(generalTotal, summaryData[1], summaryData[3], `${period.key}_alp_amount`);
-        sumProps(generalTotal, summaryData[1], summaryData[3], `${period.key}_madhyam_count`);
-        sumProps(generalTotal, summaryData[1], summaryData[3], `${period.key}_madhyam_amount`);
-
-        // Grand total
-        sumProps(grandTotal, tribalTotal, generalTotal, `${period.key}_alp_count`);
-        sumProps(grandTotal, tribalTotal, generalTotal, `${period.key}_alp_amount`);
-        sumProps(grandTotal, tribalTotal, generalTotal, `${period.key}_madhyam_count`);
-        sumProps(grandTotal, tribalTotal, generalTotal, `${period.key}_madhyam_amount`);
-      });
-
-      // --- Yearwise Overdue Summary Calculations ---
-      const getYearwiseRow = (loanType: 'Short Term' | 'Medium Term', label: string, id: number) => {
-        const typeLoans = activeUnpaid.filter(item => {
-          if (loanType === 'Medium Term') {
-            return item.member.loanType === 'Medium Term';
-          } else {
-            return item.member.loanType !== 'Medium Term';
-          }
-        });
-
-        const row: any = {
-          id,
-          loanType: label,
-          total_count: typeLoans.length,
-          total_amount: typeLoans.reduce((sum, item) => sum + item.remainingPrincipal, 0),
-          interest_amount: typeLoans.reduce((sum, item) => sum + (item.interest6 || 0), 0)
-        };
-
-        const buckets = [
-          { key: '1yr', min: -1, max: 365 },
-          { key: '2yr', min: 365, max: 730 },
-          { key: '3yr', min: 730, max: 1095 },
-          { key: '4yr', min: 1095, max: 1460 },
-          { key: '5yr', min: 1460, max: 1825 },
-          { key: 'above5yr', min: 1825, max: Infinity }
-        ];
-
-        buckets.forEach(b => {
-          const loansInBucket = typeLoans.filter(item => {
-            const days = item.daysUpToCutoff;
-            return days > b.min && days <= b.max;
-          });
-          row[`${b.key}_count`] = loansInBucket.length;
-          row[`${b.key}_amount`] = loansInBucket.reduce((sum, item) => sum + item.remainingPrincipal, 0);
-        });
-
-        return row;
-      };
-
-      const alpRow = getYearwiseRow('Short Term', 'अल्प मुदती', 1);
-      const mtRow = getYearwiseRow('Medium Term', 'मध्यम मुदती', 2);
-
-      const totalRow = {
-        id: 0,
-        loanType: 'एकूण',
-        '1yr_count': alpRow['1yr_count'] + mtRow['1yr_count'],
-        '1yr_amount': alpRow['1yr_amount'] + mtRow['1yr_amount'],
-        '2yr_count': alpRow['2yr_count'] + mtRow['2yr_count'],
-        '2yr_amount': alpRow['2yr_amount'] + mtRow['2yr_amount'],
-        '3yr_count': alpRow['3yr_count'] + mtRow['3yr_count'],
-        '3yr_amount': alpRow['3yr_amount'] + mtRow['3yr_amount'],
-        '4yr_count': alpRow['4yr_count'] + mtRow['4yr_count'],
-        '4yr_amount': alpRow['4yr_amount'] + mtRow['4yr_amount'],
-        '5yr_count': alpRow['5yr_count'] + mtRow['5yr_count'],
-        '5yr_amount': alpRow['5yr_amount'] + mtRow['5yr_amount'],
-        'above5yr_count': alpRow['above5yr_count'] + mtRow['above5yr_count'],
-        'above5yr_amount': alpRow['above5yr_amount'] + mtRow['above5yr_amount'],
-        total_count: alpRow.total_count + mtRow.total_count,
-        total_amount: alpRow.total_amount + mtRow.total_amount,
-        interest_amount: alpRow.interest_amount + mtRow.interest_amount
-      };
-
-      const yearwiseData = [alpRow, mtRow, totalRow];
-
-      // Export to CSV Yearwise (Generates styled spreadsheet matching the year-wise columns)
       const handleNPAYearwiseCSV = async () => {
-        const ws: any = {};
-        const merges: any[] = [];
-
-        const titleStyle = { font: { name: 'Calibri', sz: 14, bold: true }, alignment: { horizontal: 'center', vertical: 'center' } };
-        const subtitleStyle = { font: { name: 'Calibri', sz: 11, bold: true }, alignment: { horizontal: 'center', vertical: 'center' } };
-        const headerStyle = {
-          font: { name: 'Calibri', sz: 10, bold: true },
-          alignment: { horizontal: 'center', vertical: 'center', wrapText: true },
-          fill: { fgColor: { rgb: 'E2E8F0' } },
-          border: { top: { style: 'thin' }, bottom: { style: 'thin' }, left: { style: 'thin' }, right: { style: 'thin' } }
-        };
-        const cellStyle = {
-          font: { name: 'Calibri', sz: 10 },
-          alignment: { horizontal: 'center', vertical: 'center' },
-          border: { top: { style: 'thin' }, bottom: { style: 'thin' }, left: { style: 'thin' }, right: { style: 'thin' } }
-        };
-        const amtStyle = {
-          font: { name: 'Calibri', sz: 10 },
-          alignment: { horizontal: 'right', vertical: 'center' },
-          border: { top: { style: 'thin' }, bottom: { style: 'thin' }, left: { style: 'thin' }, right: { style: 'thin' } }
-        };
-        const totalStyle = {
-          font: { name: 'Calibri', sz: 10, bold: true },
-          alignment: { horizontal: 'center', vertical: 'center' },
-          fill: { fgColor: { rgb: 'F1F5F9' } },
-          border: { top: { style: 'thin' }, bottom: { style: 'double' }, left: { style: 'thin' }, right: { style: 'thin' } }
-        };
-        const totalAmtStyle = {
-          font: { name: 'Calibri', sz: 10, bold: true },
-          alignment: { horizontal: 'right', vertical: 'center' },
-          fill: { fgColor: { rgb: 'F1F5F9' } },
-          border: { top: { style: 'thin' }, bottom: { style: 'double' }, left: { style: 'thin' }, right: { style: 'thin' } }
-        };
-
-        const setCell = (r: number, c: number, val: any, style: any = {}) => {
-          const cellRef = XLSXStyle.utils.encode_cell({ r, c });
-          ws[cellRef] = { v: val, t: typeof val === 'number' ? 'n' : 's', s: style };
-        };
-
-        // Title
-        merges.push({ s: { r: 0, c: 0 }, e: { r: 0, c: 16 } });
-        setCell(0, 0, "आदिवासी विविध कार्यकारी सहकारी संस्था मर्यादित ईळदा र. नं.1425", titleStyle);
-        for (let c = 1; c <= 16; c++) setCell(0, c, "");
-
-        // Subtitle
-        merges.push({ s: { r: 1, c: 0 }, e: { r: 1, c: 16 } });
-        setCell(1, 0, `दिनांक ${format(activeEnd, 'dd/MM/yyyy')} च्या स्थरावरील थकीत सभासदांची वर्षवार माहिती`, subtitleStyle);
-        for (let c = 1; c <= 16; c++) setCell(1, c, "");
-
-        // Headers
-        merges.push({ s: { r: 2, c: 0 }, e: { r: 3, c: 0 } });
-        setCell(2, 0, "अ. क्र.", headerStyle);
-        setCell(3, 0, "", headerStyle);
-
-        merges.push({ s: { r: 2, c: 1 }, e: { r: 3, c: 1 } });
-        setCell(2, 1, "कर्ज प्रकार", headerStyle);
-        setCell(3, 1, "", headerStyle);
-
-        const yearHeaders = [
-          "1 वर्षा पर्यंत", "2 वर्षा पर्यंत", "3 वर्षा पर्यंत",
-          "4 वर्षा पर्यंत", "5 वर्षा पर्यंत", "5 वर्षा वरील",
-          "एकूण थकीत रक्कम"
-        ];
-
-        let colIdx = 2;
-        yearHeaders.forEach(label => {
-          merges.push({ s: { r: 2, c: colIdx }, e: { r: 2, c: colIdx + 1 } });
-          setCell(2, colIdx, label, headerStyle);
-          setCell(2, colIdx + 1, "", headerStyle);
-          setCell(3, colIdx, "स. संख्या", headerStyle);
-          setCell(3, colIdx + 1, "रक्कम", headerStyle);
-          colIdx += 2;
-        });
-
-        merges.push({ s: { r: 2, c: 16 }, e: { r: 3, c: 16 } });
-        setCell(2, 16, "एकूण थकीत व्याज", headerStyle);
-        setCell(3, 16, "", headerStyle);
-
-        let rowIdx = 4;
-        yearwiseData.forEach((row) => {
-          const isTotal = row.id === 0;
-          const st = isTotal ? totalStyle : cellStyle;
-          const stA = isTotal ? totalAmtStyle : amtStyle;
-
-          setCell(rowIdx, 0, isTotal ? "" : row.id, st);
-          setCell(rowIdx, 1, row.loanType, st);
-          
-          const keys = ['1yr', '2yr', '3yr', '4yr', '5yr', 'above5yr', 'total'];
-          let cIdx = 2;
-          keys.forEach(k => {
-            const countKey = k === 'total' ? 'total_count' : `${k}_count`;
-            const amtKey = k === 'total' ? 'total_amount' : `${k}_amount`;
-            setCell(rowIdx, cIdx, row[countKey] || 0, st);
-            setCell(rowIdx, cIdx + 1, row[amtKey] || 0, stA);
-            cIdx += 2;
-          });
-          setCell(rowIdx, 16, row.interest_amount || 0, stA);
-          rowIdx++;
-        });
-
-        ws['!merges'] = merges;
-        ws['!ref'] = `A1:Q${rowIdx}`;
-        ws['!cols'] = [
-          { wch: 8 }, { wch: 20 },
-          { wch: 10 }, { wch: 15 },
-          { wch: 10 }, { wch: 15 },
-          { wch: 10 }, { wch: 15 },
-          { wch: 10 }, { wch: 15 },
-          { wch: 10 }, { wch: 15 },
-          { wch: 10 }, { wch: 15 },
-          { wch: 12 }, { wch: 18 }, { wch: 20 }
-        ];
-
         const wb = XLSXStyle.utils.book_new();
-        XLSXStyle.utils.book_append_sheet(wb, ws, "Yearwise Overdue Summary");
-        const excelBuffer = XLSXStyle.write(wb, { bookType: 'xlsx', type: 'array' });
-        const blob = new Blob([excelBuffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
-        downloadBlob(blob, `Yearwise_Overdue_Summary_${activeEnd}.xlsx`);
+        XLSXStyle.utils.book_append_sheet(wb, buildNPAYearwiseSummarySheet(yearwiseData, activeEnd), 'Yearwise Overdue Summary');
+        await saveWorkbookBlob(wb, `Yearwise_Overdue_Summary_${activeEnd}.xlsx`);
       };
 
-      // Export to CSV Function (Generates styled spreadsheet via xlsx-js-style)
       const handleNPASummaryCSV = async () => {
-        const ws: any = {};
-        const merges: any[] = [];
-
-        // Styles configuration
-        const titleStyle = {
-          font: { name: 'Calibri', sz: 14, bold: true },
-          alignment: { horizontal: 'center', vertical: 'center' }
-        };
-        const subtitleStyle = {
-          font: { name: 'Calibri', sz: 11, bold: true },
-          alignment: { horizontal: 'center', vertical: 'center' }
-        };
-        const headerStyle = {
-          font: { name: 'Calibri', sz: 10, bold: true },
-          alignment: { horizontal: 'center', vertical: 'center', wrapText: true },
-          fill: { fgColor: { rgb: 'E2E8F0' } }, // Slate 200
-          border: {
-            top: { style: 'thin', color: { rgb: '94A3B8' } },
-            bottom: { style: 'thin', color: { rgb: '94A3B8' } },
-            left: { style: 'thin', color: { rgb: '94A3B8' } },
-            right: { style: 'thin', color: { rgb: '94A3B8' } }
-          }
-        };
-        const subHeaderStyle = {
-          font: { name: 'Calibri', sz: 9, bold: true },
-          alignment: { horizontal: 'center', vertical: 'center' },
-          fill: { fgColor: { rgb: 'F1F5F9' } }, // Slate 100
-          border: {
-            top: { style: 'thin', color: { rgb: 'CBD5E1' } },
-            bottom: { style: 'thin', color: { rgb: 'CBD5E1' } },
-            left: { style: 'thin', color: { rgb: 'CBD5E1' } },
-            right: { style: 'thin', color: { rgb: 'CBD5E1' } }
-          }
-        };
-        const countStyle = {
-          font: { name: 'Calibri', sz: 10 },
-          alignment: { horizontal: 'center', vertical: 'center' },
-          border: {
-            top: { style: 'thin', color: { rgb: 'E2E8F0' } },
-            bottom: { style: 'thin', color: { rgb: 'E2E8F0' } },
-            left: { style: 'thin', color: { rgb: 'E2E8F0' } },
-            right: { style: 'thin', color: { rgb: 'E2E8F0' } }
-          }
-        };
-        const amountStyle = {
-          font: { name: 'Calibri', sz: 10 },
-          alignment: { horizontal: 'right', vertical: 'center' },
-          border: {
-            top: { style: 'thin', color: { rgb: 'E2E8F0' } },
-            bottom: { style: 'thin', color: { rgb: 'E2E8F0' } },
-            left: { style: 'thin', color: { rgb: 'E2E8F0' } },
-            right: { style: 'thin', color: { rgb: 'E2E8F0' } }
-          }
-        };
-        const serialStyle = {
-          font: { name: 'Calibri', sz: 10 },
-          alignment: { horizontal: 'center', vertical: 'center' },
-          border: {
-            top: { style: 'thin', color: { rgb: '94A3B8' } },
-            bottom: { style: 'thin', color: { rgb: '94A3B8' } },
-            left: { style: 'thin', color: { rgb: '94A3B8' } },
-            right: { style: 'thin', color: { rgb: '94A3B8' } }
-          }
-        };
-        const categoryStyle = {
-          font: { name: 'Calibri', sz: 10, bold: true },
-          alignment: { horizontal: 'left', vertical: 'center', wrapText: true },
-          border: {
-            top: { style: 'thin', color: { rgb: '94A3B8' } },
-            bottom: { style: 'thin', color: { rgb: '94A3B8' } },
-            left: { style: 'thin', color: { rgb: '94A3B8' } },
-            right: { style: 'thin', color: { rgb: '94A3B8' } }
-          }
-        };
-        const categoryStyleTotal = {
-          font: { name: 'Calibri', sz: 10, bold: true },
-          alignment: { horizontal: 'left', vertical: 'center', wrapText: true },
-          fill: { fgColor: { rgb: 'F8FAFC' } }, // Slate 50
-          border: {
-            top: { style: 'thin', color: { rgb: '94A3B8' } },
-            bottom: { style: 'double', color: { rgb: '475569' } },
-            left: { style: 'thin', color: { rgb: '94A3B8' } },
-            right: { style: 'thin', color: { rgb: '94A3B8' } }
-          }
-        };
-        const totalCountStyle = {
-          font: { name: 'Calibri', sz: 10, bold: true },
-          alignment: { horizontal: 'center', vertical: 'center' },
-          fill: { fgColor: { rgb: 'F8FAFC' } }, // Slate 50
-          border: {
-            top: { style: 'thin', color: { rgb: '94A3B8' } },
-            bottom: { style: 'double', color: { rgb: '475569' } },
-            left: { style: 'thin', color: { rgb: '94A3B8' } },
-            right: { style: 'thin', color: { rgb: '94A3B8' } }
-          }
-        };
-        const totalAmountStyle = {
-          font: { name: 'Calibri', sz: 10, bold: true },
-          alignment: { horizontal: 'right', vertical: 'center' },
-          fill: { fgColor: { rgb: 'F8FAFC' } }, // Slate 50
-          border: {
-            top: { style: 'thin', color: { rgb: '94A3B8' } },
-            bottom: { style: 'double', color: { rgb: '475569' } },
-            left: { style: 'thin', color: { rgb: '94A3B8' } },
-            right: { style: 'thin', color: { rgb: '94A3B8' } }
-          }
-        };
-
-        const setCell = (r: number, c: number, val: any, style: any = {}, z: string | null = null) => {
-          const cellRef = XLSXStyle.utils.encode_cell({ r, c });
-          ws[cellRef] = {
-            v: val,
-            t: typeof val === 'number' ? 'n' : 's',
-            s: style
-          };
-          if (z) ws[cellRef].z = z;
-        };
-
-        // Write Title (A1:T1 merged)
-        merges.push({ s: { r: 0, c: 0 }, e: { r: 0, c: 19 } });
-        setCell(0, 0, "आदिवासी विविध कार्यकारी सहकारी संस्था मर्यादित ईळदा र. नं. १४२५", titleStyle);
-        for (let c = 1; c < 20; c++) setCell(0, c, "", titleStyle);
-
-        // Write Subtitle (A2:T2 merged)
-        merges.push({ s: { r: 1, c: 0 }, e: { r: 1, c: 19 } });
-        setCell(1, 0, `दिनांक ${format(activeEnd, 'dd/MM/yyyy')} ची थकीत कर्जदार व चालू कर्ज बाकी यादीचे एकत्रीकरण`, subtitleStyle);
-        for (let c = 1; c < 20; c++) setCell(1, c, "", subtitleStyle);
-
-        // Write Headers (Row 3 and 4)
-        // अ. क्र. (merged A3:A4)
-        merges.push({ s: { r: 2, c: 0 }, e: { r: 3, c: 0 } });
-        setCell(2, 0, "अ. क्र.", headerStyle);
-        setCell(3, 0, "", headerStyle);
-
-        // कृषकाचे प्रकार (merged B3:B4)
-        merges.push({ s: { r: 2, c: 1 }, e: { r: 3, c: 1 } });
-        setCell(2, 1, "कृषकाचे प्रकार", headerStyle);
-        setCell(3, 1, "", headerStyle);
-
-        const headerTitles = [
-          "एकुण कर्ज बाकी",
-          "१ वर्ष थकीत",
-          "२ वर्ष थकीत",
-          "३ वर्ष थकीत",
-          "४ वर्ष थकीत",
-          "५ वर्ष थकीत",
-          "५ वर्षा वरील थकीत",
-          "एकुण थकीत रक्कम",
-          "एकुण थकीत व्याज"
-        ];
-
-        let colHIdx = 2;
-        headerTitles.forEach(title => {
-          merges.push({ s: { r: 2, c: colHIdx }, e: { r: 2, c: colHIdx + 1 } });
-          setCell(2, colHIdx, title, headerStyle);
-          setCell(2, colHIdx + 1, "", headerStyle);
-
-          setCell(3, colHIdx, "अनु", subHeaderStyle);
-          setCell(3, colHIdx + 1, "गनु", subHeaderStyle);
-          colHIdx += 2;
-        });
-
-        let currentExcelRow = 4;
-
-        // Block writing helper
-        const writeDataBlock = (sNo: string | null, label: string, dataObj: any, isTotal = false) => {
-          merges.push({ s: { r: currentExcelRow, c: 0 }, e: { r: currentExcelRow + 1, c: 0 } });
-          setCell(currentExcelRow, 0, sNo || "", isTotal ? totalCountStyle : serialStyle);
-          setCell(currentExcelRow + 1, 0, "", isTotal ? totalCountStyle : serialStyle);
-
-          merges.push({ s: { r: currentExcelRow, c: 1 }, e: { r: currentExcelRow + 1, c: 1 } });
-          setCell(currentExcelRow, 1, label, isTotal ? categoryStyleTotal : categoryStyle);
-          setCell(currentExcelRow + 1, 1, "", isTotal ? categoryStyleTotal : categoryStyle);
-
-          const periods = ['total', '1yr', '2yr', '3yr', '4yr', '5yr', 'above5yr'];
-          let colIdx = 2;
-
-          periods.forEach(p => {
-            const alpCount = dataObj[`${p}_alp_count`] || 0;
-            const alpAmount = dataObj[`${p}_alp_amount`] || 0;
-            setCell(currentExcelRow, colIdx, alpCount, isTotal ? totalCountStyle : countStyle);
-            setCell(currentExcelRow + 1, colIdx, alpAmount, isTotal ? totalAmountStyle : amountStyle, '#,##,##0');
-
-            const madhyamCount = dataObj[`${p}_madhyam_count`] || 0;
-            const madhyamAmount = dataObj[`${p}_madhyam_amount`] || 0;
-            setCell(currentExcelRow, colIdx + 1, madhyamCount, isTotal ? totalCountStyle : countStyle);
-            setCell(currentExcelRow + 1, colIdx + 1, madhyamAmount, isTotal ? totalAmountStyle : amountStyle, '#,##,##0');
-
-            colIdx += 2;
-          });
-
-          // Overdue total
-          const overdue_alp_count = (dataObj['1yr_alp_count'] || 0) + (dataObj['2yr_alp_count'] || 0) + (dataObj['3yr_alp_count'] || 0) + (dataObj['4yr_alp_count'] || 0) + (dataObj['5yr_alp_count'] || 0) + (dataObj['above5yr_alp_count'] || 0);
-          const overdue_alp_amount = (dataObj['1yr_alp_amount'] || 0) + (dataObj['2yr_alp_amount'] || 0) + (dataObj['3yr_alp_amount'] || 0) + (dataObj['4yr_alp_amount'] || 0) + (dataObj['5yr_alp_amount'] || 0) + (dataObj['above5yr_alp_amount'] || 0);
-
-          const overdue_madhyam_count = (dataObj['1yr_madhyam_count'] || 0) + (dataObj['2yr_madhyam_count'] || 0) + (dataObj['3yr_madhyam_count'] || 0) + (dataObj['4yr_madhyam_count'] || 0) + (dataObj['5yr_madhyam_count'] || 0) + (dataObj['above5yr_madhyam_count'] || 0);
-          const overdue_madhyam_amount = (dataObj['1yr_madhyam_amount'] || 0) + (dataObj['2yr_madhyam_amount'] || 0) + (dataObj['3yr_madhyam_amount'] || 0) + (dataObj['4yr_madhyam_amount'] || 0) + (dataObj['5yr_madhyam_amount'] || 0) + (dataObj['above5yr_madhyam_amount'] || 0);
-
-          setCell(currentExcelRow, colIdx, overdue_alp_count, isTotal ? totalCountStyle : countStyle);
-          setCell(currentExcelRow + 1, colIdx, overdue_alp_amount, isTotal ? totalAmountStyle : amountStyle, '#,##,##0');
-
-          setCell(currentExcelRow, colIdx + 1, overdue_madhyam_count, isTotal ? totalCountStyle : countStyle);
-          setCell(currentExcelRow + 1, colIdx + 1, overdue_madhyam_amount, isTotal ? totalAmountStyle : amountStyle, '#,##,##0');
-
-          colIdx += 2;
-
-          // Interest ST/MT
-          const overdueInt_alp_count = dataObj['overdueInterest_alp_count'] || 0;
-          const overdueInt_alp_amount = dataObj['overdueInterest_alp_amount'] || 0;
-          const overdueInt_madhyam_count = dataObj['overdueInterest_madhyam_count'] || 0;
-          const overdueInt_madhyam_amount = dataObj['overdueInterest_madhyam_amount'] || 0;
-
-          setCell(currentExcelRow, colIdx, overdueInt_alp_count, isTotal ? totalCountStyle : countStyle);
-          setCell(currentExcelRow + 1, colIdx, overdueInt_alp_amount, isTotal ? totalAmountStyle : amountStyle, '#,##,##0');
-
-          setCell(currentExcelRow, colIdx + 1, overdueInt_madhyam_count, isTotal ? totalCountStyle : countStyle);
-          setCell(currentExcelRow + 1, colIdx + 1, overdueInt_madhyam_amount, isTotal ? totalAmountStyle : amountStyle, '#,##,##0');
-
-          currentExcelRow += 2;
-        };
-
-        // Write groups
-        writeDataBlock("१", "मोठे कृषक आदिवासी", summaryData[0]);
-        writeDataBlock("२", "मोठे कृषक गैर आदिवासी", summaryData[1]);
-        writeDataBlock(null, "एकूण मोठे कृषक बेरीज", largeFarmerTotal, true);
-
-        writeDataBlock("१", "लघु कृषक आदिवासी", summaryData[2]);
-        writeDataBlock("२", "लघु कृषक गैर आदिवासी", summaryData[3]);
-        writeDataBlock(null, "एकूण लघु कृषक बेरीज", smallFarmerTotal, true);
-
-        writeDataBlock("१", "एकूण मोठे कृषक बेरीज", largeFarmerTotal, true);
-        writeDataBlock("२", "एकूण लघु कृषक बेरीज", smallFarmerTotal, true);
-        writeDataBlock(null, "एकूण", grandTotal, true);
-
-        writeDataBlock("१", "आदिवासी कृषक", tribalTotal, true);
-        writeDataBlock("२", "गैर आदिवासी कृषक", generalTotal, true);
-        writeDataBlock(null, "एकूण", grandTotal, true);
-
-        // Leave empty space and write bottom summary table
-        currentExcelRow += 3;
-
-        merges.push({ s: { r: currentExcelRow, c: 0 }, e: { r: currentExcelRow, c: 6 } });
-        setCell(currentExcelRow, 0, "एकूण कर्ज बाकी व थकीतचा गोषवारा", subtitleStyle);
-        for (let c = 1; c < 7; c++) setCell(currentExcelRow, c, "", subtitleStyle);
-
-        currentExcelRow += 1;
-
-        merges.push({ s: { r: currentExcelRow, c: 0 }, e: { r: currentExcelRow + 1, c: 0 } });
-        setCell(currentExcelRow, 0, "अ. क्र.", headerStyle);
-        setCell(currentExcelRow + 1, 0, "", headerStyle);
-
-        merges.push({ s: { r: currentExcelRow, c: 1 }, e: { r: currentExcelRow + 1, c: 1 } });
-        setCell(currentExcelRow, 1, "प्रकार", headerStyle);
-        setCell(currentExcelRow + 1, 1, "", headerStyle);
-
-        merges.push({ s: { r: currentExcelRow, c: 2 }, e: { r: currentExcelRow, c: 3 } });
-        setCell(currentExcelRow, 2, "एकूण कर्ज बाकी रक्कम", headerStyle);
-        setCell(currentExcelRow, 3, "", headerStyle);
-
-        merges.push({ s: { r: currentExcelRow, c: 4 }, e: { r: currentExcelRow, c: 6 } });
-        setCell(currentExcelRow, 4, "एकूण थकीत रक्कम", headerStyle);
-        setCell(currentExcelRow, 5, "", headerStyle);
-        setCell(currentExcelRow, 6, "", headerStyle);
-
-        currentExcelRow += 1;
-
-        setCell(currentExcelRow, 2, "सभासद", subHeaderStyle);
-        setCell(currentExcelRow, 3, "रक्कम", subHeaderStyle);
-        setCell(currentExcelRow, 4, "सभासद", subHeaderStyle);
-        setCell(currentExcelRow, 5, "रक्कम", subHeaderStyle);
-        setCell(currentExcelRow, 6, "एकूण प्रलंबित होणारे व्याज", subHeaderStyle);
-
-        currentExcelRow += 1;
-
-        const overdue_alp_count = (grandTotal['1yr_alp_count'] || 0) + (grandTotal['2yr_alp_count'] || 0) + (grandTotal['3yr_alp_count'] || 0) + (grandTotal['4yr_alp_count'] || 0) + (grandTotal['5yr_alp_count'] || 0) + (grandTotal['above5yr_alp_count'] || 0);
-        const overdue_alp_amount = (grandTotal['1yr_alp_amount'] || 0) + (grandTotal['2yr_alp_amount'] || 0) + (grandTotal['3yr_alp_amount'] || 0) + (grandTotal['4yr_alp_amount'] || 0) + (grandTotal['5yr_alp_amount'] || 0) + (grandTotal['above5yr_alp_amount'] || 0);
-
-        const overdue_madhyam_count = (grandTotal['1yr_madhyam_count'] || 0) + (grandTotal['2yr_madhyam_count'] || 0) + (grandTotal['3yr_madhyam_count'] || 0) + (grandTotal['4yr_madhyam_count'] || 0) + (grandTotal['5yr_madhyam_count'] || 0) + (grandTotal['above5yr_madhyam_count'] || 0);
-        const overdue_madhyam_amount = (grandTotal['1yr_madhyam_amount'] || 0) + (grandTotal['2yr_madhyam_amount'] || 0) + (grandTotal['3yr_madhyam_amount'] || 0) + (grandTotal['4yr_madhyam_amount'] || 0) + (grandTotal['5yr_madhyam_amount'] || 0) + (grandTotal['above5yr_madhyam_amount'] || 0);
-
-        // Row 1: Short Term
-        setCell(currentExcelRow, 0, "१)", countStyle);
-        setCell(currentExcelRow, 1, "अल्पमुदती कर्ज", categoryStyle);
-        setCell(currentExcelRow, 2, grandTotal.total_alp_count || 0, countStyle);
-        setCell(currentExcelRow, 3, grandTotal.total_alp_amount || 0, amountStyle, '#,##,##0');
-        setCell(currentExcelRow, 4, overdue_alp_count || 0, countStyle);
-        setCell(currentExcelRow, 5, overdue_alp_amount || 0, amountStyle, '#,##,##0');
-        setCell(currentExcelRow, 6, grandTotal.overdueInterest_alp_amount || 0, amountStyle, '#,##,##0');
-
-        currentExcelRow += 1;
-        // Row 2: Medium Term
-        setCell(currentExcelRow, 0, "२)", countStyle);
-        setCell(currentExcelRow, 1, "मध्यम मुदती कर्ज", categoryStyle);
-        setCell(currentExcelRow, 2, grandTotal.total_madhyam_count || 0, countStyle);
-        setCell(currentExcelRow, 3, grandTotal.total_madhyam_amount || 0, amountStyle, '#,##,##0');
-        setCell(currentExcelRow, 4, overdue_madhyam_count || 0, countStyle);
-        setCell(currentExcelRow, 5, overdue_madhyam_amount || 0, amountStyle, '#,##,##0');
-        setCell(currentExcelRow, 6, grandTotal.overdueInterest_madhyam_amount || 0, amountStyle, '#,##,##0');
-
-        currentExcelRow += 1;
-
-        // Total Row
-        setCell(currentExcelRow, 0, "", totalCountStyle);
-        setCell(currentExcelRow, 1, "एकूण बेरीज :-", categoryStyleTotal);
-        setCell(currentExcelRow, 2, (grandTotal.total_alp_count || 0) + (grandTotal.total_madhyam_count || 0), totalCountStyle);
-        setCell(currentExcelRow, 3, (grandTotal.total_alp_amount || 0) + (grandTotal.total_madhyam_amount || 0), totalAmountStyle, '#,##,##0');
-        setCell(currentExcelRow, 4, overdue_alp_count + overdue_madhyam_count, totalCountStyle);
-        setCell(currentExcelRow, 5, overdue_alp_amount + overdue_madhyam_amount, totalAmountStyle, '#,##,##0');
-        setCell(currentExcelRow, 6, (grandTotal.overdueInterest_alp_amount || 0) + (grandTotal.overdueInterest_madhyam_amount || 0), totalAmountStyle, '#,##,##0');
-
-        ws['!merges'] = merges;
-        ws['!cols'] = [
-          { wch: 8 },   // S.No
-          { wch: 26 },  // Category
-          ...Array(18).fill({ wch: 14 }) // C to T
-        ];
-        const maxCell = XLSXStyle.utils.encode_cell({ r: currentExcelRow + 1, c: 19 });
-        ws['!ref'] = `A1:${maxCell}`;
-
         const wb = XLSXStyle.utils.book_new();
-        XLSXStyle.utils.book_append_sheet(wb, ws, "NPA Summary");
-
-        const excelBuffer = XLSXStyle.write(wb, { bookType: 'xlsx', type: 'array' });
-        const blob = new Blob([excelBuffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
-        downloadBlob(blob, `NPA_Summary_${format(new Date(), 'yyyy-MM-dd')}.xlsx`);
+        XLSXStyle.utils.book_append_sheet(
+          wb,
+          buildNPACategorySummarySheet({
+            summaryData,
+            largeFarmerTotal,
+            smallFarmerTotal,
+            tribalTotal,
+            generalTotal,
+            grandTotal,
+            activeEnd
+          }),
+          'NPA Summary'
+        );
+        await saveWorkbookBlob(wb, `NPA_Summary_${format(new Date(), 'yyyy-MM-dd')}.xlsx`);
 
         await showConfirm({
           title: 'Export Successful!',
@@ -2875,12 +2164,19 @@ const Reports = () => {
                   <h2 className="text-xl font-bold text-center md:text-left">थकीत सभासदांची वर्षवार माहिती</h2>
                   <p className="text-sm text-center md:text-left opacity-80 mt-1">आदिवासी विविध कार्यकारी सहकारी संस्था मर्यादित ईळदा र. नं.1425</p>
                 </div>
-                <div className="flex gap-2">
+                <div className="flex flex-wrap gap-2">
                   <button
                     onClick={handleNPAYearwiseCSV}
                     className="flex items-center gap-2 px-3 py-2 bg-green-500/20 hover:bg-green-500/40 text-green-100 rounded-lg transition text-sm font-medium border border-green-400/30"
                   >
                     <Download size={16} /> Export Excel
+                  </button>
+                  <button
+                    onClick={() => handleExportNPACombinedExcel('ALL')}
+                    className="flex items-center gap-2 px-3 py-2 bg-teal-500/30 hover:bg-teal-500/50 text-white rounded-lg transition text-sm font-medium border border-teal-300/40"
+                    title="वर्ष निहाय NPA यादी व गोषवारा दोन्ही एकाच Excel फाईलमध्ये डाउनलोड करा"
+                  >
+                    <FileSpreadsheet size={16} /> Combined Excel (NPA यादी + गोषवारा)
                   </button>
                 </div>
               </div>
@@ -2986,7 +2282,7 @@ const Reports = () => {
               <h2 className="text-xl font-bold text-center md:text-left">NPA Summary (गोषवारा)</h2>
               <p className="text-sm text-center md:text-left opacity-80 mt-1">आदिवासी विविध कार्यकारी सहकारी संस्था मर्यादित ईलदा</p>
             </div>
-            <div className="flex gap-2">
+            <div className="flex flex-wrap gap-2">
               <button
                 onClick={handleNPASummaryShare}
                 className="flex items-center gap-2 px-3 py-2 bg-indigo-500/20 hover:bg-indigo-500/40 text-indigo-100 rounded-lg transition text-sm font-medium border border-indigo-400/30"
@@ -2998,6 +2294,13 @@ const Reports = () => {
                 className="flex items-center gap-2 px-3 py-2 bg-green-500/20 hover:bg-green-500/40 text-green-100 rounded-lg transition text-sm font-medium border border-green-400/30"
               >
                 <Download size={16} /> CSV
+              </button>
+              <button
+                onClick={() => handleExportNPACombinedExcel('ALL')}
+                className="flex items-center gap-2 px-3 py-2 bg-teal-500/30 hover:bg-teal-500/50 text-white rounded-lg transition text-sm font-medium border border-teal-300/40"
+                title="वर्ष निहाय NPA यादी व गोषवारा दोन्ही एकाच Excel फाईलमध्ये डाउनलोड करा"
+              >
+                <FileSpreadsheet size={16} /> Combined Excel (NPA यादी + गोषवारा)
               </button>
             </div>
           </div>
@@ -5898,6 +5201,41 @@ const Reports = () => {
     return null;
   };
 
+  const appendNPASheetsToWorkbook = (wb: any, categoryFilter = 'ALL') => {
+    const unpaidNpa = getFYLoans(activeStart, activeEnd, true).filter(item => !item.isRepaid);
+    const npaBundle = computeNPAReportData(unpaidNpa, activeEnd, categoryFilter);
+    XLSXStyle.utils.book_append_sheet(
+      wb,
+      buildNPADetailedSheet(npaBundle.npaData, activeEnd, categoryFilter),
+      'NPA_List'
+    );
+    XLSXStyle.utils.book_append_sheet(
+      wb,
+      buildNPACategorySummarySheet({
+        summaryData: npaBundle.summaryData,
+        largeFarmerTotal: npaBundle.largeFarmerTotal,
+        smallFarmerTotal: npaBundle.smallFarmerTotal,
+        tribalTotal: npaBundle.tribalTotal,
+        generalTotal: npaBundle.generalTotal,
+        grandTotal: npaBundle.grandTotal,
+        activeEnd
+      }),
+      'NPA_Goshwara'
+    );
+    XLSXStyle.utils.book_append_sheet(
+      wb,
+      buildNPAYearwiseSummarySheet(npaBundle.yearwiseData, activeEnd),
+      'NPA_Yearwise'
+    );
+    return npaBundle;
+  };
+
+  const handleExportNPACombinedExcel = async (categoryFilter = npaCategoryFilter) => {
+    const wb = XLSXStyle.utils.book_new();
+    appendNPASheetsToWorkbook(wb, categoryFilter);
+    await saveWorkbookBlob(wb, `NPA_Yadi_And_Goshwara_${activeEnd}.xlsx`);
+  };
+
   const handleExportCategoryCombinedExcel = async () => {
     const wb = XLSXStyle.utils.book_new();
     const todayStr = format(new Date(), 'yyyy-MM-dd');
@@ -5964,63 +5302,7 @@ const Reports = () => {
       const defaulterRows = loanData.filter(d => d.total > 0 && d.loanDate !== 'N/A' && new Date(d.loanDate) < fyStart);
       appendLoanStatusSheet('Overdue_Defaulters', 'थकीत वसुली यादी (Overdue Defaulters)', defaulterRows);
 
-      const unpaidNpa = getFYLoans(activeStart, activeEnd, true).filter(item => !item.isRepaid);
-      const npaMap = new Map<string, any[]>();
-      unpaidNpa.forEach(item => {
-        const key = `${item.member.name.trim()}_${item.member.village.trim()}`;
-        if (!npaMap.has(key)) npaMap.set(key, []);
-        npaMap.get(key)!.push(item);
-      });
-      const sortedNpaGroups = Array.from(npaMap.values()).sort((a, b) =>
-        compareLedgerPageAsc(
-          a[0]?.member?.ledgerPageNo || a[0]?.member?.memberNo,
-          b[0]?.member?.ledgerPageNo || b[0]?.member?.memberNo,
-          a[0]?.member?.name,
-          b[0]?.member?.name
-        )
-      );
-      const npaRows = sortedNpaGroups.map((groupItems, idx) => {
-        const first = groupItems[0];
-        let stPrin = 0, mtPrin = 0, stInt = 0, mtInt = 0;
-        groupItems.forEach(item => {
-          if (item.member.loanType === 'Medium Term') {
-            mtPrin += item.remainingPrincipal;
-            mtInt += item.interest6 || 0;
-          } else {
-            stPrin += item.remainingPrincipal;
-            stInt += item.interest6 || 0;
-          }
-        });
-        return [
-          idx + 1,
-          groupItems.map(i => i.member.memberNo).filter((v, idx2, a) => a.indexOf(v) === idx2).join(', '),
-          first.member.name,
-          first.member.village,
-          first.member.ledgerPageNo || first.member.memberNo || '-',
-          stPrin,
-          mtPrin,
-          stInt,
-          mtInt
-        ];
-      });
-      XLSXStyle.utils.book_append_sheet(
-        wb,
-        buildGenericStyledSheet({
-          title: `दिनांक ${fmtDateDMY(activeEnd)} ची थकीत कर्जदार व NPA यादी`,
-          headers: ['अ. क्र.', 'सभासद क्र.', 'कर्जदार सभासदाचे नाव', 'गाव', 'खाते पान क्र.', 'अमु बाकी (₹)', 'ममु बाकी (₹)', 'अमु थकीत व्याज (₹)', 'ममु थकीत व्याज (₹)'],
-          rows: npaRows,
-          totalsRow: [
-            '', '', 'एकूण', '', '',
-            npaRows.reduce((s, r) => s + Number(r[5]), 0),
-            npaRows.reduce((s, r) => s + Number(r[6]), 0),
-            npaRows.reduce((s, r) => s + Number(r[7]), 0),
-            npaRows.reduce((s, r) => s + Number(r[8]), 0)
-          ],
-          alignments: ['center', 'center', 'left', 'center', 'center', 'right', 'right', 'right', 'right'],
-          colWidths: [8, 14, 28, 16, 14, 15, 15, 16, 16]
-        }),
-        'NPA_List'
-      );
+      appendNPASheetsToWorkbook(wb);
 
       const ratePerAcre = settings.nclRatePerAcre || 32000;
       const cropRows = members.map((m, idx) => {
