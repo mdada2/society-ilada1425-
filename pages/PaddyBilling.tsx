@@ -83,6 +83,23 @@ const parseTribalStatus = (
   return {};
 };
 
+const makeFallbackFarmerId = (
+  member: Member | undefined,
+  govtId: string,
+  name: string,
+  village: string,
+  mobile: string
+): string => {
+  if (member?.paddyFarmerId) return member.paddyFarmerId;
+  if (govtId) return `GOVT-${govtId}`;
+  if (member?.memberNo) return `MEM-${member.memberNo}`;
+  const nameKey = (normalizeLookupKey(name) || 'farmer').replace(/\s+/g, '_');
+  const cleanMob = normalizeDigitsOnly(mobile);
+  if (cleanMob.length >= 10) return `NM-${nameKey}-${cleanMob.slice(-6)}`;
+  const villageKey = (normalizeLookupKey(village || 'इळदा') || 'village').replace(/\s+/g, '_');
+  return `NM-${nameKey}_${villageKey}`;
+};
+
 const parseExcelDateToISO = (val: any): string => {
   if (val === undefined || val === null || val === '') return format(new Date(), 'yyyy-MM-dd');
   if (val instanceof Date && !isNaN(val.getTime())) return format(val, 'yyyy-MM-dd');
@@ -458,9 +475,11 @@ const PaddyBilling: React.FC = () => {
 
   const [showImportModal, setShowImportModal] = useState(false);
   const [saveMatchedPaddyIdToMembers, setSaveMatchedPaddyIdToMembers] = useState(true);
+  const [overwriteExistingFarmerIds, setOverwriteExistingFarmerIds] = useState(false);
   const [importSummary, setImportSummary] = useState<string | null>(null);
 
   const memberMatchLookup = useMemo(() => {
+    const byMemberNo = new Map<string, Member>();
     const byPaddyId = new Map<string, Member>();
     const byFarmerId = new Map<string, Member>();
     const byAadhar = new Map<string, Member>();
@@ -471,6 +490,7 @@ const PaddyBilling: React.FC = () => {
     const nameBuckets = new Map<string, Member[]>();
 
     members.forEach(m => {
+      if (m.memberNo) byMemberNo.set(normalizeText(m.memberNo), m);
       if (m.paddyFarmerId) byPaddyId.set(normalizeText(m.paddyFarmerId), m);
       if (m.farmerId) byFarmerId.set(normalizeText(m.farmerId), m);
 
@@ -525,8 +545,13 @@ const PaddyBilling: React.FC = () => {
         govtFarmerId?: string,
         mobile?: string,
         nameEn?: string,
-        villageEn?: string
+        villageEn?: string,
+        memberNo?: string
       ): Member | undefined => {
+        if (memberNo) {
+          const hit = byMemberNo.get(normalizeText(memberNo));
+          if (hit) return hit;
+        }
         if (paddyFarmerId) {
           const key = normalizeText(paddyFarmerId);
           const hit = byPaddyId.get(key) || byFarmerId.get(key);
@@ -1097,6 +1122,7 @@ const PaddyBilling: React.FC = () => {
         return -1;
       };
 
+      const idxMemberNo = findCol(['memberno', 'member no', 'सभासद क्र.', 'सभासद क्र']);
       const idxPaddyId = findCol(['paddyfarmerid', 'paddy farmer id', 'mahamandal id', 'procurement id', 'किसान आयडी', 'महामंडळ id', 'mahamandal', 'महामंडळ', 'farmerid', 'farmer id', 'kisan id']);
       const idxGovtId = findCol(['govtfarmerid', 'govt farmer id', 'agristack', '७/१२ id', '7/12 id', '७/१२', '7/12']);
       const idxNameEn = findCol(['nameen', 'name (english)', 'farmernameen', 'farmer name en', 'farmer name (english)', 'english name', 'englishname', 'इंग्रजी नाव']);
@@ -1123,8 +1149,8 @@ const PaddyBilling: React.FC = () => {
       const effectiveNameIdx = idxName !== -1 ? idxName : idxNameEn;
       const effectiveVillageIdx = idxVillage !== -1 ? idxVillage : idxVillageEn;
 
-      if (effectiveNameIdx === -1) {
-        alert("Excel मध्ये 'FarmerName' / 'नाव' हा कॉलम सापडला नाही.");
+      if (effectiveNameIdx === -1 && idxMemberNo === -1) {
+        alert("Excel मध्ये 'FarmerName' / 'नाव' किंवा 'MemberNo' हा कॉलम सापडला नाही.");
         e.target.value = '';
         return;
       }
@@ -1150,11 +1176,11 @@ const PaddyBilling: React.FC = () => {
         const row = rows[r] as any[];
         if (!row || row.every(c => c === undefined || c === null || String(c).trim() === '')) continue;
 
-        const rawName = String(row[effectiveNameIdx] || '').trim();
-        if (!rawName) continue;
+        const memberNoCell = idxMemberNo !== -1 ? String(row[idxMemberNo] || '').trim() : '';
+        const rawNameCell = effectiveNameIdx !== -1 ? String(row[effectiveNameIdx] || '').trim() : '';
 
         const explicitNameEn = idxNameEn !== -1 ? String(row[idxNameEn] || '').trim() : '';
-        const detectedNameEn = explicitNameEn || (isAsciiEnglishText(rawName) ? rawName : '');
+        const detectedNameEn = explicitNameEn || (isAsciiEnglishText(rawNameCell) ? rawNameCell : '');
 
         const rawVillage = effectiveVillageIdx !== -1 ? String(row[effectiveVillageIdx] || '').trim() : '';
         const explicitVillageEn = idxVillageEn !== -1 ? String(row[idxVillageEn] || '').trim() : '';
@@ -1170,13 +1196,17 @@ const PaddyBilling: React.FC = () => {
           paddyFarmerId,
           aadhar,
           bankAcc,
-          rawName,
+          rawNameCell,
           rawVillage,
           govtFarmerId,
           mobile,
           detectedNameEn,
-          detectedVillageEn
+          detectedVillageEn,
+          memberNoCell
         );
+
+        const rawName = rawNameCell || matchedMember?.name || '';
+        if (!rawName) continue;
 
         const tribalParsed = parseTribalStatus(
           idxTribal !== -1 ? row[idxTribal] : '',
@@ -1195,14 +1225,19 @@ const PaddyBilling: React.FC = () => {
               nameEn?: string;
               villageEn?: string;
             } = memberUpdatesMap.get(matchedMember.id) || { memberId: matchedMember.id };
-            const farmerIdCandidate = paddyFarmerId || govtFarmerId;
+            const shouldOverwrite = overwriteExistingFarmerIds;
+            const farmerIdCandidate =
+              govtFarmerId ||
+              (!matchedMember.farmerId || (shouldOverwrite && matchedMember.farmerId === matchedMember.paddyFarmerId)
+                ? paddyFarmerId
+                : '');
             let touched = memberUpdatesMap.has(matchedMember.id);
 
-            if (paddyFarmerId && !matchedMember.paddyFarmerId && !existingUpd.paddyFarmerId) {
+            if (paddyFarmerId && (!matchedMember.paddyFarmerId || (shouldOverwrite && paddyFarmerId !== matchedMember.paddyFarmerId)) && !existingUpd.paddyFarmerId) {
               existingUpd.paddyFarmerId = paddyFarmerId;
               touched = true;
             }
-            if (farmerIdCandidate && !matchedMember.farmerId && !existingUpd.farmerId) {
+            if (farmerIdCandidate && (!matchedMember.farmerId || (shouldOverwrite && farmerIdCandidate !== matchedMember.farmerId)) && !existingUpd.farmerId) {
               existingUpd.farmerId = farmerIdCandidate;
               farmerIdFilledCount++;
               touched = true;
@@ -1224,13 +1259,15 @@ const PaddyBilling: React.FC = () => {
           nonMemberCount++;
         }
 
-        const effectivePaddyId = paddyFarmerId || (matchedMember?.paddyFarmerId || '') || `PF-${r}`;
         const displayName =
           isAsciiEnglishText(rawName) && matchedMember?.name ? matchedMember.name : rawName;
         const displayVillage =
           (isAsciiEnglishText(rawVillage) && matchedMember?.village ? matchedMember.village : rawVillage) ||
           matchedMember?.village ||
           'इळदा';
+        const effectivePaddyId =
+          paddyFarmerId ||
+          makeFallbackFarmerId(matchedMember, govtFarmerId, displayName, displayVillage, mobile);
         const resolvedNameEn = detectedNameEn || matchedMember?.nameEn || undefined;
         const resolvedVillageEn = detectedVillageEn || matchedMember?.villageEn || undefined;
         const resolvedGovtId = govtFarmerId || matchedMember?.farmerId || undefined;
@@ -1272,6 +1309,7 @@ const PaddyBilling: React.FC = () => {
         if (tokenNo || weightQtl > 0 || bags > 0 || grossAmount > 0) {
           const paymentStatus: PaddyTokenRecord['paymentStatus'] =
             grossAmount > 0 && paidAmount >= grossAmount ? 'Paid' : paidAmount > 0 ? 'Partial' : 'Pending';
+          const purchaseDateIso = idxDate !== -1 ? parseExcelDateToISO(row[idxDate]) : format(new Date(), 'yyyy-MM-dd');
 
           newTokens.push({
             id: `ptok_${Date.now()}_${r}`,
@@ -1288,8 +1326,8 @@ const PaddyBilling: React.FC = () => {
             bankAccountNo: bankAcc || matchedMember?.bankAccountNo || undefined,
             isTribal: tribalParsed.isTribal,
             farmerCategory: tribalParsed.farmerCategory,
-            tokenNumber: tokenNo || `TK-${r}`,
-            purchaseDate: idxDate !== -1 ? parseExcelDateToISO(row[idxDate]) : format(new Date(), 'yyyy-MM-dd'),
+            tokenNumber: tokenNo || `AUTO-${purchaseDateIso.replace(/-/g, '')}-${r}`,
+            purchaseDate: purchaseDateIso,
             paddyVariety: idxVariety !== -1 ? String(row[idxVariety] || '').trim() || undefined : undefined,
             bags,
             weightQtl,
@@ -1306,9 +1344,11 @@ const PaddyBilling: React.FC = () => {
       }
 
       const memberUpdates = Array.from(memberUpdatesMap.values());
-      importPaddyTokensAndProfiles(newProfiles, newTokens, memberUpdates);
+      importPaddyTokensAndProfiles(newProfiles, newTokens, memberUpdates, {
+        overwriteExistingIds: saveMatchedPaddyIdToMembers && overwriteExistingFarmerIds
+      });
       setImportSummary(
-        `हंगाम ${targetSeason}: एकूण ${newProfiles.length} शेतकरी प्रोफाईल्स व ${newTokens.length} टोकन नोंदी इम्पोर्ट झाल्या (${linkedCount} सभासद लिंक, ${nonMemberCount} बिगर-सभासद | आदिवासी: ${tribalRowCount}, गैर-आदिवासी: ${nonTribalRowCount} | ${farmerIdFilledCount} सभासदांचे Farmer ID व ${nameEnFilledCount} इंग्रजी नाव प्रोफाईलवर जतन).`
+        `हंगाम ${targetSeason}: एकूण ${newProfiles.length} शेतकरी प्रोफाईल्स व ${newTokens.length} टोकन नोंदी इम्पोर्ट झाल्या (${linkedCount} सभासद लिंक, ${nonMemberCount} बिगर-सभासद | आदिवासी: ${tribalRowCount}, गैर-आदिवासी: ${nonTribalRowCount} | ${farmerIdFilledCount} सभासदांचे Farmer ID ${overwriteExistingFarmerIds ? 'अपडेट' : 'जतन'} व ${nameEnFilledCount} इंग्रजी नाव प्रोफाईलवर जतन).`
       );
     } catch (err) {
       console.error('Import failed:', err);
@@ -2322,21 +2362,39 @@ const PaddyBilling: React.FC = () => {
             </div>
             <div className="p-5 space-y-4 text-sm">
               <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-                तुम्ही महामंडळाची <b>शेतकरी नोंदणी यादी</b> किंवा <b>खरेदी टोकन व पेमेंट यादी</b> Excel अपलोड करू शकता. आधार, बँक खाते, मोबाईल, Farmer ID किंवा नाव+गाव (इंग्रजी/मराठी) नुसार संस्थेच्या सभासदांशी आपोआप लिंक होईल. Template मध्ये <b>NameEn</b> व <b>TribalStatus (आदिवासी / गैर-आदिवासी)</b> रकाने दिले आहेत.
+                तुम्ही महामंडळाची <b>शेतकरी नोंदणी यादी</b> किंवा <b>खरेदी टोकन व पेमेंट यादी</b> मोजक्या माहितीसहही (किमान <b>FarmerName</b> किंवा <b>MemberNo</b>) Excel अपलोड करू शकता. आधार, बँक खाते, मोबाईल, Farmer ID, सभासद क्र. किंवा नाव+गाव (इंग्रजी/मराठी) नुसार आपोआप लिंक होईल.
               </p>
-              <label className="flex items-start gap-2 text-xs text-slate-700 dark:text-slate-200 bg-slate-50 dark:bg-slate-900 p-3 rounded-xl border dark:border-slate-700 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={saveMatchedPaddyIdToMembers}
-                  onChange={e => setSaveMatchedPaddyIdToMembers(e.target.checked)}
-                  className="accent-indigo-600 mt-0.5"
-                />
-                <span>
-                  मॅच झालेल्या सभासदांच्या प्रोफाईलवर <b>Farmer ID</b> (रकाना रिकामा असल्यास `PaddyFarmerID`), <b>महामंडळ ID</b> व <b>इंग्रजी नाव (NameEn)</b> आपोआप जतन करा.
-                  <br />
-                  <span className="text-[11px] text-slate-500">* ज्या सभासदांच्या प्रोफाईलवर आधीपासून ७/१२ Farmer ID किंवा इंग्रजी नाव भरलेले आहे, ते बदलले जाणार नाही.</span>
-                </span>
-              </label>
+              <div className="space-y-2 bg-slate-50 dark:bg-slate-900 p-3 rounded-xl border dark:border-slate-700">
+                <label className="flex items-start gap-2 text-xs text-slate-700 dark:text-slate-200 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={saveMatchedPaddyIdToMembers}
+                    onChange={e => setSaveMatchedPaddyIdToMembers(e.target.checked)}
+                    className="accent-indigo-600 mt-0.5"
+                  />
+                  <span>
+                    मॅच झालेल्या सभासदांच्या प्रोफाईलवर <b>Farmer ID</b> (रकाना रिकामा असल्यास `PaddyFarmerID` / `GovtFarmerID`), <b>महामंडळ ID</b> व <b>इंग्रजी नाव (NameEn)</b> आपोआप जतन करा.
+                  </span>
+                </label>
+
+                {saveMatchedPaddyIdToMembers && (
+                  <label className="flex items-start gap-2 text-xs text-amber-800 dark:text-amber-300 pl-5 pt-2 border-t border-slate-200 dark:border-slate-700 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={overwriteExistingFarmerIds}
+                      onChange={e => setOverwriteExistingFarmerIds(e.target.checked)}
+                      className="accent-amber-600 mt-0.5"
+                    />
+                    <span>
+                      <b>आधीचा Farmer ID बदलून नवीन ID अपडेट करा (Overwrite Existing)</b>
+                      <br />
+                      <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                        * महामंडळाची साईट/प्रक्रिया बदलून नवीन `GovtFarmerID` किंवा `PaddyFarmerID` आल्यास हा पर्याय निवडा.
+                      </span>
+                    </span>
+                  </label>
+                )}
+              </div>
 
               <div className="flex flex-col gap-2">
                 <label className="w-full py-3 px-4 border-2 border-dashed border-indigo-400 rounded-xl text-center cursor-pointer hover:bg-indigo-50 dark:hover:bg-indigo-950/30 transition font-bold text-indigo-700 dark:text-indigo-300">

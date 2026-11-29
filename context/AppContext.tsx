@@ -81,7 +81,8 @@ interface AppContextType {
   importPaddyTokensAndProfiles: (
     profiles: PaddyFarmerProfile[],
     tokens: PaddyTokenRecord[],
-    memberUpdates?: Array<{ memberId: string; farmerId?: string; paddyFarmerId?: string; nameEn?: string; villageEn?: string }>
+    memberUpdates?: Array<{ memberId: string; farmerId?: string; paddyFarmerId?: string; nameEn?: string; villageEn?: string }>,
+    options?: { overwriteExistingIds?: boolean }
   ) => void;
   addSocietyBank: (bank: SocietyBank) => void;
   updateSocietyBank: (bank: SocietyBank) => void;
@@ -990,8 +991,10 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const importPaddyTokensAndProfiles = (
     profiles: PaddyFarmerProfile[],
     tokens: PaddyTokenRecord[],
-    memberUpdates?: Array<{ memberId: string; farmerId?: string; paddyFarmerId?: string; nameEn?: string; villageEn?: string }>
+    memberUpdates?: Array<{ memberId: string; farmerId?: string; paddyFarmerId?: string; nameEn?: string; villageEn?: string }>,
+    options?: { overwriteExistingIds?: boolean }
   ) => {
+    const overwriteIds = !!options?.overwriteExistingIds;
     if (profiles.length > 0) upsertPaddyFarmerProfiles(profiles);
     if (tokens.length > 0) {
       setPaddyTokens(prev => {
@@ -1015,8 +1018,8 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         if (!u) return m;
         return {
           ...m,
-          farmerId: (!m.farmerId && u.farmerId) ? u.farmerId : m.farmerId,
-          paddyFarmerId: (!m.paddyFarmerId && u.paddyFarmerId) ? u.paddyFarmerId : m.paddyFarmerId,
+          farmerId: u.farmerId ? ((overwriteIds || !m.farmerId) ? u.farmerId : m.farmerId) : m.farmerId,
+          paddyFarmerId: u.paddyFarmerId ? ((overwriteIds || !m.paddyFarmerId) ? u.paddyFarmerId : m.paddyFarmerId) : m.paddyFarmerId,
           nameEn: (!m.nameEn && u.nameEn) ? u.nameEn : m.nameEn,
           villageEn: (!m.villageEn && u.villageEn) ? u.villageEn : m.villageEn
         };
