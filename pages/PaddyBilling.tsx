@@ -165,7 +165,8 @@ const PaddyBilling: React.FC = () => {
     deletePaddyToken,
     importPaddyTokensAndProfiles,
     updateMember,
-    settings
+    settings,
+    updateSettings
   } = useApp();
 
   const activeSeasonObj = getActiveSeason();
@@ -175,37 +176,88 @@ const PaddyBilling: React.FC = () => {
   const [selectedSeason, setSelectedSeason] = useState<string>(defaultSeasonCode);
   const [mainTab, setMainTab] = useState<BillingMainTab>('commission');
 
-  // ---------- Phase 1: Commission, Hamali & Transport Billing State ----------
+  // ---------- Phase 1: Commission, Hamali, Transport & Season MSP Billing State ----------
   const currentConfig: PaddyCommissionConfig = useMemo(() => {
     const existing = paddyCommissionConfigs.find(c => c.season === selectedSeason);
+    const defaultCommon = settings.paddySettings?.mspCommonPerQtl || 2300;
+    const defaultGradeA = settings.paddySettings?.mspGradeAPerQtl || (defaultCommon + 20);
     return (
-      existing || {
-        season: selectedSeason,
-        commissionPerQtl: 31,
-        hamaliMode: 'per_bag',
-        hamaliRate: 8,
-        transportPerQtl: 0,
-        godownRentPerQtl: 0,
-        otherPerQtl: 0
-      }
+      existing
+        ? {
+            ...existing,
+            mspCommonPerQtl: existing.mspCommonPerQtl ?? defaultCommon,
+            mspGradeAPerQtl: existing.mspGradeAPerQtl ?? defaultGradeA
+          }
+        : {
+            season: selectedSeason,
+            mspCommonPerQtl: defaultCommon,
+            mspGradeAPerQtl: defaultGradeA,
+            commissionPerQtl: 31,
+            hamaliMode: 'per_bag',
+            hamaliRate: 8,
+            transportPerQtl: 0,
+            godownRentPerQtl: 0,
+            otherPerQtl: 0
+          }
     );
-  }, [paddyCommissionConfigs, selectedSeason]);
+  }, [paddyCommissionConfigs, selectedSeason, settings.paddySettings]);
+
+  const seasonMspCommon = useMemo(() => {
+    const targetCfg =
+      selectedSeason !== 'ALL'
+        ? currentConfig
+        : paddyCommissionConfigs.find(c => c.season === defaultSeasonCode);
+    return targetCfg?.mspCommonPerQtl || settings.paddySettings?.mspCommonPerQtl || 2300;
+  }, [selectedSeason, currentConfig, paddyCommissionConfigs, defaultSeasonCode, settings.paddySettings]);
+
+  const seasonMspGradeA = useMemo(() => {
+    const targetCfg =
+      selectedSeason !== 'ALL'
+        ? currentConfig
+        : paddyCommissionConfigs.find(c => c.season === defaultSeasonCode);
+    return targetCfg?.mspGradeAPerQtl || settings.paddySettings?.mspGradeAPerQtl || (seasonMspCommon + 20);
+  }, [selectedSeason, currentConfig, paddyCommissionConfigs, defaultSeasonCode, settings.paddySettings, seasonMspCommon]);
+
+  const resolveMspForVariety = (variety?: string): number => {
+    const v = String(variety || '').toLowerCase();
+    if (/grade[\s_-]*a|ग्रेड|अव्वल|super|fine/.test(v)) return seasonMspGradeA;
+    return seasonMspCommon;
+  };
 
   const [editingRates, setEditingRates] = useState<boolean>(false);
   const [rateDraft, setRateDraft] = useState<PaddyCommissionConfig>(currentConfig);
 
   const openRateEditor = () => {
-    setRateDraft({ ...currentConfig });
+    setRateDraft({
+      ...currentConfig,
+      mspCommonPerQtl: currentConfig.mspCommonPerQtl ?? seasonMspCommon,
+      mspGradeAPerQtl: currentConfig.mspGradeAPerQtl ?? seasonMspGradeA
+    });
     setEditingRates(true);
   };
 
   const handleSaveRates = (e: React.FormEvent) => {
     e.preventDefault();
+    const commonMsp = Number(rateDraft.mspCommonPerQtl) > 0 ? Number(rateDraft.mspCommonPerQtl) : seasonMspCommon;
+    const gradeAMsp = Number(rateDraft.mspGradeAPerQtl) > 0 ? Number(rateDraft.mspGradeAPerQtl) : (commonMsp + 20);
     upsertPaddyCommissionConfig({
       ...rateDraft,
+      mspCommonPerQtl: commonMsp,
+      mspGradeAPerQtl: gradeAMsp,
       season: selectedSeason,
       updatedAt: Date.now()
     });
+    if (selectedSeason === defaultSeasonCode) {
+      updateSettings({
+        paddySettings: {
+          ...settings.paddySettings,
+          godownCapacity: settings.paddySettings?.godownCapacity || 10000,
+          shedCapacity: settings.paddySettings?.shedCapacity || 5000,
+          mspCommonPerQtl: commonMsp,
+          mspGradeAPerQtl: gradeAMsp
+        }
+      });
+    }
     setEditingRates(false);
   };
 
@@ -852,7 +904,7 @@ const PaddyBilling: React.FC = () => {
     setTkVariety('सामान्य (Common)');
     setTkBags('');
     setTkWeightQtl('');
-    setTkRatePerQtl('2300');
+    setTkRatePerQtl(String(seasonMspCommon));
     setTkGrossAmount('');
     setTkPaidAmount('0');
     setTkPaymentDate('');
@@ -1052,9 +1104,9 @@ const PaddyBilling: React.FC = () => {
       'सामान्य (Common)',
       '50',
       '20.00',
-      '2300',
-      '46000',
-      '46000',
+      String(seasonMspCommon),
+      String(Math.round(20 * seasonMspCommon)),
+      String(Math.round(20 * seasonMspCommon)),
       '22-12-2025',
       'PFMS998877',
       'DBT पूर्ण'
@@ -1072,11 +1124,11 @@ const PaddyBilling: React.FC = () => {
       '02003020005678',
       'TK-2502',
       '15-12-2025',
-      'सामान्य (Common)',
+      'ग्रेड-A / अव्वल (Grade-A)',
       '40',
       '16.00',
-      '2300',
-      '36800',
+      String(seasonMspGradeA),
+      String(Math.round(16 * seasonMspGradeA)),
       '0',
       '',
       '',
@@ -1292,13 +1344,16 @@ const PaddyBilling: React.FC = () => {
         });
 
         const tokenNo = idxToken !== -1 ? String(row[idxToken] || '').trim() : '';
+        const varietyStr = idxVariety !== -1 ? String(row[idxVariety] || '').trim() : '';
         const bags = idxBags !== -1 ? Math.round(parseNum(row[idxBags])) : 0;
         const weightQtl = idxWeight !== -1 ? parseNum(row[idxWeight]) : 0;
-        const ratePerQtl = idxRate !== -1 ? parseNum(row[idxRate]) : 2300;
+        const seasonDefaultRate = resolveMspForVariety(varietyStr);
+        const parsedRate = idxRate !== -1 ? parseNum(row[idxRate]) : 0;
+        const ratePerQtl = parsedRate > 0 ? parsedRate : seasonDefaultRate;
         const grossAmount =
           idxGross !== -1 && parseNum(row[idxGross]) > 0
             ? Math.round(parseNum(row[idxGross]))
-            : Math.round(weightQtl * (ratePerQtl || 2300));
+            : Math.round(weightQtl * ratePerQtl);
         let paidAmount = idxPaid !== -1 ? Math.round(parseNum(row[idxPaid])) : 0;
         const rawStatusStr = idxPayStatus !== -1 ? String(row[idxPayStatus] || '').trim().toLowerCase() : '';
         if (paidAmount === 0 && grossAmount > 0 && /paid|पूर्ण|जमा|completed|done/.test(rawStatusStr)) {
@@ -1328,10 +1383,10 @@ const PaddyBilling: React.FC = () => {
             farmerCategory: tribalParsed.farmerCategory,
             tokenNumber: tokenNo || `AUTO-${purchaseDateIso.replace(/-/g, '')}-${r}`,
             purchaseDate: purchaseDateIso,
-            paddyVariety: idxVariety !== -1 ? String(row[idxVariety] || '').trim() || undefined : undefined,
+            paddyVariety: varietyStr || undefined,
             bags,
             weightQtl,
-            ratePerQtl: ratePerQtl || 2300,
+            ratePerQtl,
             grossAmount,
             paidAmount,
             paymentDate: paidAmount > 0 && idxPayDate !== -1 ? parseExcelDateToISO(row[idxPayDate]) : undefined,
@@ -1575,10 +1630,10 @@ const PaddyBilling: React.FC = () => {
               <div>
                 <h2 className="text-sm font-bold text-slate-800 dark:text-white flex items-center gap-2">
                   <Settings2 size={16} className="text-emerald-600" />
-                  हंगाम {selectedSeason === 'ALL' ? defaultSeasonCode : selectedSeason} - कमिशन, हमाली व वाहतूक दर सेटिंग
+                  हंगाम {selectedSeason === 'ALL' ? defaultSeasonCode : selectedSeason} - कमिशन, हमाली, वाहतूक व MSP धान दर सेटिंग
                 </h2>
                 <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                  या दरांनुसार धान खरेदी व Dispatch आकड्यांवरून संस्थेचा उत्पन्न हक्क आपोआप मोजला जातो.
+                  येथे सेव्ह केलेला शासकीय MSP दर टोकन नोंद, Excel Import व खरेदी गणकयंत्रात आपोआप लागू होतो.
                 </p>
               </div>
               {selectedSeason !== 'ALL' && (
@@ -1586,13 +1641,35 @@ const PaddyBilling: React.FC = () => {
                   onClick={() => (editingRates ? setEditingRates(false) : openRateEditor())}
                   className="px-3 py-1.5 rounded-lg text-xs font-bold bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 transition"
                 >
-                  {editingRates ? 'रद्द करा' : 'दर बदला (Edit Rates)'}
+                  {editingRates ? 'रद्द करा' : 'दर बदला (Edit Rates / MSP)'}
                 </button>
               )}
             </div>
 
             {editingRates ? (
-              <form onSubmit={handleSaveRates} className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-6 gap-3 pt-2 border-t dark:border-slate-700">
+              <form onSubmit={handleSaveRates} className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3 pt-2 border-t dark:border-slate-700">
+                <div>
+                  <label className="block text-[11px] font-bold text-amber-700 dark:text-amber-400 mb-1">सामान्य MSP दर (₹/Qtl)</label>
+                  <input
+                    type="number"
+                    step="1"
+                    min="0"
+                    value={rateDraft.mspCommonPerQtl ?? seasonMspCommon}
+                    onChange={e => setRateDraft({ ...rateDraft, mspCommonPerQtl: parseNum(e.target.value) })}
+                    className="w-full p-2 text-sm border border-amber-300 dark:border-amber-700 rounded-lg bg-amber-50 dark:bg-slate-900 dark:text-white font-bold"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-amber-700 dark:text-amber-400 mb-1">ग्रेड-A MSP दर (₹/Qtl)</label>
+                  <input
+                    type="number"
+                    step="1"
+                    min="0"
+                    value={rateDraft.mspGradeAPerQtl ?? seasonMspGradeA}
+                    onChange={e => setRateDraft({ ...rateDraft, mspGradeAPerQtl: parseNum(e.target.value) })}
+                    className="w-full p-2 text-sm border border-amber-300 dark:border-amber-700 rounded-lg bg-amber-50 dark:bg-slate-900 dark:text-white font-bold"
+                  />
+                </div>
                 <div>
                   <label className="block text-[11px] font-bold text-slate-500 mb-1">कमिशन (₹/Qtl)</label>
                   <input
@@ -1654,7 +1731,11 @@ const PaddyBilling: React.FC = () => {
                 </div>
               </form>
             ) : (
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 text-xs">
+                <div className="p-2.5 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 flex justify-between items-center">
+                  <span className="text-amber-800 dark:text-amber-300 font-semibold">MSP दर</span>
+                  <span className="font-bold text-amber-900 dark:text-amber-200">₹{seasonMspCommon} / ₹{seasonMspGradeA}</span>
+                </div>
                 <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border dark:border-slate-700 flex justify-between items-center">
                   <span className="text-slate-500">कमिशन (₹{currentConfig.commissionPerQtl}/Qtl)</span>
                   <span className="font-bold text-slate-800 dark:text-white">₹{entitlementStats.earnedCommission.toLocaleString()}</span>
@@ -1667,7 +1748,7 @@ const PaddyBilling: React.FC = () => {
                   <span className="text-slate-500">वाहतूक (₹{currentConfig.transportPerQtl}/Qtl)</span>
                   <span className="font-bold text-slate-800 dark:text-white">₹{entitlementStats.earnedTransport.toLocaleString()}</span>
                 </div>
-                <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border dark:border-slate-700 flex justify-between items-center">
+                <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border dark:border-slate-700 flex justify-between items-center col-span-2 sm:col-span-1">
                   <span className="text-slate-500">गोदाम/इतर (₹{currentConfig.godownRentPerQtl || 0}/Qtl)</span>
                   <span className="font-bold text-slate-800 dark:text-white">₹{(entitlementStats.earnedGodown + entitlementStats.earnedOther).toLocaleString()}</span>
                 </div>
@@ -2298,7 +2379,25 @@ const PaddyBilling: React.FC = () => {
                 </div>
                 <div>
                   <label className="block text-xs font-bold text-slate-500 mb-1">धान प्रकार</label>
-                  <input type="text" value={tkVariety} onChange={e => setTkVariety(e.target.value)} className="w-full p-2 border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-900 dark:text-white" />
+                  <input
+                    list="paddy-variety-presets"
+                    type="text"
+                    value={tkVariety}
+                    onChange={e => {
+                      const val = e.target.value;
+                      setTkVariety(val);
+                      if (/grade[\s_-]*a|ग्रेड|अव्वल/i.test(val)) {
+                        updateWeightOrRate(tkWeightQtl, String(seasonMspGradeA));
+                      } else if (/सामान्य|common/i.test(val)) {
+                        updateWeightOrRate(tkWeightQtl, String(seasonMspCommon));
+                      }
+                    }}
+                    className="w-full p-2 border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-900 dark:text-white"
+                  />
+                  <datalist id="paddy-variety-presets">
+                    <option value="सामान्य (Common)" />
+                    <option value="ग्रेड-A / अव्वल (Grade-A)" />
+                  </datalist>
                 </div>
               </div>
 
@@ -2363,6 +2462,10 @@ const PaddyBilling: React.FC = () => {
             <div className="p-5 space-y-4 text-sm">
               <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
                 तुम्ही महामंडळाची <b>शेतकरी नोंदणी यादी</b> किंवा <b>खरेदी टोकन व पेमेंट यादी</b> मोजक्या माहितीसहही (किमान <b>FarmerName</b> किंवा <b>MemberNo</b>) Excel अपलोड करू शकता. आधार, बँक खाते, मोबाईल, Farmer ID, सभासद क्र. किंवा नाव+गाव (इंग्रजी/मराठी) नुसार आपोआप लिंक होईल.
+                <br />
+                <span className="text-[11px] font-bold text-amber-700 dark:text-amber-400">
+                  * Excel मध्ये `RatePerQtl` रिकामा असल्यास हंगाम {selectedSeason === 'ALL' ? defaultSeasonCode : selectedSeason} चा MSP दर (सामान्य ₹{seasonMspCommon} / ग्रेड-A ₹{seasonMspGradeA}) लागू होईल.
+                </span>
               </p>
               <div className="space-y-2 bg-slate-50 dark:bg-slate-900 p-3 rounded-xl border dark:border-slate-700">
                 <label className="flex items-start gap-2 text-xs text-slate-700 dark:text-slate-200 cursor-pointer">

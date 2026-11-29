@@ -178,6 +178,8 @@ export interface InventoryAdjustment {
 
 export interface PaddyCommissionConfig {
   season: string;              // Season code (e.g., "25K", "26R")
+  mspCommonPerQtl?: number;    // सामान्य धान MSP दर प्रति क्विंटल (₹)
+  mspGradeAPerQtl?: number;    // ग्रेड-A / अव्वल धान MSP दर प्रति क्विंटल (₹)
   commissionPerQtl: number;    // संस्था कमिशन दर प्रति क्विंटल (₹)
   hamaliMode: 'per_bag' | 'per_qtl';
   hamaliRate: number;          // हमाली/तोलई दर (₹)
@@ -354,6 +356,8 @@ export interface AppSettings {
     defaultCenterName?: string;  // Default procurement center name
     shareHeader?: string;        // Custom title header for WhatsApp share text
     defaultShareMode?: 'cumulative' | 'daily'; // Default text share mode
+    mspCommonPerQtl?: number;    // Default / fallback Common Paddy MSP (₹/Qtl)
+    mspGradeAPerQtl?: number;    // Default / fallback Grade-A Paddy MSP (₹/Qtl)
   };
   geminiApiKey?: string;
   openaiApiKey?: string;

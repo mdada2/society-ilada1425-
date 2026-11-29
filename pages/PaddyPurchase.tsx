@@ -98,6 +98,7 @@ const PaddyPurchase = () => {
         deletePaddyPurchase, paddySeasons, addPaddySeason, setActiveSeason,
         getActiveSeason, getPurchasesBySeason, getSuggestedSeason,
         paddyTokens, members,
+        paddyCommissionConfigs, upsertPaddyCommissionConfig,
         settings, updateSettings
     } = useApp();
 
@@ -105,6 +106,7 @@ const PaddyPurchase = () => {
     const [showSettings, setShowSettings] = useState(false);
     const [showCalculator, setShowCalculator] = useState(false);
     const [showSeasonModal, setShowSeasonModal] = useState(false);
+    const [showMspModal, setShowMspModal] = useState(false);
     const [seasonFilter, setSeasonFilter] = useState<string>('all');
 
     // Search & Date Filter State for Recent Records
@@ -144,6 +146,8 @@ const PaddyPurchase = () => {
     const [tempDefaultCenter, setTempDefaultCenter] = useState<string>('ईळदा');
     const [tempShareHeader, setTempShareHeader] = useState<string>('_*Online खरेदी*_');
     const [tempDefaultShareMode, setTempDefaultShareMode] = useState<'cumulative' | 'daily'>('cumulative');
+    const [tempMspCommon, setTempMspCommon] = useState<number | ''>(2300);
+    const [tempMspGradeA, setTempMspGradeA] = useState<number | ''>(2320);
 
     // Edit Mode & Text Edit States
     const [editingId, setEditingId] = useState<string | null>(null);
@@ -161,6 +165,10 @@ const PaddyPurchase = () => {
     const [newSeasonYear, setNewSeasonYear] = useState(new Date().getFullYear().toString());
     const [newSeasonStartDate, setNewSeasonStartDate] = useState('');
     const [newSeasonEndDate, setNewSeasonEndDate] = useState('');
+    const [newSeasonMspCommon, setNewSeasonMspCommon] = useState<string>('2300');
+    const [newSeasonMspGradeA, setNewSeasonMspGradeA] = useState<string>('2320');
+    const [newSeasonActivate, setNewSeasonActivate] = useState<boolean>(true);
+    const [seasonModalSuggestedHint, setSeasonModalSuggestedHint] = useState<string>('');
 
     useEffect(() => {
         const year = parseInt(newSeasonYear);
@@ -177,6 +185,19 @@ const PaddyPurchase = () => {
     const activeSeason = getActiveSeason();
     const currentSeasonCode = activeSeason?.code || '';
     const suggestedSeason = !activeSeason ? getSuggestedSeason() : null;
+
+    const activeSeasonConfig = useMemo(
+        () => paddyCommissionConfigs.find(c => c.season === currentSeasonCode),
+        [paddyCommissionConfigs, currentSeasonCode]
+    );
+    const currentMspCommon =
+        activeSeasonConfig?.mspCommonPerQtl || settings.paddySettings?.mspCommonPerQtl || 2300;
+    const currentMspGradeA =
+        activeSeasonConfig?.mspGradeAPerQtl || settings.paddySettings?.mspGradeAPerQtl || (currentMspCommon + 20);
+
+    useEffect(() => {
+        setCalcPrice(String(currentMspCommon));
+    }, [currentMspCommon]);
 
     // Form State (using number | '' so zero is hidden / easily clearable)
     const [date, setDate] = useState(format(new Date(), 'yyyy-MM-dd'));
@@ -435,10 +456,32 @@ const PaddyPurchase = () => {
         setTempDefaultCenter(defaultCenterName);
         setTempShareHeader(shareHeader);
         setTempDefaultShareMode(defaultShareMode);
+        setTempMspCommon(currentMspCommon);
+        setTempMspGradeA(currentMspGradeA);
         setIsEditingCapacities(true);
     };
 
+    const saveSeasonMspConfig = (seasonCode: string, commonRate: number, gradeARate: number) => {
+        if (!seasonCode) return;
+        const existingCfg =
+            paddyCommissionConfigs.find(c => c.season === seasonCode) || paddyCommissionConfigs[0];
+        upsertPaddyCommissionConfig({
+            season: seasonCode,
+            mspCommonPerQtl: commonRate,
+            mspGradeAPerQtl: gradeARate,
+            commissionPerQtl: existingCfg?.commissionPerQtl ?? 31,
+            hamaliMode: existingCfg?.hamaliMode ?? 'per_bag',
+            hamaliRate: existingCfg?.hamaliRate ?? 8,
+            transportPerQtl: existingCfg?.transportPerQtl ?? 0,
+            godownRentPerQtl: existingCfg?.godownRentPerQtl ?? 0,
+            otherPerQtl: existingCfg?.otherPerQtl ?? 0,
+            updatedAt: Date.now()
+        });
+    };
+
     const handleSaveCapacities = () => {
+        const nextMspCommon = Number(tempMspCommon) > 0 ? Math.round(Number(tempMspCommon)) : currentMspCommon;
+        const nextMspGradeA = Number(tempMspGradeA) > 0 ? Math.round(Number(tempMspGradeA)) : (nextMspCommon + 20);
         updateSettings({
             paddySettings: {
                 ...settings.paddySettings,
@@ -447,13 +490,46 @@ const PaddyPurchase = () => {
                 bagWeightQtl: Number(tempBagWeight) > 0 ? Number(tempBagWeight) : 0.40,
                 defaultCenterName: tempDefaultCenter.trim() || 'ईळदा',
                 shareHeader: tempShareHeader.trim() || '_*Online खरेदी*_',
-                defaultShareMode: tempDefaultShareMode
+                defaultShareMode: tempDefaultShareMode,
+                mspCommonPerQtl: nextMspCommon,
+                mspGradeAPerQtl: nextMspGradeA
             }
         });
+        if (currentSeasonCode) {
+            saveSeasonMspConfig(currentSeasonCode, nextMspCommon, nextMspGradeA);
+        }
+        setCalcPrice(String(nextMspCommon));
         if (!editingId && tempDefaultCenter.trim()) {
             setCenterName(tempDefaultCenter.trim());
         }
         setIsEditingCapacities(false);
+    };
+
+    const openMspQuickModal = () => {
+        setTempMspCommon(currentMspCommon);
+        setTempMspGradeA(currentMspGradeA);
+        setShowMspModal(true);
+    };
+
+    const handleSaveQuickMsp = (e: React.FormEvent) => {
+        e.preventDefault();
+        const nextCommon = Number(tempMspCommon) > 0 ? Math.round(Number(tempMspCommon)) : 2300;
+        const nextGradeA = Number(tempMspGradeA) > 0 ? Math.round(Number(tempMspGradeA)) : (nextCommon + 20);
+        const targetCode = currentSeasonCode || suggestedSeason?.code || '';
+        if (targetCode) {
+            saveSeasonMspConfig(targetCode, nextCommon, nextGradeA);
+        }
+        updateSettings({
+            paddySettings: {
+                ...settings.paddySettings,
+                godownCapacity: settings.paddySettings?.godownCapacity || 10000,
+                shedCapacity: settings.paddySettings?.shedCapacity || 5000,
+                mspCommonPerQtl: nextCommon,
+                mspGradeAPerQtl: nextGradeA
+            }
+        });
+        setCalcPrice(String(nextCommon));
+        setShowMspModal(false);
     };
 
     // Calculate stocks excluding current editing record
@@ -664,6 +740,29 @@ const PaddyPurchase = () => {
         alert("नोंद यशस्वीरित्या सेव्ह झाली! (Record Saved Successfully)");
     };
 
+    const openNewSeasonModal = () => {
+        setSeasonModalSuggestedHint('');
+        setNewSeasonType('kharif');
+        setNewSeasonYear(new Date().getFullYear().toString());
+        setNewSeasonMspCommon(String(currentMspCommon));
+        setNewSeasonMspGradeA(String(currentMspGradeA));
+        setNewSeasonActivate(true);
+        setShowSeasonModal(true);
+    };
+
+    const handleQuickCreateSeason = () => {
+        if (!suggestedSeason) return;
+        setSeasonModalSuggestedHint(`सुचवलेला हंगाम ${suggestedSeason.code} (${suggestedSeason.name}) सुरू करण्यासाठी खाली यंदाचा MSP धान दर तपासा:`);
+        setNewSeasonType(suggestedSeason.type);
+        setNewSeasonYear(suggestedSeason.startDate.slice(0, 4));
+        setNewSeasonStartDate(suggestedSeason.startDate);
+        setNewSeasonEndDate(suggestedSeason.endDate);
+        setNewSeasonMspCommon(String(currentMspCommon));
+        setNewSeasonMspGradeA(String(currentMspGradeA));
+        setNewSeasonActivate(true);
+        setShowSeasonModal(true);
+    };
+
     const handleCreateSeason = () => {
         const year = parseInt(newSeasonYear);
         if (isNaN(year)) {
@@ -681,34 +780,37 @@ const PaddyPurchase = () => {
             return;
         }
 
+        const shouldActivate = paddySeasons.length === 0 || newSeasonActivate;
+        const mspCommon = Math.max(0, Math.round(Number(newSeasonMspCommon) || 0)) || 2300;
+        const mspGradeA = Math.max(0, Math.round(Number(newSeasonMspGradeA) || 0)) || (mspCommon + 20);
+
         const newSeason: PaddySeason = {
             id: Date.now().toString(),
             code, name,
             type: newSeasonType,
             startDate: newSeasonStartDate,
             endDate: newSeasonEndDate,
-            isActive: paddySeasons.length === 0,
+            isActive: shouldActivate,
             createdAt: Date.now()
         };
 
         addPaddySeason(newSeason);
+        saveSeasonMspConfig(code, mspCommon, mspGradeA);
+        if (shouldActivate) {
+            updateSettings({
+                paddySettings: {
+                    ...settings.paddySettings,
+                    godownCapacity: settings.paddySettings?.godownCapacity || 10000,
+                    shedCapacity: settings.paddySettings?.shedCapacity || 5000,
+                    currentSeason: code,
+                    mspCommonPerQtl: mspCommon,
+                    mspGradeAPerQtl: mspGradeA
+                }
+            });
+            setCalcPrice(String(mspCommon));
+        }
         setShowSeasonModal(false);
-        alert(`हंगाम "${code}" यशस्वीरित्या तयार झाला!`);
-    };
-
-    const handleQuickCreateSeason = () => {
-        if (!suggestedSeason) return;
-        addPaddySeason({
-            id: Date.now().toString(),
-            code: suggestedSeason.code,
-            name: suggestedSeason.name,
-            type: suggestedSeason.type,
-            startDate: suggestedSeason.startDate,
-            endDate: suggestedSeason.endDate,
-            isActive: true,
-            createdAt: Date.now()
-        });
-        alert(`हंगाम "${suggestedSeason.code}" यशस्वीरित्या तयार झाला!`);
+        alert(`हंगाम "${code}" (MSP: सामान्य ₹${mspCommon} / ग्रेड-A ₹${mspGradeA}) यशस्वीरित्या तयार झाला!`);
     };
 
     // Filtered & Sorted Purchases
@@ -877,6 +979,8 @@ const PaddyPurchase = () => {
                                 setTempDefaultCenter(defaultCenterName);
                                 setTempShareHeader(shareHeader);
                                 setTempDefaultShareMode(defaultShareMode);
+                                setTempMspCommon(currentMspCommon);
+                                setTempMspGradeA(currentMspGradeA);
                             }
                             setShowSettings(!showSettings);
                             setShowCalculator(false);
@@ -897,16 +1001,24 @@ const PaddyPurchase = () => {
                         <span className="text-sm font-bold text-slate-700 dark:text-slate-300">हंगाम (Season):</span>
 
                         {activeSeason ? (
-                            <div className="flex items-center gap-2">
+                            <div className="flex flex-wrap items-center gap-2">
                                 <span className="px-3 py-1 bg-emerald-600 text-white rounded-full text-sm font-bold shadow-md">
                                     {activeSeason.code}
                                 </span>
                                 <span className="text-xs text-slate-600 dark:text-slate-400">
                                     {activeSeason.name}
                                 </span>
+                                <button
+                                    type="button"
+                                    onClick={openMspQuickModal}
+                                    className="px-2.5 py-1 bg-amber-100 hover:bg-amber-200 dark:bg-amber-900/40 dark:hover:bg-amber-900/60 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-700 rounded-full text-[11px] font-bold flex items-center gap-1 transition"
+                                    title="या हंगामाचा शासकीय MSP धान दर बदला"
+                                >
+                                    MSP: ₹{currentMspCommon} / ₹{currentMspGradeA} <Edit size={11} />
+                                </button>
                             </div>
                         ) : suggestedSeason ? (
-                            <div className="flex items-center gap-2">
+                            <div className="flex flex-wrap items-center gap-2">
                                 <span className="px-3 py-1 bg-amber-500 text-white rounded-full text-sm font-bold shadow-md animate-pulse">
                                     {suggestedSeason.code}
                                 </span>
@@ -915,7 +1027,7 @@ const PaddyPurchase = () => {
                                     className="px-3 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold transition shadow-sm"
                                 >
                                     <Plus size={14} className="inline mr-1" />
-                                    हंगाम सुरू करा
+                                    हंगाम सुरू करा (MSP सेट करा)
                                 </button>
                             </div>
                         ) : (
@@ -940,7 +1052,7 @@ const PaddyPurchase = () => {
                             </select>
                         )}
                         <button
-                            onClick={() => setShowSeasonModal(true)}
+                            onClick={openNewSeasonModal}
                             className="px-3 py-1 bg-slate-800 dark:bg-emerald-600 hover:bg-slate-700 dark:hover:bg-emerald-700 text-white rounded-lg text-sm font-bold transition shadow-sm flex items-center gap-1"
                         >
                             <Plus size={16} />
@@ -1003,10 +1115,73 @@ const PaddyPurchase = () => {
                 </div>
             </div>
 
+            {/* QUICK MSP RATE EDIT MODAL */}
+            {showMspModal && (
+                <div className="fixed inset-0 bg-black/50 backdrop-blur-sm flex items-center justify-center z-50 p-4">
+                    <div className="bg-white dark:bg-slate-800 rounded-2xl shadow-2xl max-w-md w-full p-5 border dark:border-slate-700">
+                        <div className="flex justify-between items-center mb-3">
+                            <h3 className="text-lg font-bold text-slate-800 dark:text-white flex items-center gap-2">
+                                <Calendar className="text-amber-600" size={20} />
+                                हंगाम {currentSeasonCode || suggestedSeason?.code} — MSP धान दर सेटिंग
+                            </h3>
+                            <button onClick={() => setShowMspModal(false)} className="text-slate-400 hover:text-red-500 transition">
+                                <X size={22} />
+                            </button>
+                        </div>
+                        <form onSubmit={handleSaveQuickMsp} className="space-y-4">
+                            <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                                दरवर्षी बदलणारा शासकीय धान दर येथे सेव्ह करा. हा दर खरेदी गणकयंत्र, टोकन नोंद व Excel Import मध्ये आपोआप वापरला जाईल.
+                            </p>
+                            <div className="grid grid-cols-2 gap-3">
+                                <div>
+                                    <label className="block text-xs font-bold text-amber-700 dark:text-amber-400 mb-1">सामान्य धान MSP (₹/Qtl)</label>
+                                    <input
+                                        type="number"
+                                        min="0"
+                                        required
+                                        value={tempMspCommon === '' ? '' : tempMspCommon}
+                                        onChange={e => setTempMspCommon(e.target.value === '' ? '' : Number(e.target.value))}
+                                        onFocus={e => e.target.select()}
+                                        className="w-full p-2.5 border border-amber-400 dark:border-amber-700 rounded-lg bg-amber-50 dark:bg-slate-900 text-slate-900 dark:text-white font-bold text-lg outline-none focus:ring-2 focus:ring-amber-500"
+                                    />
+                                </div>
+                                <div>
+                                    <label className="block text-xs font-bold text-amber-700 dark:text-amber-400 mb-1">ग्रेड-A / अव्वल (₹/Qtl)</label>
+                                    <input
+                                        type="number"
+                                        min="0"
+                                        required
+                                        value={tempMspGradeA === '' ? '' : tempMspGradeA}
+                                        onChange={e => setTempMspGradeA(e.target.value === '' ? '' : Number(e.target.value))}
+                                        onFocus={e => e.target.select()}
+                                        className="w-full p-2.5 border border-amber-400 dark:border-amber-700 rounded-lg bg-amber-50 dark:bg-slate-900 text-slate-900 dark:text-white font-bold text-lg outline-none focus:ring-2 focus:ring-amber-500"
+                                    />
+                                </div>
+                            </div>
+                            <div className="flex gap-3 pt-2">
+                                <button
+                                    type="button"
+                                    onClick={() => setShowMspModal(false)}
+                                    className="flex-1 px-4 py-2.5 border dark:border-slate-600 rounded-lg font-bold text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 transition"
+                                >
+                                    रद्द करा
+                                </button>
+                                <button
+                                    type="submit"
+                                    className="flex-1 px-4 py-2.5 bg-amber-600 hover:bg-amber-700 text-white rounded-lg font-bold transition shadow-md"
+                                >
+                                    MSP दर जतन करा
+                                </button>
+                            </div>
+                        </form>
+                    </div>
+                </div>
+            )}
+
             {/* SEASON CREATION MODAL */}
             {showSeasonModal && (
                 <div className="fixed inset-0 bg-black/50 backdrop-blur-sm flex items-center justify-center z-50 p-4">
-                    <div className="bg-white dark:bg-slate-800 rounded-2xl shadow-2xl max-w-md w-full p-5 border dark:border-slate-700">
+                    <div className="bg-white dark:bg-slate-800 rounded-2xl shadow-2xl max-w-md w-full p-5 border dark:border-slate-700 max-h-[92vh] overflow-y-auto">
                         <div className="flex justify-between items-center mb-3">
                             <h3 className="text-xl font-bold text-slate-800 dark:text-white flex items-center gap-2">
                                 <Calendar className="text-emerald-600" />
@@ -1017,17 +1192,25 @@ const PaddyPurchase = () => {
                             </button>
                         </div>
 
-                        <div className="space-y-4">
+                        {seasonModalSuggestedHint && (
+                            <div className="mb-3 p-2.5 rounded-lg bg-amber-50 dark:bg-amber-900/30 border border-amber-300 dark:border-amber-700 text-xs font-bold text-amber-800 dark:text-amber-300">
+                                {seasonModalSuggestedHint}
+                            </div>
+                        )}
+
+                        <div className="space-y-3.5">
                             <div>
                                 <label className="block text-sm font-bold text-slate-700 dark:text-slate-300 mb-2">हंगाम प्रकार (Season Type)</label>
                                 <div className="grid grid-cols-2 gap-3">
                                     <button
+                                        type="button"
                                         onClick={() => setNewSeasonType('kharif')}
                                         className={`p-3 rounded-lg border-2 font-bold transition ${newSeasonType === 'kharif' ? 'border-emerald-600 bg-emerald-50 dark:bg-emerald-900/30 text-emerald-700 dark:text-emerald-400' : 'border-slate-300 dark:border-slate-600 hover:border-emerald-400'}`}
                                     >
                                         खरीप (Kharif)
                                     </button>
                                     <button
+                                        type="button"
                                         onClick={() => setNewSeasonType('rabi')}
                                         className={`p-3 rounded-lg border-2 font-bold transition ${newSeasonType === 'rabi' ? 'border-emerald-600 bg-emerald-50 dark:bg-emerald-900/30 text-emerald-700 dark:text-emerald-400' : 'border-slate-300 dark:border-slate-600 hover:border-emerald-400'}`}
                                     >
@@ -1037,20 +1220,20 @@ const PaddyPurchase = () => {
                             </div>
 
                             <div>
-                                <label className="block text-sm font-bold text-slate-700 dark:text-slate-300 mb-2">वर्ष (Year)</label>
+                                <label className="block text-sm font-bold text-slate-700 dark:text-slate-300 mb-1.5">वर्ष (Year)</label>
                                 <input
                                     type="number"
                                     value={newSeasonYear}
                                     onChange={(e) => setNewSeasonYear(e.target.value)}
                                     onFocus={(e) => e.target.select()}
-                                    className="w-full p-3 border dark:border-slate-600 rounded-lg bg-white dark:bg-slate-900 text-slate-900 dark:text-white font-bold focus:ring-2 focus:ring-emerald-500 outline-none"
+                                    className="w-full p-2.5 border dark:border-slate-600 rounded-lg bg-white dark:bg-slate-900 text-slate-900 dark:text-white font-bold focus:ring-2 focus:ring-emerald-500 outline-none"
                                     placeholder="2025"
                                 />
                             </div>
 
                             <div className="grid grid-cols-2 gap-3">
                                 <div>
-                                    <label className="block text-sm font-bold text-slate-700 dark:text-slate-300 mb-2">सुरुवात (Start)</label>
+                                    <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">सुरुवात (Start)</label>
                                     <input
                                         type="date"
                                         value={newSeasonStartDate}
@@ -1059,7 +1242,7 @@ const PaddyPurchase = () => {
                                     />
                                 </div>
                                 <div>
-                                    <label className="block text-sm font-bold text-slate-700 dark:text-slate-300 mb-2">समाप्ती (End)</label>
+                                    <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">समाप्ती (End)</label>
                                     <input
                                         type="date"
                                         value={newSeasonEndDate}
@@ -1069,20 +1252,70 @@ const PaddyPurchase = () => {
                                 </div>
                             </div>
 
+                            {/* Season-wise MSP Rate Setup */}
+                            <div className="p-3 bg-amber-50 dark:bg-amber-950/30 rounded-xl border border-amber-200 dark:border-amber-800 space-y-2">
+                                <div className="text-xs font-bold text-amber-800 dark:text-amber-300">
+                                    यंदाचा शासकीय MSP धान दर (₹ / क्विंटल)
+                                </div>
+                                <div className="grid grid-cols-2 gap-3">
+                                    <div>
+                                        <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">सामान्य (Common)</label>
+                                        <input
+                                            type="number"
+                                            min="0"
+                                            value={newSeasonMspCommon}
+                                            onChange={(e) => setNewSeasonMspCommon(e.target.value)}
+                                            onFocus={(e) => e.target.select()}
+                                            placeholder="2300"
+                                            className="w-full p-2 border border-amber-400 dark:border-amber-700 rounded-lg bg-white dark:bg-slate-900 text-slate-900 dark:text-white font-bold outline-none focus:ring-2 focus:ring-amber-500"
+                                        />
+                                    </div>
+                                    <div>
+                                        <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">ग्रेड-A / अव्वल</label>
+                                        <input
+                                            type="number"
+                                            min="0"
+                                            value={newSeasonMspGradeA}
+                                            onChange={(e) => setNewSeasonMspGradeA(e.target.value)}
+                                            onFocus={(e) => e.target.select()}
+                                            placeholder="2320"
+                                            className="w-full p-2 border border-amber-400 dark:border-amber-700 rounded-lg bg-white dark:bg-slate-900 text-slate-900 dark:text-white font-bold outline-none focus:ring-2 focus:ring-amber-500"
+                                        />
+                                    </div>
+                                </div>
+                                <p className="text-[10px] text-amber-700 dark:text-amber-400">
+                                    * हा दर गणकयंत्र, टोकन नोंद व दर नसलेल्या Excel Import मध्ये आपोआप लागू राहील.
+                                </p>
+                            </div>
+
+                            {paddySeasons.length > 0 && (
+                                <label className="flex items-center gap-2 text-xs font-bold text-slate-700 dark:text-slate-300 cursor-pointer">
+                                    <input
+                                        type="checkbox"
+                                        checked={newSeasonActivate}
+                                        onChange={e => setNewSeasonActivate(e.target.checked)}
+                                        className="accent-emerald-600"
+                                    />
+                                    हा नवीन हंगाम लगेच सक्रिय (Active) करा
+                                </label>
+                            )}
+
                             <div className="bg-emerald-50 dark:bg-emerald-900/20 p-3 rounded-lg border border-emerald-200 dark:border-emerald-800">
                                 <p className="text-sm text-emerald-800 dark:text-emerald-300 font-bold">
                                     हंगाम कोड: <span className="text-lg">{newSeasonType === 'kharif' ? `${newSeasonYear.slice(-2)}K` : `${newSeasonYear.slice(-2)}R`}</span>
                                 </p>
                             </div>
 
-                            <div className="flex gap-3 pt-2">
+                            <div className="flex gap-3 pt-1">
                                 <button
+                                    type="button"
                                     onClick={() => setShowSeasonModal(false)}
                                     className="flex-1 px-4 py-3 border dark:border-slate-600 rounded-lg font-bold text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 transition"
                                 >
                                     रद्द करा
                                 </button>
                                 <button
+                                    type="button"
                                     onClick={handleCreateSeason}
                                     className="flex-1 px-4 py-3 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-bold transition shadow-md"
                                 >
@@ -1129,7 +1362,25 @@ const PaddyPurchase = () => {
                                 />
                             </div>
                             <div>
-                                <label className="block text-[11px] font-bold text-slate-500 uppercase mb-1 ml-1">भाव / रक्कम दर (Price per Qtl)</label>
+                                <div className="flex flex-wrap items-center justify-between gap-1 mb-1 ml-1">
+                                    <label className="block text-[11px] font-bold text-slate-500 uppercase">भाव / रक्कम दर (Price per Qtl)</label>
+                                    <div className="flex items-center gap-1">
+                                        <button
+                                            type="button"
+                                            onClick={() => setCalcPrice(String(currentMspCommon))}
+                                            className={`px-1.5 py-0.5 rounded text-[10px] font-bold transition ${calcPrice === String(currentMspCommon) ? 'bg-blue-600 text-white' : 'bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300'}`}
+                                        >
+                                            सामान्य ₹{currentMspCommon}
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={() => setCalcPrice(String(currentMspGradeA))}
+                                            className={`px-1.5 py-0.5 rounded text-[10px] font-bold transition ${calcPrice === String(currentMspGradeA) ? 'bg-blue-600 text-white' : 'bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300'}`}
+                                        >
+                                            ग्रेड-A ₹{currentMspGradeA}
+                                        </button>
+                                    </div>
+                                </div>
                                 <div className="relative">
                                     <span className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 font-bold">₹</span>
                                     <input
@@ -1297,6 +1548,45 @@ const PaddyPurchase = () => {
                                     </div>
                                 )}
                             </div>
+                        </div>
+
+                        {/* Season MSP Rate Setting */}
+                        <div className="p-4 bg-amber-50 dark:bg-amber-900/10 rounded-xl border border-amber-200 dark:border-amber-800 md:col-span-2">
+                            <label className="block text-sm font-bold text-amber-800 dark:text-amber-300 mb-2">
+                                हंगाम {currentSeasonCode || 'सक्रिय'} — शासकीय धान MSP दर (₹ / Qtl)
+                            </label>
+                            {isEditingCapacities ? (
+                                <div className="grid grid-cols-2 gap-3">
+                                    <div>
+                                        <span className="block text-[11px] font-bold text-slate-500 mb-1">सामान्य (Common) ₹/Qtl</span>
+                                        <input
+                                            type="number"
+                                            min="0"
+                                            value={tempMspCommon === '' ? '' : tempMspCommon}
+                                            onChange={(e) => setTempMspCommon(e.target.value === '' ? '' : Number(e.target.value))}
+                                            onFocus={(e) => e.target.select()}
+                                            className="w-full p-2 border border-amber-500 rounded-lg bg-white dark:bg-slate-900 text-slate-900 dark:text-white font-bold"
+                                        />
+                                    </div>
+                                    <div>
+                                        <span className="block text-[11px] font-bold text-slate-500 mb-1">ग्रेड-A / अव्वल ₹/Qtl</span>
+                                        <input
+                                            type="number"
+                                            min="0"
+                                            value={tempMspGradeA === '' ? '' : tempMspGradeA}
+                                            onChange={(e) => setTempMspGradeA(e.target.value === '' ? '' : Number(e.target.value))}
+                                            onFocus={(e) => e.target.select()}
+                                            className="w-full p-2 border border-amber-500 rounded-lg bg-white dark:bg-slate-900 text-slate-900 dark:text-white font-bold"
+                                        />
+                                    </div>
+                                </div>
+                            ) : (
+                                <div className="flex flex-wrap items-center gap-4 text-sm font-bold text-slate-700 dark:text-slate-200">
+                                    <span>सामान्य: <span className="text-amber-700 dark:text-amber-300">₹{currentMspCommon}/Qtl</span></span>
+                                    <span>ग्रेड-A: <span className="text-amber-700 dark:text-amber-300">₹{currentMspGradeA}/Qtl</span></span>
+                                    <span className="text-[11px] font-normal text-slate-500">(टोकन नोंद, Excel Import व गणकयंत्रात आपोआप लागू)</span>
+                                </div>
+                            )}
                         </div>
                     </div>
 
