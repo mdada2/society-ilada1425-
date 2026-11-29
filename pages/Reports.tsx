@@ -15,7 +15,8 @@ import {
   Download,
   Info,
   MessageSquare,
-  Upload
+  Upload,
+  FileSpreadsheet
 } from 'lucide-react';
 import ReportTable, { Column } from '../components/ReportTable';
 import { useApp } from '../context/AppContext';
@@ -28,6 +29,16 @@ import { App as CapacitorApp } from '@capacitor/app';
 import { Capacitor } from '@capacitor/core';
 import { Share } from '@capacitor/share';
 import { calculateLoanInterest } from '../utils/loanCalculator';
+import {
+  saveWorkbookBlob,
+  buildGenericStyledSheet,
+  computeDemandRegisterData,
+  buildDemandDetailedSheet,
+  buildDemandSummarySheet,
+  computeDeshmukhIncentiveData,
+  buildDeshmukhDetailedSheet,
+  buildDeshmukhSummarySheet
+} from '../utils/reportExcelBuilders';
 
 // --- Real Data Integration helpers ---
 // Mock schemes data (as schemes are not yet in AppContext)
@@ -101,7 +112,11 @@ const REPORT_CATEGORIES: ReportCategory[] = [
 ];
 
 const Reports = () => {
-  const { members, transactions, deleteTransaction, settings, updateMembers, setTransactions, societyBanks, setSocietyBanks } = useApp();
+  const {
+    members, transactions, deleteTransaction, settings, updateMembers, setTransactions,
+    societyBanks, setSocietyBanks, paddyPurchases, dispatches, inventoryAdjustments,
+    paddySeasons, updatePaddySeason
+  } = useApp();
   const { showConfirm } = useDialog();
   const navigate = useNavigate();
   const { categoryId, subTab } = useParams<{ categoryId: CategoryId; subTab: string }>();
@@ -469,6 +484,13 @@ const Reports = () => {
       };
     });
 
+  const filterDemandRows = (rows: any[]) => rows.filter(d => {
+    if (demandFilter === 'current_new') return d.overdueYears === 'चालु' && d.isCurrentFY;
+    if (demandFilter === 'current_old') return d.overdueYears === 'चालु' && !d.isCurrentFY;
+    if (demandFilter === 'overdue') return d.overdueYears !== 'चालु';
+    return true;
+  });
+
 
   // Membership
   const memberReportData = members.map(m => ({
@@ -774,8 +796,6 @@ const Reports = () => {
   };
 
   const renderInventory = () => {
-    const { paddyPurchases, dispatches, inventoryAdjustments, paddySeasons, updatePaddySeason } = useApp();
-
     if (activeSubTab === 'Paddy Stock') {
       const totalPurchaseBags = paddyPurchases.reduce((acc, curr) => acc + (Number(curr.godownBags) || 0) + (Number(curr.shedBags) || 0) + (Number(curr.openBags) || 0), 0);
       const totalPurchaseWeight = paddyPurchases.reduce((acc, curr) => acc + (Number(curr.godownWeight) || 0) + (Number(curr.shedWeight) || 0) + (Number(curr.openWeight) || 0), 0);
@@ -3382,123 +3402,19 @@ const Reports = () => {
     }
 
     if (activeSubTab === 'Demand Register') {
-      const demandDtObj = new Date(demandDate);
-      const targetYear = demandDtObj.getMonth() < 3 ? demandDtObj.getFullYear() - 1 : demandDtObj.getFullYear();
+      const {
+        targetYear,
+        demandData,
+        largeStats,
+        smallStats,
+        totalStats1,
+        adivasiStats,
+        nonAdivasiStats,
+        stTotalInterest,
+        mtTotalInterest
+      } = computeDemandRegisterData(members, transactions, settings, demandDate);
 
-      // Gather demand data for all members as of demandDate
-      const demandData = members.map((m) => {
-        // Find most recent loan disbursement transaction before or equal to demandDate
-        const loanTx = transactions
-          .filter(t => t.memberId === m.id && t.type === 'Debit' && t.accountType === 'Loan' && t.date <= demandDate)
-          .sort((a, b) => b.date.localeCompare(a.date))[0];
-
-        let principal = 0;
-        let loanDateStr = '';
-        let loanType = m.loanType || 'Short Term';
-
-        if (loanTx) {
-          principal = loanTx.amount;
-          loanDateStr = loanTx.date;
-          if (loanTx.loanType) loanType = loanTx.loanType;
-        } else if (m.loanPrincipal > 0) {
-          // Fallback to imported legacy loan principal
-          principal = m.loanPrincipal;
-          loanDateStr = m.originalLoanDate || '2025-04-01';
-        } else {
-          return null; // No active loan at all
-        }
-
-        // Calculate repayments after loan date and up to demandDate
-        const repayments = transactions.filter(t => 
-          t.memberId === m.id && 
-          t.type === 'Credit' && 
-          t.accountType === 'Loan' && 
-          t.date >= loanDateStr && 
-          t.date <= demandDate
-        );
-        const totalRepaid = repayments.reduce((sum, r) => sum + r.amount, 0);
-        const remainingPrincipal = Math.max(0, principal - totalRepaid);
-
-        if (remainingPrincipal <= 0) return null; // fully repaid as of demandDate
-
-        // Determine if loan is current or overdue
-        const loanYear = new Date(loanDateStr).getFullYear();
-        const isShortTerm = loanType === 'Short Term';
-        const isCurrent = isShortTerm ? (loanYear >= targetYear - 1) : (loanYear >= targetYear - 2);
-
-        let overdueYearsLabel = 'चालु';
-        if (!isCurrent) {
-          const yearsDiff = targetYear - loanYear - (isShortTerm ? 1 : 2);
-          overdueYearsLabel = String(Math.max(1, yearsDiff));
-        }
-
-        // Accrued interest up to demandDate using 6% first FY + 12% subsequent FYs + Damdupat Cap
-        // चालू आर्थिक वर्षातील (current FY) नवीन नियमित कर्जावर व्याज आकारू नका (व्याज = ०)
-        const isCurrentFYLoan = new Date(loanDateStr) >= new Date(`${targetYear}-04-01`);
-        let calculatedInterest = 0;
-        if (!isCurrentFYLoan) {
-          const { interest: accInt } = calculateLoanInterest(
-            remainingPrincipal,
-            loanDateStr,
-            demandDate,
-            settings.financialYearStart,
-            settings.financialYearEnd,
-            false, // Show accrued interest in Demand Register
-            loanDateStr,
-            settings.firstYearInterestRate || 6,
-            settings.subsequentYearInterestRate || 12,
-            0
-          );
-          calculatedInterest = Math.min(accInt, remainingPrincipal);
-        }
-
-        // Map into columns
-        const isSt = isShortTerm;
-        const stOverduePrin = isSt && !isCurrent ? remainingPrincipal : 0;
-        const stCurrentPrin = isSt && isCurrent ? remainingPrincipal : 0;
-        const stOverdueInt = isSt ? calculatedInterest : 0;
-
-        const mtOverduePrin = !isSt && !isCurrent ? remainingPrincipal : 0;
-        const mtCurrentPrin = !isSt && isCurrent ? remainingPrincipal : 0;
-        const mtOverdueInt = !isSt ? calculatedInterest : 0;
-
-        const totalDemand = stOverduePrin + stCurrentPrin + stOverdueInt + mtOverduePrin + mtCurrentPrin + mtOverdueInt;
-
-        // Repayment details for display
-        let lastRepayDate = '-';
-        if (repayments.length > 0) {
-          const sorted = [...repayments].sort((a,b) => b.date.localeCompare(a.date));
-          lastRepayDate = sorted[0].date;
-        }
-
-        return {
-          id: m.id,
-          memberNo: m.memberNo,
-          name: m.name,
-          village: m.village,
-          ledgerPageNo: m.ledgerPageNo || '',
-          overdueYears: overdueYearsLabel,
-          loanType: isSt ? 'कि.क्रे.' : 'म.मु.',
-          loanDate: loanDateStr,
-          principal: remainingPrincipal, // sum key is 'principal'
-          stOverduePrin,
-          stCurrentPrin,
-          stOverdueInt,
-          mtOverduePrin,
-          mtCurrentPrin,
-          mtOverdueInt,
-          totalDemand,
-          isCurrentFY: isCurrentFYLoan,
-          remarks: lastRepayDate !== '-' ? `मागील भरणा: ${lastRepayDate.split('-').reverse().join('-')}` : '-'
-        };
-      }).filter((item): item is NonNullable<typeof item> => item !== null);
-
-      const filteredDemandData = demandData.filter(d => {
-        if (demandFilter === 'current_new') return d.overdueYears === 'चालु' && d.isCurrentFY;
-        if (demandFilter === 'current_old') return d.overdueYears === 'चालु' && !d.isCurrentFY;
-        if (demandFilter === 'overdue') return d.overdueYears !== 'चालु';
-        return true;
-      });
+      const filteredDemandData = filterDemandRows(demandData);
 
       const demandColumns = [
         { header: 'अ. क्र.', accessorKey: 'memberNo', width: '60px' },
@@ -3507,10 +3423,7 @@ const Reports = () => {
           render: (item: any) => <span onClick={(e) => { e.stopPropagation(); handleMemberClick(item.id); }}>{item.name}</span>
         },
         { header: 'गाव', accessorKey: 'village' },
-        { header: 'खाते पान क्र.', accessorKey: 'ledgerPageNo', render: (i: any) => {
-          const m = members.find(mem => mem.id === i.id);
-          return m?.ledgerPageNo || '';
-        }},
+        { header: 'खाते पान क्र.', accessorKey: 'ledgerPageNo' },
         { header: 'चालू थकीत वर्ष', accessorKey: 'overdueYears', className: 'text-center' },
         { header: 'कर्ज प्रकार', accessorKey: 'loanType', className: 'text-center' },
         { header: 'कर्ज उचल तारीख', accessorKey: 'loanDate', render: (i: any) => i.loanDate.split('-').reverse().join('-') },
@@ -3524,96 +3437,6 @@ const Reports = () => {
         { header: 'एकूण कर्ज मागणी रक्कम', accessorKey: 'totalDemand', render: (i: any) => i.totalDemand.toLocaleString(), className: 'font-bold text-green-600' },
         { header: 'शेरा', accessorKey: 'remarks' }
       ];
-
-      // Gather summary data
-      const demandWithMaster = demandData.map(d => {
-        const m = members.find(mem => mem.id === d.id);
-        return {
-          ...d,
-          farmerType: m?.farmerType || 'Small Farmer',
-          category: m?.category || 'OPEN',
-          landArea: parseFloat(m?.landArea || '0')
-        };
-      });
-
-      const getStats = (filterFn: (item: any) => boolean) => {
-        const list = demandWithMaster.filter(filterFn);
-        
-        const stList = list.filter(d => d.loanType === 'कि.क्रे.');
-        const stCount = stList.length;
-        const stAmount = stList.reduce((sum, d) => sum + d.principal, 0);
-
-        const mtList = list.filter(d => d.loanType === 'म.मु.');
-        const mtCount = mtList.length;
-        const mtAmount = mtList.reduce((sum, d) => sum + d.principal, 0);
-
-        const stOverdueList = stList.filter(d => d.stOverduePrin > 0);
-        const stOverdueCount = stOverdueList.length;
-        const stOverdueAmount = stOverdueList.reduce((sum, d) => sum + d.stOverduePrin, 0);
-
-        const stCurrentList = stList.filter(d => d.stCurrentPrin > 0);
-        const stCurrentCount = stCurrentList.length;
-        const stCurrentAmount = stCurrentList.reduce((sum, d) => sum + d.stCurrentPrin, 0);
-
-        const mtOverdueList = mtList.filter(d => d.mtOverduePrin > 0);
-        const mtOverdueCount = mtOverdueList.length;
-        const mtOverdueAmount = mtOverdueList.reduce((sum, d) => sum + d.mtOverduePrin, 0);
-
-        const mtCurrentList = mtList.filter(d => d.mtCurrentPrin > 0);
-        const mtCurrentCount = mtCurrentList.length;
-        const mtCurrentAmount = mtCurrentList.reduce((sum, d) => sum + d.mtCurrentPrin, 0);
-
-        const combOverdueCount = list.filter(d => d.stOverduePrin > 0 || d.mtOverduePrin > 0).length;
-        const combOverdueAmount = list.reduce((sum, d) => sum + d.stOverduePrin + d.mtOverduePrin, 0);
-
-        const combCurrentCount = list.filter(d => d.stCurrentPrin > 0 || d.mtCurrentPrin > 0).length;
-        const combCurrentAmount = list.reduce((sum, d) => sum + d.stCurrentPrin + d.mtCurrentPrin, 0);
-
-        return {
-          stCount, stAmount,
-          mtCount, mtAmount,
-          stOverdueCount, stOverdueAmount,
-          stCurrentCount, stCurrentAmount,
-          stTotalCount: stCount, stTotalAmount: stAmount,
-          mtOverdueCount, mtOverdueAmount,
-          mtCurrentCount, mtCurrentAmount,
-          mtTotalCount: mtCount, mtTotalAmount: mtAmount,
-          combOverdueCount, combOverdueAmount,
-          combCurrentCount, combCurrentAmount,
-          combTotalCount: list.length, combTotalAmount: list.reduce((sum, d) => sum + d.principal, 0)
-        };
-      };
-
-      const largeStats = getStats(d => d.farmerType === 'Large Farmer' || d.landArea > 5);
-      const smallStats = getStats(d => d.farmerType !== 'Large Farmer' && d.landArea <= 5);
-      
-      const totalStats1 = {
-        stCount: largeStats.stCount + smallStats.stCount,
-        stAmount: largeStats.stAmount + smallStats.stAmount,
-        mtCount: largeStats.mtCount + smallStats.mtCount,
-        mtAmount: largeStats.mtAmount + smallStats.mtAmount,
-        stOverdueCount: largeStats.stOverdueCount + smallStats.stOverdueCount,
-        stOverdueAmount: largeStats.stOverdueAmount + smallStats.stOverdueAmount,
-        stCurrentCount: largeStats.stCurrentCount + smallStats.stCurrentCount,
-        stCurrentAmount: largeStats.stCurrentAmount + smallStats.stCurrentAmount,
-        mtOverdueCount: largeStats.mtOverdueCount + smallStats.mtOverdueCount,
-        mtOverdueAmount: largeStats.mtOverdueAmount + smallStats.mtOverdueAmount,
-        mtCurrentCount: largeStats.mtCurrentCount + smallStats.mtCurrentCount,
-        mtCurrentAmount: largeStats.mtCurrentAmount + smallStats.mtCurrentAmount,
-        combOverdueCount: largeStats.combOverdueCount + smallStats.combOverdueCount,
-        combOverdueAmount: largeStats.combOverdueAmount + smallStats.combOverdueAmount,
-        combCurrentCount: largeStats.combCurrentCount + smallStats.combCurrentCount,
-        combCurrentAmount: largeStats.combCurrentAmount + smallStats.combCurrentAmount,
-        combTotalCount: largeStats.combTotalCount + smallStats.combTotalCount,
-        combTotalAmount: largeStats.combTotalAmount + smallStats.combTotalAmount
-      };
-
-      const adivasiStats = getStats(d => d.category === 'ST');
-      const nonAdivasiStats = getStats(d => d.category !== 'ST');
-
-      // Table 3 (Loan Term) totals
-      const stTotalInterest = demandData.filter(d => d.loanType === 'कि.क्रे.').reduce((sum, d) => sum + (d as any).stOverdueInt, 0);
-      const mtTotalInterest = demandData.filter(d => d.loanType === 'म.मु.').reduce((sum, d) => sum + (d as any).mtOverdueInt, 0);
 
       const renderDemandSummaryTable = () => {
         const fmtNum = (val: number) => val === 0 ? '-' : val.toLocaleString();
@@ -3926,545 +3749,56 @@ const Reports = () => {
         );
       };
 
-      const handleExportDemandSummaryExcel = () => {
-        const ws: any = {};
-        const merges: any[] = [];
-        
-        const setCell = (r: number, c: number, v: any, s: any) => {
-          const ref = XLSXStyle.utils.encode_cell({ r, c });
-          ws[ref] = { v, t: typeof v === 'number' ? 'n' : 's', s };
-        };
-
-        const headerStyle = {
-          font: { name: 'Calibri', sz: 9, bold: true },
-          alignment: { horizontal: 'center', vertical: 'center', wrapText: true },
-          border: {
-            top: { style: 'thin', color: { rgb: '000000' } },
-            bottom: { style: 'thin', color: { rgb: '000000' } },
-            left: { style: 'thin', color: { rgb: '000000' } },
-            right: { style: 'thin', color: { rgb: '000000' } }
-          },
-          fill: { fgColor: { rgb: 'E2EFDA' } }
-        };
-
-        const subHeaderStyle = {
-          font: { name: 'Calibri', sz: 9, bold: true },
-          alignment: { horizontal: 'center', vertical: 'center' },
-          border: {
-            top: { style: 'thin', color: { rgb: '000000' } },
-            bottom: { style: 'thin', color: { rgb: '000000' } },
-            left: { style: 'thin', color: { rgb: '000000' } },
-            right: { style: 'thin', color: { rgb: '000000' } }
-          },
-          fill: { fgColor: { rgb: 'F2F2F2' } }
-        };
-
-        const cellCenterStyle = {
-          font: { name: 'Calibri', sz: 10 },
-          alignment: { horizontal: 'center', vertical: 'center' },
-          border: {
-            top: { style: 'thin', color: { rgb: 'D3D3D3' } },
-            bottom: { style: 'thin', color: { rgb: 'D3D3D3' } },
-            left: { style: 'thin', color: { rgb: 'D3D3D3' } },
-            right: { style: 'thin', color: { rgb: 'D3D3D3' } }
-          }
-        };
-
-        const cellLeftStyle = {
-          font: { name: 'Calibri', sz: 10, bold: true },
-          alignment: { horizontal: 'left', vertical: 'center' },
-          border: {
-            top: { style: 'thin', color: { rgb: 'D3D3D3' } },
-            bottom: { style: 'thin', color: { rgb: 'D3D3D3' } },
-            left: { style: 'thin', color: { rgb: 'D3D3D3' } },
-            right: { style: 'thin', color: { rgb: 'D3D3D3' } }
-          }
-        };
-
-        const cellRightStyle = {
-          font: { name: 'Calibri', sz: 10 },
-          alignment: { horizontal: 'right', vertical: 'center' },
-          border: {
-            top: { style: 'thin', color: { rgb: 'D3D3D3' } },
-            bottom: { style: 'thin', color: { rgb: 'D3D3D3' } },
-            left: { style: 'thin', color: { rgb: 'D3D3D3' } },
-            right: { style: 'thin', color: { rgb: 'D3D3D3' } }
-          }
-        };
-
-        const totalStyle = {
-          font: { name: 'Calibri', sz: 10, bold: true },
-          alignment: { horizontal: 'center', vertical: 'center' },
-          border: {
-            top: { style: 'double', color: { rgb: '000000' } },
-            bottom: { style: 'double', color: { rgb: '000000' } },
-            left: { style: 'thin', color: { rgb: '000000' } },
-            right: { style: 'thin', color: { rgb: '000000' } }
-          },
-          fill: { fgColor: { rgb: 'EAEAEA' } }
-        };
-
-        const totalAmtStyle = {
-          font: { name: 'Calibri', sz: 10, bold: true },
-          alignment: { horizontal: 'right', vertical: 'center' },
-          border: {
-            top: { style: 'double', color: { rgb: '000000' } },
-            bottom: { style: 'double', color: { rgb: '000000' } },
-            left: { style: 'thin', color: { rgb: '000000' } },
-            right: { style: 'thin', color: { rgb: '000000' } }
-          },
-          fill: { fgColor: { rgb: 'EAEAEA' } }
-        };
-
-        // Title Rows
-        merges.push({ s: { r: 0, c: 0 }, e: { r: 0, c: 23 } });
-        setCell(0, 0, "आदिवासी विविध कार्यकारी सहकारी संस्था मर्यादित ईळदा र.नं. १४२५", {
-          font: { name: 'Calibri', sz: 14, bold: true },
-          alignment: { horizontal: 'center', vertical: 'center' }
+      const handleExportDemandSummaryExcel = async () => {
+        const ws = buildDemandSummarySheet({
+          demandDate,
+          targetYear,
+          largeStats,
+          smallStats,
+          totalStats1,
+          adivasiStats,
+          nonAdivasiStats,
+          stTotalInterest,
+          mtTotalInterest
         });
-        for (let col = 1; col <= 23; col++) setCell(0, col, "", {});
-
-        merges.push({ s: { r: 1, c: 0 }, e: { r: 1, c: 23 } });
-        setCell(1, 0, `दिनांक ${demandDate.split('-').reverse().join('/')} ची अमु/ममु/चालू/थकीत कर्ज बाकी/कर्ज मागणी ( गोषवारा ) सन ${targetYear}-${String(targetYear+1).substring(2)}`, {
-          font: { name: 'Calibri', sz: 11, bold: true },
-          alignment: { horizontal: 'center', vertical: 'center' }
-        });
-        for (let col = 1; col <= 23; col++) setCell(1, col, "", {});
-
-        const writeTableHeader = (startRowIdx: number) => {
-          merges.push({ s: { r: startRowIdx, c: 0 }, e: { r: startRowIdx + 2, c: 0 } });
-          setCell(startRowIdx, 0, "अ. क्र.", headerStyle);
-          setCell(startRowIdx + 1, 0, "", headerStyle);
-          setCell(startRowIdx + 2, 0, "", headerStyle);
-
-          merges.push({ s: { r: startRowIdx, c: 1 }, e: { r: startRowIdx + 2, c: 1 } });
-          setCell(startRowIdx, 1, "कृषकाचे प्रकार", headerStyle);
-          setCell(startRowIdx + 1, 1, "", headerStyle);
-          setCell(startRowIdx + 2, 1, "", headerStyle);
-
-          merges.push({ s: { r: startRowIdx, c: 2 }, e: { r: startRowIdx, c: 5 } });
-          setCell(startRowIdx, 2, "एकूण कर्ज बाकी रक्कम", headerStyle);
-          for (let c = 3; c <= 5; c++) setCell(startRowIdx, c, "", headerStyle);
-
-          merges.push({ s: { r: startRowIdx + 1, c: 2 }, e: { r: startRowIdx + 1, c: 3 } });
-          setCell(startRowIdx + 1, 2, "अल्प मुदती", headerStyle);
-          setCell(startRowIdx + 1, 3, "", headerStyle);
-
-          merges.push({ s: { r: startRowIdx + 1, c: 4 }, e: { r: startRowIdx + 1, c: 5 } });
-          setCell(startRowIdx + 1, 4, "मध्यम मुदती", headerStyle);
-          setCell(startRowIdx + 1, 5, "", headerStyle);
-
-          merges.push({ s: { r: startRowIdx, c: 6 }, e: { r: startRowIdx, c: 11 } });
-          setCell(startRowIdx, 6, `दि. ${demandDate.split('-').reverse().join('/')} ची अमु कर्ज मागणी`, headerStyle);
-          for (let c = 7; c <= 11; c++) setCell(startRowIdx, c, "", headerStyle);
-
-          merges.push({ s: { r: startRowIdx + 1, c: 6 }, e: { r: startRowIdx + 1, c: 7 } });
-          setCell(startRowIdx + 1, 6, "थकीत", headerStyle);
-          setCell(startRowIdx + 1, 7, "", headerStyle);
-
-          merges.push({ s: { r: startRowIdx + 1, c: 8 }, e: { r: startRowIdx + 1, c: 9 } });
-          setCell(startRowIdx + 1, 8, "चालु", headerStyle);
-          setCell(startRowIdx + 1, 9, "", headerStyle);
-
-          merges.push({ s: { r: startRowIdx + 1, c: 10 }, e: { r: startRowIdx + 1, c: 11 } });
-          setCell(startRowIdx + 1, 10, "एकुण", headerStyle);
-          setCell(startRowIdx + 1, 11, "", headerStyle);
-
-          merges.push({ s: { r: startRowIdx, c: 12 }, e: { r: startRowIdx, c: 17 } });
-          setCell(startRowIdx, 12, `दि. ${demandDate.split('-').reverse().join('/')} ची ममु कर्ज मागणी`, headerStyle);
-          for (let c = 13; c <= 17; c++) setCell(startRowIdx, c, "", headerStyle);
-
-          merges.push({ s: { r: startRowIdx + 1, c: 12 }, e: { r: startRowIdx + 1, c: 13 } });
-          setCell(startRowIdx + 1, 12, "थकीत", headerStyle);
-          setCell(startRowIdx + 1, 13, "", headerStyle);
-
-          merges.push({ s: { r: startRowIdx + 1, c: 14 }, e: { r: startRowIdx + 1, c: 15 } });
-          setCell(startRowIdx + 1, 14, "चालु", headerStyle);
-          setCell(startRowIdx + 1, 15, "", headerStyle);
-
-          merges.push({ s: { r: startRowIdx + 1, c: 16 }, e: { r: startRowIdx + 1, c: 17 } });
-          setCell(startRowIdx + 1, 16, "एकुण", headerStyle);
-          setCell(startRowIdx + 1, 17, "", headerStyle);
-
-          merges.push({ s: { r: startRowIdx, c: 18 }, e: { r: startRowIdx, c: 23 } });
-          setCell(startRowIdx, 18, `दि. ${demandDate.split('-').reverse().join('/')} ची अमु/ममु एकूण कर्ज मागणी`, headerStyle);
-          for (let c = 19; c <= 23; c++) setCell(startRowIdx, c, "", headerStyle);
-
-          merges.push({ s: { r: startRowIdx + 1, c: 18 }, e: { r: startRowIdx + 1, c: 19 } });
-          setCell(startRowIdx + 1, 18, "थकीत", headerStyle);
-          setCell(startRowIdx + 1, 19, "", headerStyle);
-
-          merges.push({ s: { r: startRowIdx + 1, c: 20 }, e: { r: startRowIdx + 1, c: 21 } });
-          setCell(startRowIdx + 1, 20, "चालु", headerStyle);
-          setCell(startRowIdx + 1, 21, "", headerStyle);
-
-          merges.push({ s: { r: startRowIdx + 1, c: 22 }, e: { r: startRowIdx + 1, c: 23 } });
-          setCell(startRowIdx + 1, 22, "एकुण", headerStyle);
-          setCell(startRowIdx + 1, 23, "", headerStyle);
-
-          for (let c = 2; c <= 23; c += 2) {
-            setCell(startRowIdx + 2, c, "सभा.", subHeaderStyle);
-            setCell(startRowIdx + 2, c + 1, "रक्कम", subHeaderStyle);
-          }
-        };
-
-        const writeDataRow = (rowIdx: number, srNo: string, title: string, stats: any, isTotal = false) => {
-          const st = isTotal ? totalStyle : cellCenterStyle;
-          const stL = isTotal ? totalStyle : cellLeftStyle;
-          const stA = isTotal ? totalAmtStyle : cellRightStyle;
-
-          setCell(rowIdx, 0, srNo, st);
-          setCell(rowIdx, 1, title, stL);
-
-          setCell(rowIdx, 2, stats.stCount, st);
-          setCell(rowIdx, 3, stats.stAmount, stA);
-          setCell(rowIdx, 4, stats.mtCount, st);
-          setCell(rowIdx, 5, stats.mtAmount, stA);
-
-          setCell(rowIdx, 6, stats.stOverdueCount, st);
-          setCell(rowIdx, 7, stats.stOverdueAmount, stA);
-          setCell(rowIdx, 8, stats.stCurrentCount, st);
-          setCell(rowIdx, 9, stats.stCurrentAmount, stA);
-          setCell(rowIdx, 10, stats.stTotalCount, st);
-          setCell(rowIdx, 11, stats.stTotalAmount, stA);
-
-          setCell(rowIdx, 12, stats.mtOverdueCount, st);
-          setCell(rowIdx, 13, stats.mtOverdueAmount, stA);
-          setCell(rowIdx, 14, stats.mtCurrentCount, st);
-          setCell(rowIdx, 15, stats.mtCurrentAmount, stA);
-          setCell(rowIdx, 16, stats.mtTotalCount, st);
-          setCell(rowIdx, 17, stats.mtTotalAmount, stA);
-
-          setCell(rowIdx, 18, stats.combOverdueCount, st);
-          setCell(rowIdx, 19, stats.combOverdueAmount, stA);
-          setCell(rowIdx, 20, stats.combCurrentCount, st);
-          setCell(rowIdx, 21, stats.combCurrentAmount, stA);
-          setCell(rowIdx, 22, stats.combTotalCount, st);
-          setCell(rowIdx, 23, stats.combTotalAmount, stA);
-        };
-
-        // Table 1
-        setCell(3, 0, "१. कृषक प्रकारानुसार वर्गीकरण (Classification by Farmer Type)", { font: { name: 'Calibri', sz: 11, bold: true } });
-        writeTableHeader(4);
-        writeDataRow(7, "१", "मोठे कृषक", largeStats);
-        writeDataRow(8, "२", "लघु कृषक", smallStats);
-        writeDataRow(9, "", "एकूण बेरीज", totalStats1, true);
-
-        // Table 2
-        setCell(11, 0, "२. प्रवर्गानुसार वर्गीकरण (Classification by Category)", { font: { name: 'Calibri', sz: 11, bold: true } });
-        writeTableHeader(12);
-        writeDataRow(15, "१", "आदिवासी कृषक", adivasiStats);
-        writeDataRow(16, "२", "गैर-आदिवासी कृषक", nonAdivasiStats);
-        writeDataRow(17, "", "एकूण बेरीज", totalStats1, true);
-
-        // Table 3
-        setCell(19, 0, "३. मुदतीनुसार वर्गीकरण (Classification by Term)", { font: { name: 'Calibri', sz: 11, bold: true } });
-        
-        merges.push({ s: { r: 20, c: 0 }, e: { r: 21, c: 0 } });
-        setCell(20, 0, "अ. क्र.", headerStyle);
-        setCell(21, 0, "", headerStyle);
-
-        merges.push({ s: { r: 20, c: 1 }, e: { r: 21, c: 1 } });
-        setCell(20, 1, "कृषकाचे प्रकार", headerStyle);
-        setCell(21, 1, "", headerStyle);
-
-        merges.push({ s: { r: 20, c: 2 }, e: { r: 20, c: 3 } });
-        setCell(20, 2, "एकूण कर्ज बाकी रक्कम", headerStyle);
-        setCell(20, 3, "", headerStyle);
-
-        merges.push({ s: { r: 20, c: 4 }, e: { r: 20, c: 5 } });
-        setCell(20, 4, "एकूण थकीत रक्कम", headerStyle);
-        setCell(20, 5, "", headerStyle);
-
-        merges.push({ s: { r: 20, c: 6 }, e: { r: 21, c: 6 } });
-        setCell(20, 6, "एकूण व्याज (रक्कम)", headerStyle);
-        setCell(21, 6, "", headerStyle);
-
-        setCell(21, 2, "सभा.", subHeaderStyle);
-        setCell(21, 3, "रक्कम", subHeaderStyle);
-        setCell(21, 4, "सभा.", subHeaderStyle);
-        setCell(21, 5, "रक्कम", subHeaderStyle);
-
-        const writeTable3Row = (rowIdx: number, srNo: string, termTitle: string, count: number, amt: number, odCount: number, odAmt: number, interest: number, isTotal = false) => {
-          const st = isTotal ? totalStyle : cellCenterStyle;
-          const stL = isTotal ? totalStyle : cellLeftStyle;
-          const stA = isTotal ? totalAmtStyle : cellRightStyle;
-
-          setCell(rowIdx, 0, srNo, st);
-          setCell(rowIdx, 1, termTitle, stL);
-          setCell(rowIdx, 2, count, st);
-          setCell(rowIdx, 3, amt, stA);
-          setCell(rowIdx, 4, odCount, st);
-          setCell(rowIdx, 5, odAmt, stA);
-          setCell(rowIdx, 6, interest, stA);
-        };
-
-        writeTable3Row(22, "१", "अल्प मुदती", totalStats1.stCount, totalStats1.stAmount, totalStats1.stOverdueCount, totalStats1.stOverdueAmount, stTotalInterest);
-        writeTable3Row(23, "२", "मध्यम मुदती", totalStats1.mtCount, totalStats1.mtAmount, totalStats1.mtOverdueCount, totalStats1.mtOverdueAmount, mtTotalInterest);
-        writeTable3Row(24, "", "एकूण", totalStats1.stCount + totalStats1.mtCount, totalStats1.stAmount + totalStats1.mtAmount, totalStats1.stOverdueCount + totalStats1.mtOverdueCount, totalStats1.stOverdueAmount + totalStats1.mtOverdueAmount, stTotalInterest + mtTotalInterest, true);
-
-        ws['!merges'] = merges;
-        ws['!ref'] = "A1:X25";
-        ws['!cols'] = [
-          { wch: 6 }, { wch: 22 },
-          { wch: 8 }, { wch: 14 },
-          { wch: 8 }, { wch: 14 },
-          { wch: 8 }, { wch: 14 },
-          { wch: 8 }, { wch: 14 },
-          { wch: 8 }, { wch: 14 },
-          { wch: 8 }, { wch: 14 },
-          { wch: 8 }, { wch: 14 },
-          { wch: 8 }, { wch: 14 },
-          { wch: 8 }, { wch: 14 },
-          { wch: 8 }, { wch: 14 },
-          { wch: 8 }, { wch: 14 }
-        ];
-
         const wb = XLSXStyle.utils.book_new();
-        XLSXStyle.utils.book_append_sheet(wb, ws, "Goshwara_Summary");
-        const excelBuffer = XLSXStyle.write(wb, { bookType: 'xlsx', type: 'array' });
-        const blob = new Blob([excelBuffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
-        downloadBlob(blob, `Demand_Register_Summary_${demandDate}.xlsx`);
+        XLSXStyle.utils.book_append_sheet(wb, ws, 'Goshwara_Summary');
+        await saveWorkbookBlob(wb, `Karj_Magani_Goshwara_${demandDate}.xlsx`);
       };
 
-      const handleExportDemandDetailedExcel = () => {
+      const handleExportDemandDetailedExcel = async () => {
         if (filteredDemandData.length === 0) {
           alert('डाउनलोड करण्यासाठी कोणतीही माहिती उपलब्ध नाही.');
           return;
         }
-
-        const ws: any = {};
-        const merges: any[] = [];
-        const formattedDemandDate = demandDate.split('-').reverse().join('/');
-        const fyLabel = `${targetYear}-${String(targetYear + 1).substring(2)}`;
-
-        const thinBorder = {
-          top: { style: 'thin', color: { rgb: '000000' } },
-          bottom: { style: 'thin', color: { rgb: '000000' } },
-          left: { style: 'thin', color: { rgb: '000000' } },
-          right: { style: 'thin', color: { rgb: '000000' } }
-        };
-
-        const titleStyle1 = {
-          font: { name: 'Calibri', sz: 15, bold: true },
-          alignment: { horizontal: 'center', vertical: 'center' },
-          border: thinBorder
-        };
-
-        const titleStyle2 = {
-          font: { name: 'Calibri', sz: 12, bold: true },
-          alignment: { horizontal: 'center', vertical: 'center' },
-          border: thinBorder
-        };
-
-        const headerStyle = {
-          font: { name: 'Calibri', sz: 10, bold: true },
-          alignment: { horizontal: 'center', vertical: 'center', wrapText: true },
-          border: thinBorder
-        };
-
-        const cellCenterStyle = {
-          font: { name: 'Calibri', sz: 10 },
-          alignment: { horizontal: 'center', vertical: 'center' },
-          border: thinBorder
-        };
-
-        const cellLeftStyle = {
-          font: { name: 'Calibri', sz: 10 },
-          alignment: { horizontal: 'left', vertical: 'center' },
-          border: thinBorder
-        };
-
-        const cellRightAmtStyle = {
-          font: { name: 'Calibri', sz: 10 },
-          alignment: { horizontal: 'right', vertical: 'center' },
-          border: thinBorder,
-          numFmt: '#,##0'
-        };
-
-        const cellRightBoldAmtStyle = {
-          font: { name: 'Calibri', sz: 10, bold: true },
-          alignment: { horizontal: 'right', vertical: 'center' },
-          border: thinBorder,
-          numFmt: '#,##0'
-        };
-
-        const totalLabelStyle = {
-          font: { name: 'Calibri', sz: 10, bold: true },
-          alignment: { horizontal: 'center', vertical: 'center' },
-          border: thinBorder,
-          fill: { fgColor: { rgb: 'F2F2F2' } }
-        };
-
-        const totalAmtStyle = {
-          font: { name: 'Calibri', sz: 10, bold: true },
-          alignment: { horizontal: 'right', vertical: 'center' },
-          border: thinBorder,
-          fill: { fgColor: { rgb: 'F2F2F2' } },
-          numFmt: '#,##0'
-        };
-
-        const setCell = (r: number, c: number, v: any, s: any) => {
-          const ref = XLSXStyle.utils.encode_cell({ r, c });
-          ws[ref] = { v, t: typeof v === 'number' ? 'n' : 's', s };
-        };
-
-        // Row 0: Society Title
-        merges.push({ s: { r: 0, c: 0 }, e: { r: 0, c: 15 } });
-        setCell(0, 0, 'आदिवासी विविध कार्यकारी सहकारी संस्था मर्यादित ईळदा र.नं. १४२५', titleStyle1);
-        for (let c = 1; c <= 15; c++) setCell(0, c, '', titleStyle1);
-
-        // Row 1: Subtitle
-        const filterSuffix =
-          demandFilter === 'overdue' ? ' (फक्त थकीत)'
-          : demandFilter === 'current_new' ? ' (चालू नवीन)'
-          : demandFilter === 'current_old' ? ' (चालू मागील)'
-          : '';
-        merges.push({ s: { r: 1, c: 0 }, e: { r: 1, c: 15 } });
-        setCell(
-          1,
-          0,
-          `दिनांक ${formattedDemandDate} ची अमु /ममु /चालू /थकीत कर्ज बाकी /कर्ज मागणी यादी सन ${fyLabel}${filterSuffix}`,
-          titleStyle2
-        );
-        for (let c = 1; c <= 15; c++) setCell(1, c, '', titleStyle2);
-
-        // Row 2 & Row 3: Two-tier Table Headers
-        const rowSpan2Headers: Array<[number, string]> = [
-          [0, 'अ.\nक्र.'],
-          [1, 'कर्जदार सभासदाचे नाव'],
-          [2, 'गाव'],
-          [3, 'खाते\nपान\nक्रमांक'],
-          [4, 'चालू\nथकीत\nवर्ष'],
-          [5, 'कर्ज\nप्रकार'],
-          [6, 'कर्ज उचल\nतारीख'],
-          [7, 'कर्ज बाकी\nरक्कम'],
-          [14, 'एकूण कर्ज\nमागणी रक्कम'],
-          [15, 'शेरा']
-        ];
-        rowSpan2Headers.forEach(([colIdx, label]) => {
-          merges.push({ s: { r: 2, c: colIdx }, e: { r: 3, c: colIdx } });
-          setCell(2, colIdx, label, headerStyle);
-          setCell(3, colIdx, '', headerStyle);
-        });
-
-        // Merged Group Headers: ST (Cols 8..10) & MT (Cols 11..13)
-        merges.push({ s: { r: 2, c: 8 }, e: { r: 2, c: 10 } });
-        setCell(2, 8, `दि. ${formattedDemandDate} ची अमु कर्ज मागणी`, headerStyle);
-        setCell(2, 9, '', headerStyle);
-        setCell(2, 10, '', headerStyle);
-
-        merges.push({ s: { r: 2, c: 11 }, e: { r: 2, c: 13 } });
-        setCell(2, 11, `दि. ${formattedDemandDate} ची ममु कर्ज मागणी`, headerStyle);
-        setCell(2, 12, '', headerStyle);
-        setCell(2, 13, '', headerStyle);
-
-        // Subheaders (Row 3) for Cols 8..13
-        const subLabels = ['थकीत मुद्दल', 'चालू मुद्दल', 'थकीत व्याज', 'थकीत मुद्दल', 'चालू मुद्दल', 'थकीत व्याज'];
-        subLabels.forEach((lbl, idx) => {
-          setCell(3, 8 + idx, lbl, headerStyle);
-        });
-
-        // Data Rows
-        const totals = {
-          principal: 0,
-          stOverduePrin: 0,
-          stCurrentPrin: 0,
-          stOverdueInt: 0,
-          mtOverduePrin: 0,
-          mtCurrentPrin: 0,
-          mtOverdueInt: 0,
-          totalDemand: 0
-        };
-
-        const rowHeights: any[] = [
-          { hpt: 28 }, // Row 0
-          { hpt: 24 }, // Row 1
-          { hpt: 26 }, // Row 2
-          { hpt: 26 }  // Row 3
-        ];
-
-        filteredDemandData.forEach((item, idx) => {
-          const r = 4 + idx;
-          rowHeights.push({ hpt: 20 });
-
-          const pageRaw = String(item.ledgerPageNo || '').trim();
-          const pageVal = pageRaw !== '' && /^\d+$/.test(pageRaw) ? Number(pageRaw) : pageRaw;
-          const yearsVal = item.overdueYears !== 'चालु' && /^\d+$/.test(item.overdueYears)
-            ? Number(item.overdueYears)
-            : item.overdueYears;
-
-          setCell(r, 0, idx + 1, cellCenterStyle);
-          setCell(r, 1, item.name, cellLeftStyle);
-          setCell(r, 2, item.village, cellCenterStyle);
-          setCell(r, 3, pageVal, cellCenterStyle);
-          setCell(r, 4, yearsVal, cellCenterStyle);
-          setCell(r, 5, item.loanType, cellCenterStyle);
-          setCell(r, 6, item.loanDate.split('-').reverse().join('-'), cellCenterStyle);
-          setCell(r, 7, item.principal > 0 ? item.principal : '', cellRightAmtStyle);
-          setCell(r, 8, item.stOverduePrin > 0 ? item.stOverduePrin : '', cellRightAmtStyle);
-          setCell(r, 9, item.stCurrentPrin > 0 ? item.stCurrentPrin : '', cellRightAmtStyle);
-          setCell(r, 10, item.stOverdueInt > 0 ? item.stOverdueInt : '', cellRightAmtStyle);
-          setCell(r, 11, item.mtOverduePrin > 0 ? item.mtOverduePrin : '', cellRightAmtStyle);
-          setCell(r, 12, item.mtCurrentPrin > 0 ? item.mtCurrentPrin : '', cellRightAmtStyle);
-          setCell(r, 13, item.mtOverdueInt > 0 ? item.mtOverdueInt : '', cellRightAmtStyle);
-          setCell(r, 14, item.totalDemand > 0 ? item.totalDemand : '', cellRightBoldAmtStyle);
-          setCell(r, 15, item.remarks === '-' ? '' : item.remarks, cellLeftStyle);
-
-          totals.principal += item.principal;
-          totals.stOverduePrin += item.stOverduePrin;
-          totals.stCurrentPrin += item.stCurrentPrin;
-          totals.stOverdueInt += item.stOverdueInt;
-          totals.mtOverduePrin += item.mtOverduePrin;
-          totals.mtCurrentPrin += item.mtCurrentPrin;
-          totals.mtOverdueInt += item.mtOverdueInt;
-          totals.totalDemand += item.totalDemand;
-        });
-
-        // Totals Row
-        const totalRowIdx = 4 + filteredDemandData.length;
-        rowHeights.push({ hpt: 22 });
-        merges.push({ s: { r: totalRowIdx, c: 0 }, e: { r: totalRowIdx, c: 6 } });
-        setCell(totalRowIdx, 0, `एकूण (${filteredDemandData.length} सभासद)`, totalLabelStyle);
-        for (let c = 1; c <= 6; c++) setCell(totalRowIdx, c, '', totalLabelStyle);
-
-        setCell(totalRowIdx, 7, totals.principal, totalAmtStyle);
-        setCell(totalRowIdx, 8, totals.stOverduePrin, totalAmtStyle);
-        setCell(totalRowIdx, 9, totals.stCurrentPrin, totalAmtStyle);
-        setCell(totalRowIdx, 10, totals.stOverdueInt, totalAmtStyle);
-        setCell(totalRowIdx, 11, totals.mtOverduePrin, totalAmtStyle);
-        setCell(totalRowIdx, 12, totals.mtCurrentPrin, totalAmtStyle);
-        setCell(totalRowIdx, 13, totals.mtOverdueInt, totalAmtStyle);
-        setCell(totalRowIdx, 14, totals.totalDemand, totalAmtStyle);
-        setCell(totalRowIdx, 15, '', totalLabelStyle);
-
-        ws['!merges'] = merges;
-        ws['!rows'] = rowHeights;
-        ws['!ref'] = `A1:P${totalRowIdx + 1}`;
-        ws['!cols'] = [
-          { wch: 6 },   // अ. क्र.
-          { wch: 28 },  // कर्जदार सभासदाचे नाव
-          { wch: 10 },  // गाव
-          { wch: 9 },   // खाते पान क्र.
-          { wch: 9 },   // चालू थकीत वर्ष
-          { wch: 9 },   // कर्ज प्रकार
-          { wch: 13 },  // कर्ज उचल तारीख
-          { wch: 14 },  // कर्ज बाकी रक्कम
-          { wch: 13 },  // अमु थकीत मुद्दल
-          { wch: 13 },  // अमु चालू मुद्दल
-          { wch: 13 },  // अमु थकीत व्याज
-          { wch: 13 },  // ममु थकीत मुद्दल
-          { wch: 13 },  // ममु चालू मुद्दल
-          { wch: 13 },  // ममु थकीत व्याज
-          { wch: 15 },  // एकूण कर्ज मागणी रक्कम
-          { wch: 20 }   // शेरा
-        ];
-
+        const ws = buildDemandDetailedSheet(filteredDemandData, demandDate, targetYear, demandFilter);
         const wb = XLSXStyle.utils.book_new();
         XLSXStyle.utils.book_append_sheet(wb, ws, 'Karj_Magani_Yadi');
-        const excelBuffer = XLSXStyle.write(wb, { bookType: 'xlsx', type: 'array' });
-        const blob = new Blob([excelBuffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
-        downloadBlob(blob, `Karj_Magani_Yadi_${demandDate}.xlsx`);
+        await saveWorkbookBlob(wb, `Karj_Magani_Yadi_${demandDate}.xlsx`);
+      };
+
+      const handleExportDemandCombinedExcel = async () => {
+        const detailRows = filteredDemandData.length > 0 ? filteredDemandData : demandData;
+        if (detailRows.length === 0) {
+          alert('डाउनलोड करण्यासाठी कोणतीही माहिती उपलब्ध नाही.');
+          return;
+        }
+        const wb = XLSXStyle.utils.book_new();
+        const wsDetailed = buildDemandDetailedSheet(detailRows, demandDate, targetYear, demandFilter);
+        const wsSummary = buildDemandSummarySheet({
+          demandDate,
+          targetYear,
+          largeStats,
+          smallStats,
+          totalStats1,
+          adivasiStats,
+          nonAdivasiStats,
+          stTotalInterest,
+          mtTotalInterest
+        });
+        XLSXStyle.utils.book_append_sheet(wb, wsDetailed, 'Karj_Magani_Yadi');
+        XLSXStyle.utils.book_append_sheet(wb, wsSummary, 'Goshwara_Summary');
+        await saveWorkbookBlob(wb, `Karj_Magani_And_Goshwara_${demandDate}.xlsx`);
       };
 
       return (
@@ -4494,7 +3828,7 @@ const Reports = () => {
                 </select>
               </div>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <button
                 onClick={() => setShowDemandSummary(!showDemandSummary)}
                 className="px-4 py-1.5 rounded-lg text-sm font-semibold transition-all shadow bg-indigo-600 hover:bg-indigo-700 text-white flex items-center gap-2"
@@ -4508,6 +3842,14 @@ const Reports = () => {
               >
                 <Download size={16} />
                 Excel Export
+              </button>
+              <button
+                onClick={handleExportDemandCombinedExcel}
+                className="px-4 py-1.5 rounded-lg text-sm font-semibold transition-all shadow bg-teal-600 hover:bg-teal-700 text-white flex items-center gap-2"
+                title="कर्ज मागणी यादी आणि गोषवारा दोन्ही शीट्स एकाच Excel फाईलमध्ये डाउनलोड करा"
+              >
+                <FileSpreadsheet size={16} />
+                Combined Excel (यादी + गोषवारा)
               </button>
             </div>
             <div className="text-xs text-slate-500 max-w-md">
@@ -6240,11 +5582,38 @@ const Reports = () => {
   };
 
   const renderSchemes = () => {
-    const startYear = parseInt(deshmukhFY.split('-')[0]);
-    const endYear = startYear + 1;
-    const startDate = new Date(`${startYear}-04-01`);
-    const endDate = new Date(`${endYear}-03-31`);
-    const deshmukCutoff = new Date(`${endYear}-06-30`);
+    const { startYear, endYear, allResolvedIncentiveData, summaryData } = computeDeshmukhIncentiveData(
+      members,
+      transactions,
+      deshmukhFY
+    );
+
+    const filteredIncentiveRaw = allResolvedIncentiveData.filter(
+      item => deshmukhCategory === 'ALL' || item.category === deshmukhCategory
+    );
+
+    const handleDeshmukhDetailedExport = async () => {
+      const ws = buildDeshmukhDetailedSheet(filteredIncentiveRaw, startYear, endYear, deshmukhCategory, fmtDateDMY);
+      const wb = XLSXStyle.utils.book_new();
+      XLSXStyle.utils.book_append_sheet(wb, ws, 'Deshmukh List');
+      await saveWorkbookBlob(wb, `Dr_Panjabrao_Deshmukh_Incentive_List_${deshmukhFY}_${deshmukhCategory}.xlsx`);
+    };
+
+    const handleDeshmukhSummaryExport = async () => {
+      const ws = buildDeshmukhSummarySheet(summaryData, deshmukhFY, startYear, endYear);
+      const wb = XLSXStyle.utils.book_new();
+      XLSXStyle.utils.book_append_sheet(wb, ws, 'Deshmukh Summary');
+      await saveWorkbookBlob(wb, `Dr_Panjabrao_Deshmukh_Incentive_Summary_${deshmukhFY}.xlsx`);
+    };
+
+    const handleDeshmukhCombinedExport = async () => {
+      const wb = XLSXStyle.utils.book_new();
+      const wsList = buildDeshmukhDetailedSheet(filteredIncentiveRaw, startYear, endYear, deshmukhCategory, fmtDateDMY);
+      const wsSummary = buildDeshmukhSummarySheet(summaryData, deshmukhFY, startYear, endYear);
+      XLSXStyle.utils.book_append_sheet(wb, wsList, 'Deshmukh_List');
+      XLSXStyle.utils.book_append_sheet(wb, wsSummary, 'Deshmukh_Summary');
+      await saveWorkbookBlob(wb, `Dr_Panjabrao_Deshmukh_Combined_${deshmukhFY}_${deshmukhCategory}.xlsx`);
+    };
 
     const fySelector = (
       <div className="mb-4 bg-slate-50 dark:bg-slate-800/40 p-4 rounded-xl border dark:border-slate-700 flex justify-between items-center gap-4 flex-wrap">
@@ -6285,351 +5654,12 @@ const Reports = () => {
       </div>
     );
 
-    const allResolvedIncentiveData = members
-      .map(m => {
-        // 1. Find all debit transactions in the target FY (01-04 to 31-03)
-        const fyDebits = transactions.filter(t => 
-          t.memberId === m.id && 
-          t.type === 'Debit' && 
-          t.accountType === 'Loan' && 
-          new Date(t.date) >= startDate && 
-          new Date(t.date) <= endDate
-        );
-        const totalDisbursed = fyDebits.reduce((sum, t) => sum + t.amount, 0);
-
-        // 2. Find repayments in target FY up to cutoff (01-04 to 30-06 next year)
-        const repaymentsBeforeCutoff = transactions.filter(t => 
-          t.memberId === m.id && 
-          t.type === 'Credit' && 
-          t.accountType === 'Loan' && 
-          new Date(t.date) >= startDate && 
-          new Date(t.date) <= deshmukCutoff
-        );
-        const totalRepaidBeforeCutoff = repaymentsBeforeCutoff.reduce((sum, t) => 
-          sum + (t.principalPaid || Math.max(0, t.amount - (t.interestPaid || 0))), 0
-        );
-
-        // 3. Find repayments after cutoff (after 30-06 next year)
-        const repaymentsAfterCutoff = transactions.filter(t => 
-          t.memberId === m.id && 
-          t.type === 'Credit' && 
-          t.accountType === 'Loan' && 
-          new Date(t.date) > deshmukCutoff
-        );
-        const totalRepaidAfterCutoff = repaymentsAfterCutoff.reduce((sum, t) => 
-          sum + (t.principalPaid || Math.max(0, t.amount - (t.interestPaid || 0))), 0
-        );
-
-        const currentLoanDateStr = m.originalLoanDate || m.lastLoanCalculationDate;
-        const currentLoanInFY = currentLoanDateStr && new Date(currentLoanDateStr) >= startDate && new Date(currentLoanDateStr) <= endDate;
-
-        if (totalDisbursed === 0 && repaymentsBeforeCutoff.length === 0 && repaymentsAfterCutoff.length === 0 && !currentLoanInFY) {
-          return null;
-        }
-
-        // Determine original loan date
-        let loanDate = `${startYear}-04-01`;
-        if (fyDebits.length > 0) {
-          const sortedDebits = [...fyDebits].sort((a, b) => a.date.localeCompare(b.date));
-          loanDate = sortedDebits[0].date;
-        } else if (currentLoanInFY) {
-          loanDate = currentLoanDateStr!;
-        } else if (repaymentsBeforeCutoff.length > 0) {
-          const sortedCredits = [...repaymentsBeforeCutoff].sort((a, b) => a.date.localeCompare(b.date));
-          loanDate = sortedCredits[0].previousLoanCalculationDate || `${startYear}-04-01`;
-        }
-
-        // Determine principal loan amount
-        let principal = totalDisbursed;
-        if (principal === 0) {
-          principal = totalRepaidBeforeCutoff + totalRepaidAfterCutoff;
-        }
-        if (principal === 0 && currentLoanInFY) {
-          principal = m.loanPrincipal;
-        }
-        if (principal <= 0) {
-          return null;
-        }
-
-        // Check if fully repaid strictly before or on cutoff date (30-06 of next year)
-        // If they repaid some before and some after, they are excluded because totalRepaidAfterCutoff > 0
-        // If they have not paid fully, remaining is > 0, so they are excluded
-        const isRepaid = totalRepaidBeforeCutoff >= (principal - 5) && totalRepaidAfterCutoff === 0;
-
-        if (!isRepaid) {
-          return null;
-        }
-
-        let repaymentDateStr = '-';
-        if (repaymentsBeforeCutoff.length > 0) {
-          const sortedRepayments = [...repaymentsBeforeCutoff].sort((a, b) => a.date.localeCompare(b.date));
-          repaymentDateStr = sortedRepayments[sortedRepayments.length - 1].date;
-        } else {
-          repaymentDateStr = `${endYear}-06-30`;
-        }
-
-        const days = differenceInDays(new Date(repaymentDateStr), new Date(loanDate));
-        const productValue = principal * days;
-        const incentive = Math.round((principal * days * 0.03) / 365);
-
-        return {
-          realId: m.id,
-          name: m.name,
-          category: m.category,
-          village: m.village,
-          loanDate: loanDate,
-          repaymentDate: repaymentDateStr,
-          days: days,
-          principal: principal,
-          product: productValue,
-          subsidy: incentive,
-          bankAccount: m.bankAccountNo || 'N/A',
-          ledgerPageNo: m.ledgerPageNo || ''
-        };
-      })
-      .filter((item): item is NonNullable<typeof item> => {
-        if (!item) return false;
-        const parsedLoanDate = new Date(item.loanDate);
-        if (parsedLoanDate < startDate || parsedLoanDate > endDate) {
-          return false;
-        }
-        return true;
-      });
-
     if (activeSubTab === 'Dr. P. Deshmukh Incentive') {
-      const getCategoryHeaderLabel = (cat: string) => {
-        switch (cat) {
-          case 'ST': return ' अनुसूचित जमाती (ST)';
-          case 'SC': return 'अनुसूचित जाती (SC)';
-          case 'OBC': return 'इतर मागासवर्गीय (OBC)';
-          case 'OPEN': return 'सर्वसाधारण (OPEN)';
-          default: return 'सर्व';
-        }
-      };
-
-      const incentiveData = allResolvedIncentiveData
-        .filter(item => {
-          if (deshmukhCategory !== 'ALL' && item.category !== deshmukhCategory) return false;
-          return true;
-        })
-        .map((item, idx) => ({
-          ...item,
-          product: item.product.toLocaleString(),
-          id: idx + 1
-        }));
-
-      const handleDeshmukhDetailedExport = () => {
-        const ws: any = {};
-        const merges: any[] = [];
-
-        // Styles
-        const subtitleStyle = { font: { name: 'Calibri', sz: 12, bold: true }, alignment: { horizontal: 'center', vertical: 'center' } };
-        const metaStyleLeft = { font: { name: 'Calibri', sz: 9, bold: true }, alignment: { horizontal: 'left', vertical: 'center' } };
-        const metaStyleRight = { font: { name: 'Calibri', sz: 9, bold: true }, alignment: { horizontal: 'right', vertical: 'center' } };
-        const metaStyleCenter = { font: { name: 'Calibri', sz: 9, bold: true }, alignment: { horizontal: 'center', vertical: 'center' } };
-        
-        const headerStyle = {
-          font: { name: 'Calibri', sz: 9, bold: true },
-          alignment: { horizontal: 'center', vertical: 'center', wrapText: true },
-          fill: { fgColor: { rgb: 'F5EBE6' } },
-          border: {
-            top: { style: 'thin', color: { rgb: '000000' } },
-            bottom: { style: 'thin', color: { rgb: '000000' } },
-            left: { style: 'thin', color: { rgb: '000000' } },
-            right: { style: 'thin', color: { rgb: '000000' } }
-          }
-        };
-
-        const cellCenter = {
-          font: { name: 'Calibri', sz: 9 },
-          alignment: { horizontal: 'center', vertical: 'center' },
-          border: {
-            top: { style: 'thin', color: { rgb: '000000' } },
-            bottom: { style: 'thin', color: { rgb: '000000' } },
-            left: { style: 'thin', color: { rgb: '000000' } },
-            right: { style: 'thin', color: { rgb: '000000' } }
-          }
-        };
-
-        const cellLeft = {
-          font: { name: 'Calibri', sz: 9 },
-          alignment: { horizontal: 'left', vertical: 'center' },
-          border: {
-            top: { style: 'thin', color: { rgb: '000000' } },
-            bottom: { style: 'thin', color: { rgb: '000000' } },
-            left: { style: 'thin', color: { rgb: '000000' } },
-            right: { style: 'thin', color: { rgb: '000000' } }
-          }
-        };
-
-        const cellRight = {
-          font: { name: 'Calibri', sz: 9 },
-          alignment: { horizontal: 'right', vertical: 'center' },
-          border: {
-            top: { style: 'thin', color: { rgb: '000000' } },
-            bottom: { style: 'thin', color: { rgb: '000000' } },
-            left: { style: 'thin', color: { rgb: '000000' } },
-            right: { style: 'thin', color: { rgb: '000000' } }
-          }
-        };
-
-        const totalStyle = {
-          font: { name: 'Calibri', sz: 9, bold: true },
-          alignment: { horizontal: 'center', vertical: 'center' },
-          border: {
-            top: { style: 'thin', color: { rgb: '000000' } },
-            bottom: { style: 'double', color: { rgb: '000000' } },
-            left: { style: 'thin', color: { rgb: '000000' } },
-            right: { style: 'thin', color: { rgb: '000000' } }
-          }
-        };
-
-        const totalStyleRight = {
-          font: { name: 'Calibri', sz: 9, bold: true },
-          alignment: { horizontal: 'right', vertical: 'center' },
-          border: {
-            top: { style: 'thin', color: { rgb: '000000' } },
-            bottom: { style: 'double', color: { rgb: '000000' } },
-            left: { style: 'thin', color: { rgb: '000000' } },
-            right: { style: 'thin', color: { rgb: '000000' } }
-          }
-        };
-
-        ws['A1'] = { v: "डॉ.पंजाबराव देशमुख व्याज सवलत योजना - व्याज सवलत अनुदान मागणी प्रस्ताव", t: 's', s: subtitleStyle };
-        merges.push({ s: { r: 0, c: 0 }, e: { r: 0, c: 14 } });
-
-        ws['A2'] = { v: "आदिवासी विविध कार्यकारी सहकारी संस्था मर्या. ईळदा र.नं. १४२५", t: 's', s: subtitleStyle };
-        merges.push({ s: { r: 1, c: 0 }, e: { r: 1, c: 14 } });
-
-        ws['A3'] = { v: "तालुका:- अर्जुनी/मोरगाव जिल्हा:- गोंदिया", t: 's', s: subtitleStyle };
-        merges.push({ s: { r: 2, c: 0 }, e: { r: 2, c: 14 } });
-
-        ws['A5'] = { v: "बँक शाखा:- केशोरी", t: 's', s: metaStyleLeft };
-        merges.push({ s: { r: 4, c: 0 }, e: { r: 4, c: 3 } });
-
-        ws['E5'] = { v: "IFS Code:- UTIB0SGDC01", t: 's', s: metaStyleCenter };
-        merges.push({ s: { r: 4, c: 4 }, e: { r: 4, c: 8 } });
-
-        ws['J5'] = { v: "खाते क्र. : - ०२००३०२०००००००२", t: 's', s: metaStyleRight };
-        merges.push({ s: { r: 4, c: 9 }, e: { r: 4, c: 14 } });
-
-        ws['A6'] = { v: `पिक कर्ज वाटप वर्ष/कालावधी :- ०१/०४/${startYear} ते ३०/०६/${endYear}`, t: 's', s: metaStyleLeft };
-        merges.push({ s: { r: 5, c: 0 }, e: { r: 5, c: 9 } });
-
-        ws['K6'] = { v: `प्रवर्ग - ${getCategoryHeaderLabel(deshmukhCategory)}`, t: 's', s: metaStyleRight };
-        merges.push({ s: { r: 5, c: 10 }, e: { r: 5, c: 14 } });
-
-        const row8 = ["अ.क्र.", "खाते पान क्र.", "शेतकऱ्याचे पूर्ण नाव", "जात", "गाव", "पिकाचे नाव", "पीक कर्ज उचल (रु. ३ लाखा पर्यंत)", "", "कर्ज वसुली", "", "", "कर्ज वाटप दिवस उचल तारखेपासून वसूल तारखे पर्यंत", "प्रॉडक्ट", "वार्षिक तीन टक्के दराने व्याज सवलतीची रक्कम", "बचत खात्याचा तपशील (बँक शाखा. IFSC, खाते क्र.)"];
-        row8.forEach((val, colIdx) => {
-          const cellRef = XLSXStyle.utils.encode_cell({ r: 7, c: colIdx });
-          ws[cellRef] = { v: val, t: 's', s: headerStyle };
-        });
-
-        const row9 = ["", "", "", "", "", "", "दिनांक", "रक्कम", "दिनांक", "रक्कम", "व्याज", "", "", "", ""];
-        row9.forEach((val, colIdx) => {
-          const cellRef = XLSXStyle.utils.encode_cell({ r: 8, c: colIdx });
-          ws[cellRef] = { v: val, t: 's', s: headerStyle };
-        });
-
-        for (let colIdx = 0; colIdx < 15; colIdx++) {
-          const cellRef = XLSXStyle.utils.encode_cell({ r: 9, c: colIdx });
-          ws[cellRef] = { v: colIdx + 1, t: 'n', s: headerStyle };
-        }
-
-        merges.push({ s: { r: 7, c: 0 }, e: { r: 8, c: 0 } });
-        merges.push({ s: { r: 7, c: 1 }, e: { r: 8, c: 1 } });
-        merges.push({ s: { r: 7, c: 2 }, e: { r: 8, c: 2 } });
-        merges.push({ s: { r: 7, c: 3 }, e: { r: 8, c: 3 } });
-        merges.push({ s: { r: 7, c: 4 }, e: { r: 8, c: 4 } });
-        merges.push({ s: { r: 7, c: 5 }, e: { r: 8, c: 5 } });
-        merges.push({ s: { r: 7, c: 6 }, e: { r: 7, c: 7 } });
-        merges.push({ s: { r: 7, c: 8 }, e: { r: 7, c: 10 } });
-        merges.push({ s: { r: 7, c: 11 }, e: { r: 8, c: 11 } });
-        merges.push({ s: { r: 7, c: 12 }, e: { r: 8, c: 12 } });
-        merges.push({ s: { r: 7, c: 13 }, e: { r: 8, c: 13 } });
-        merges.push({ s: { r: 7, c: 14 }, e: { r: 8, c: 14 } });
-
-        let rowIdx = 10;
-        let totalPrincipal = 0;
-        let totalRecovery = 0;
-        let totalProduct = 0;
-        let totalSubsidy = 0;
-
-        incentiveData.forEach((item, idx) => {
-          const isRepaidVal = item.repaymentDate !== 'Ongoing (सुरु)' && item.repaymentDate !== '-';
-          const recAmt = isRepaidVal ? item.principal : 0;
-          const subAmt = item.subsidy || 0;
-
-          totalPrincipal += item.principal;
-          totalRecovery += recAmt;
-          totalProduct += (item.principal * item.days);
-          totalSubsidy += subAmt;
-
-          ws[XLSXStyle.utils.encode_cell({ r: rowIdx, c: 0 })] = { v: idx + 1, t: 'n', s: cellCenter };
-          ws[XLSXStyle.utils.encode_cell({ r: rowIdx, c: 1 })] = { v: item.ledgerPageNo || '', t: 's', s: cellCenter };
-          ws[XLSXStyle.utils.encode_cell({ r: rowIdx, c: 2 })] = { v: item.name, t: 's', s: cellLeft };
-          ws[XLSXStyle.utils.encode_cell({ r: rowIdx, c: 3 })] = { v: item.category, t: 's', s: cellCenter };
-          ws[XLSXStyle.utils.encode_cell({ r: rowIdx, c: 4 })] = { v: item.village, t: 's', s: cellCenter };
-          ws[XLSXStyle.utils.encode_cell({ r: rowIdx, c: 5 })] = { v: 'भात पिक', t: 's', s: cellCenter };
-          ws[XLSXStyle.utils.encode_cell({ r: rowIdx, c: 6 })] = { v: fmtDateDMY(item.loanDate), t: 's', s: cellCenter };
-          ws[XLSXStyle.utils.encode_cell({ r: rowIdx, c: 7 })] = { v: item.principal, t: 'n', s: cellRight };
-          ws[XLSXStyle.utils.encode_cell({ r: rowIdx, c: 8 })] = { v: isRepaidVal ? fmtDateDMY(item.repaymentDate) : '-', t: 's', s: cellCenter };
-          ws[XLSXStyle.utils.encode_cell({ r: rowIdx, c: 9 })] = { v: recAmt, t: 'n', s: cellRight };
-          ws[XLSXStyle.utils.encode_cell({ r: rowIdx, c: 10 })] = { v: '', t: 's', s: cellRight };
-          ws[XLSXStyle.utils.encode_cell({ r: rowIdx, c: 11 })] = { v: item.days, t: 'n', s: cellCenter };
-          ws[XLSXStyle.utils.encode_cell({ r: rowIdx, c: 12 })] = { v: (item.principal * item.days), t: 'n', s: cellRight };
-          ws[XLSXStyle.utils.encode_cell({ r: rowIdx, c: 13 })] = { v: subAmt > 0 ? subAmt : '', t: 's', s: cellRight };
-          ws[XLSXStyle.utils.encode_cell({ r: rowIdx, c: 14 })] = { v: item.bankAccount || '', t: 's', s: cellCenter };
-
-          rowIdx++;
-        });
-
-        ws[XLSXStyle.utils.encode_cell({ r: rowIdx, c: 0 })] = { v: '', t: 's', s: totalStyle };
-        ws[XLSXStyle.utils.encode_cell({ r: rowIdx, c: 1 })] = { v: '', t: 's', s: totalStyle };
-        ws[XLSXStyle.utils.encode_cell({ r: rowIdx, c: 2 })] = { v: 'एकूण', t: 's', s: totalStyle };
-        merges.push({ s: { r: rowIdx, c: 2 }, e: { r: rowIdx, c: 5 } });
-        for (let c = 3; c <= 5; c++) ws[XLSXStyle.utils.encode_cell({ r: rowIdx, c: c })] = { v: '', t: 's', s: totalStyle };
-
-        ws[XLSXStyle.utils.encode_cell({ r: rowIdx, c: 6 })] = { v: '', t: 's', s: totalStyle };
-        ws[XLSXStyle.utils.encode_cell({ r: rowIdx, c: 7 })] = { v: totalPrincipal, t: 'n', s: totalStyleRight };
-        ws[XLSXStyle.utils.encode_cell({ r: rowIdx, c: 8 })] = { v: '', t: 's', s: totalStyle };
-        ws[XLSXStyle.utils.encode_cell({ r: rowIdx, c: 9 })] = { v: totalRecovery, t: 'n', s: totalStyleRight };
-        ws[XLSXStyle.utils.encode_cell({ r: rowIdx, c: 10 })] = { v: '', t: 's', s: totalStyle };
-        ws[XLSXStyle.utils.encode_cell({ r: rowIdx, c: 11 })] = { v: '', t: 's', s: totalStyle };
-        ws[XLSXStyle.utils.encode_cell({ r: rowIdx, c: 12 })] = { v: totalProduct, t: 'n', s: totalStyleRight };
-        ws[XLSXStyle.utils.encode_cell({ r: rowIdx, c: 13 })] = { v: totalSubsidy, t: 'n', s: totalStyleRight };
-        ws[XLSXStyle.utils.encode_cell({ r: rowIdx, c: 14 })] = { v: '', t: 's', s: totalStyle };
-
-        rowIdx += 2;
-
-        const certStyleTitle = { font: { name: 'Calibri', sz: 12, bold: true, underline: true }, alignment: { horizontal: 'center', vertical: 'center' } };
-        const certStyleBody = { font: { name: 'Calibri', sz: 10 }, alignment: { horizontal: 'left', vertical: 'center', wrapText: true } };
-
-        ws[XLSXStyle.utils.encode_cell({ r: rowIdx, c: 0 })] = { v: "प्रमाणपत्र-", t: 's', s: certStyleTitle };
-        merges.push({ s: { r: rowIdx, c: 0 }, e: { r: rowIdx, c: 14 } });
-        rowIdx++;
-
-        const totalBeneficiaries = incentiveData.length;
-        const formattedTotalBeneficiaries = totalBeneficiaries < 10 ? `०${totalBeneficiaries}` : String(totalBeneficiaries);
-        const certText = `प्रमाणित करण्यात येते कि , १) उक्त विवरणपत्राप्रमाणे नमुद ०१ ते ${formattedTotalBeneficiaries} लाभार्थी संस्थेचे कर्जदार असुन विवरणपत्रात नमुद कर्जे ही पीक आहेत. २) सदर कर्जाची उचल दिनांक ०१/०४/${startYear} नंतर झाली आहे. ३) उचल केलेल्या पीक कर्जाची विहीत मुदतीत संपुर्ण वसुली झाली आहे व सदर शेतकरी डॉ. पंजाबराव देशमुख व्याज सवलत योजने अंतर्गत लाभास पात्र आहेत.`;
-        
-        ws[XLSXStyle.utils.encode_cell({ r: rowIdx, c: 0 })] = { v: certText, t: 's', s: certStyleBody };
-        merges.push({ s: { r: rowIdx, c: 0 }, e: { r: rowIdx + 2, c: 14 } });
-
-        ws['!merges'] = merges;
-        ws['!ref'] = `A1:O${rowIdx + 3}`;
-        ws['!cols'] = [
-          { wch: 6 },  { wch: 10 }, { wch: 25 }, { wch: 8 },  { wch: 12 },
-          { wch: 10 }, { wch: 12 }, { wch: 12 }, { wch: 12 }, { wch: 12 },
-          { wch: 8 },  { wch: 10 }, { wch: 16 }, { wch: 14 }, { wch: 22 }
-        ];
-
-        const wb = XLSXStyle.utils.book_new();
-        XLSXStyle.utils.book_append_sheet(wb, ws, "Deshmukh Incentive List");
-        const excelBuffer = XLSXStyle.write(wb, { bookType: 'xlsx', type: 'array' });
-        const blob = new Blob([excelBuffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
-        downloadBlob(blob, `Dr_Panjabrao_Deshmukh_Incentive_List_${deshmukhFY}_${deshmukhCategory}.xlsx`);
-      };
+      const incentiveData = filteredIncentiveRaw.map((item, idx) => ({
+        ...item,
+        product: item.product.toLocaleString(),
+        id: idx + 1
+      }));
 
       const columns: Column<typeof incentiveData[0]>[] = [
         { header: 'अ. क्र.', accessorKey: 'id', width: '50px' },
@@ -6658,12 +5688,21 @@ const Reports = () => {
               <h2 className="text-xl font-bold text-center md:text-left">डॉ. पंजाबराव देशमुख व्याज सवलत योजना यादी</h2>
               <p className="text-sm text-center md:text-left opacity-80 mt-1">Detailed list for Dr. P. Deshmukh Interest Subvention</p>
             </div>
-            <button
-              onClick={handleDeshmukhDetailedExport}
-              className="flex items-center gap-2 px-3 py-2 bg-green-500/20 hover:bg-green-500/40 text-green-100 rounded-lg transition text-sm font-medium border border-green-400/30"
-            >
-              <Download size={16} /> Export Excel (प्रमाणपत्रासह)
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                onClick={handleDeshmukhDetailedExport}
+                className="flex items-center gap-2 px-3 py-2 bg-green-500/20 hover:bg-green-500/40 text-green-100 rounded-lg transition text-sm font-medium border border-green-400/30"
+              >
+                <Download size={16} /> Export Excel (प्रमाणपत्रासह)
+              </button>
+              <button
+                onClick={handleDeshmukhCombinedExport}
+                className="flex items-center gap-2 px-3 py-2 bg-white/15 hover:bg-white/25 text-white rounded-lg transition text-sm font-medium border border-white/30"
+                title="देशमुख योजना यादी व गोषवारा दोन्ही शीट्स एकाच Excel फाईलमध्ये डाउनलोड करा"
+              >
+                <FileSpreadsheet size={16} /> Combined Excel (यादी + गोषवारा)
+              </button>
+            </div>
           </div>
           <div className="flex-1 flex flex-col min-h-0 p-6 overflow-hidden">
             {fySelector}
@@ -6676,203 +5715,6 @@ const Reports = () => {
     }
 
     if (activeSubTab === 'Summary') {
-      const getCategoryLabel = (cat: string) => {
-        switch (cat) {
-          case 'ST': return 'आदिवासी घटक (ST)';
-          case 'SC': return 'विशेष घटक (SC)';
-          case 'OBC': return 'सर्व साधारण (OBC)';
-          case 'OPEN': return 'इतर (OPEN)';
-          default: return cat;
-        }
-      };
-
-      const categories = ['ST', 'OBC', 'SC', 'OPEN'];
-
-      const summaryData = categories.map((cat, idx) => {
-        const catItems = allResolvedIncentiveData.filter(item => 
-          item.category === cat && 
-          item.repaymentDate !== 'Ongoing (सुरु)' && 
-          item.subsidy !== null && 
-          item.subsidy > 0
-        );
-
-        let disbursement = 0, repayment = 0, totalProduct = 0, incentive = 0;
-
-        catItems.forEach(item => {
-          const isRepaid = item.repaymentDate !== 'Ongoing (सुरु)';
-          disbursement += item.principal;
-          if (isRepaid) repayment += item.principal;
-          totalProduct += item.product;
-          if (isRepaid) incentive += (item.subsidy || 0);
-        });
-
-        return {
-          id: idx + 1,
-          category: getCategoryLabel(cat),
-          crop: 'भात पिक',
-          memberCount: catItems.length,
-          disbursement,
-          repayment,
-          product: totalProduct,
-          subsidy: incentive,
-          totalBenefit: incentive
-        };
-      }).filter(item => item.memberCount > 0);
-
-      const handleDeshmukhSummaryExport = () => {
-        const ws: any = {};
-        const merges: any[] = [];
-
-        // Styles
-        const titleStyle = { font: { name: 'Calibri', sz: 10, bold: true }, alignment: { horizontal: 'center', vertical: 'center' } };
-        const subtitleStyle = { font: { name: 'Calibri', sz: 12, bold: true }, alignment: { horizontal: 'center', vertical: 'center' } };
-        const metaStyleLeft = { font: { name: 'Calibri', sz: 9, bold: true }, alignment: { horizontal: 'left', vertical: 'center' } };
-        const metaStyleRight = { font: { name: 'Calibri', sz: 9, bold: true }, alignment: { horizontal: 'right', vertical: 'center' } };
-
-        const headerStyle = {
-          font: { name: 'Calibri', sz: 9, bold: true },
-          alignment: { horizontal: 'center', vertical: 'center', wrapText: true },
-          fill: { fgColor: { rgb: 'E2E8F0' } },
-          border: {
-            top: { style: 'thin', color: { rgb: '000000' } },
-            bottom: { style: 'thin', color: { rgb: '000000' } },
-            left: { style: 'thin', color: { rgb: '000000' } },
-            right: { style: 'thin', color: { rgb: '000000' } }
-          }
-        };
-
-        const cellCenter = {
-          font: { name: 'Calibri', sz: 9 },
-          alignment: { horizontal: 'center', vertical: 'center' },
-          border: {
-            top: { style: 'thin', color: { rgb: 'D3D3D3' } },
-            bottom: { style: 'thin', color: { rgb: 'D3D3D3' } },
-            left: { style: 'thin', color: { rgb: 'D3D3D3' } },
-            right: { style: 'thin', color: { rgb: 'D3D3D3' } }
-          }
-        };
-
-        const cellLeft = {
-          font: { name: 'Calibri', sz: 9 },
-          alignment: { horizontal: 'left', vertical: 'center' },
-          border: {
-            top: { style: 'thin', color: { rgb: 'D3D3D3' } },
-            bottom: { style: 'thin', color: { rgb: 'D3D3D3' } },
-            left: { style: 'thin', color: { rgb: 'D3D3D3' } },
-            right: { style: 'thin', color: { rgb: 'D3D3D3' } }
-          }
-        };
-
-        const cellRight = {
-          font: { name: 'Calibri', sz: 9 },
-          alignment: { horizontal: 'right', vertical: 'center' },
-          border: {
-            top: { style: 'thin', color: { rgb: 'D3D3D3' } },
-            bottom: { style: 'thin', color: { rgb: 'D3D3D3' } },
-            left: { style: 'thin', color: { rgb: 'D3D3D3' } },
-            right: { style: 'thin', color: { rgb: 'D3D3D3' } }
-          }
-        };
-
-        const totalStyle = {
-          font: { name: 'Calibri', sz: 9, bold: true },
-          alignment: { horizontal: 'center', vertical: 'center' },
-          fill: { fgColor: { rgb: 'F1F5F9' } },
-          border: {
-            top: { style: 'thin', color: { rgb: '000000' } },
-            bottom: { style: 'double', color: { rgb: '000000' } },
-            left: { style: 'thin', color: { rgb: '000000' } },
-            right: { style: 'thin', color: { rgb: '000000' } }
-          }
-        };
-
-        const totalStyleRight = {
-          font: { name: 'Calibri', sz: 9, bold: true },
-          alignment: { horizontal: 'right', vertical: 'center' },
-          fill: { fgColor: { rgb: 'F1F5F9' } },
-          border: {
-            top: { style: 'thin', color: { rgb: '000000' } },
-            bottom: { style: 'double', color: { rgb: '000000' } },
-            left: { style: 'thin', color: { rgb: '000000' } },
-            right: { style: 'thin', color: { rgb: '000000' } }
-          }
-        };
-
-        ws['A1'] = { v: "संस्थेचे नाव :- आदिवासी विविध कार्यकारी सहकारी संस्था मर्यादित ईळदा र. नं. १४२५", t: 's', s: subtitleStyle };
-        merges.push({ s: { r: 0, c: 0 }, e: { r: 0, c: 8 } });
-
-        ws['A2'] = { v: "डॉ. पंजाबराव देशमुख ३% दराने पीक प्रोत्साहन व्याज सवलत योजना अनुदान मागणी प्रस्ताव", t: 's', s: subtitleStyle };
-        merges.push({ s: { r: 1, c: 0 }, e: { r: 1, c: 8 } });
-
-        ws['A4'] = { v: "बँकेचे व शाखेचे नाव :- केशोरी", t: 's', s: metaStyleLeft };
-        merges.push({ s: { r: 3, c: 0 }, e: { r: 3, c: 3 } });
-
-        ws['G4'] = { v: `हंगाम वर्ष (कर्ज वाटप) :- ${deshmukhFY}`, t: 's', s: metaStyleRight };
-        merges.push({ s: { r: 3, c: 6 }, e: { r: 3, c: 8 } });
-
-        ws['A5'] = { v: `पिक कर्ज वाटप वर्ष/कालावधी :- ०१/०४/${startYear} ते ३०/०६/${endYear}   ( एकत्रीकरण )`, t: 's', s: titleStyle };
-        merges.push({ s: { r: 4, c: 0 }, e: { r: 4, c: 8 } });
-
-        const headers1 = ["अ. क्र.", "प्रकार", "पिकाचे नाव", "सभासद संख्या", "कर्जवाटप रक्कम", "कर्ज परतफेड", "प्रॉडक्ट", "३% व्याज सवलत रुपये", "एकूण व्याज सवलत लाभाची रक्कम"];
-        headers1.forEach((val, colIdx) => {
-          const cellRef = XLSXStyle.utils.encode_cell({ r: 6, c: colIdx });
-          ws[cellRef] = { v: val, t: 's', s: headerStyle };
-        });
-
-        for (let colIdx = 0; colIdx < 9; colIdx++) {
-          const cellRef = XLSXStyle.utils.encode_cell({ r: 7, c: colIdx });
-          ws[cellRef] = { v: colIdx + 1, t: 'n', s: headerStyle };
-        }
-
-        let rowIdx = 8;
-        const allDataRows = [...summaryData];
-        if (allDataRows.length > 0) {
-          const totals = allDataRows.reduce((acc, curr) => ({
-            id: 0,
-            category: 'एकूण',
-            crop: '',
-            memberCount: acc.memberCount + curr.memberCount,
-            disbursement: acc.disbursement + curr.disbursement,
-            repayment: acc.repayment + curr.repayment,
-            product: acc.product + curr.product,
-            subsidy: acc.subsidy + curr.subsidy,
-            totalBenefit: acc.totalBenefit + curr.totalBenefit
-          }), { memberCount: 0, disbursement: 0, repayment: 0, product: 0, subsidy: 0, totalBenefit: 0 } as any);
-          allDataRows.push(totals);
-        }
-
-        allDataRows.forEach((item) => {
-          const isTotal = item.id === 0;
-          const st = isTotal ? totalStyle : cellCenter;
-          const stR = isTotal ? totalStyleRight : cellRight;
-
-          ws[XLSXStyle.utils.encode_cell({ r: rowIdx, c: 0 })] = { v: isTotal ? '' : item.id, t: isTotal ? 's' : 'n', s: st };
-          ws[XLSXStyle.utils.encode_cell({ r: rowIdx, c: 1 })] = { v: item.category, t: 's', s: isTotal ? totalStyle : cellLeft };
-          ws[XLSXStyle.utils.encode_cell({ r: rowIdx, c: 2 })] = { v: isTotal ? '' : item.crop, t: 's', s: st };
-          ws[XLSXStyle.utils.encode_cell({ r: rowIdx, c: 3 })] = { v: item.memberCount, t: 'n', s: st };
-          ws[XLSXStyle.utils.encode_cell({ r: rowIdx, c: 4 })] = { v: item.disbursement, t: 'n', s: stR };
-          ws[XLSXStyle.utils.encode_cell({ r: rowIdx, c: 5 })] = { v: item.repayment, t: 'n', s: stR };
-          ws[XLSXStyle.utils.encode_cell({ r: rowIdx, c: 6 })] = { v: item.product, t: 'n', s: stR };
-          ws[XLSXStyle.utils.encode_cell({ r: rowIdx, c: 7 })] = { v: item.subsidy, t: 'n', s: stR };
-          ws[XLSXStyle.utils.encode_cell({ r: rowIdx, c: 8 })] = { v: item.totalBenefit, t: 'n', s: stR };
-
-          rowIdx++;
-        });
-
-        ws['!merges'] = merges;
-        ws['!ref'] = `A1:I${rowIdx}`;
-        ws['!cols'] = [
-          { wch: 8 },  { wch: 25 }, { wch: 15 }, { wch: 15 }, { wch: 18 },
-          { wch: 18 }, { wch: 20 }, { wch: 18 }, { wch: 22 }
-        ];
-
-        const wb = XLSXStyle.utils.book_new();
-        XLSXStyle.utils.book_append_sheet(wb, ws, "Deshmukh Summary");
-        const excelBuffer = XLSXStyle.write(wb, { bookType: 'xlsx', type: 'array' });
-        const blob = new Blob([excelBuffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
-        downloadBlob(blob, `Dr_Panjabrao_Deshmukh_Incentive_Summary_${deshmukhFY}.xlsx`);
-      };
-
       const columns: Column<any>[] = [
         { header: 'अ. क्र.', accessorKey: 'id', render: (i) => i.id === 0 ? '' : i.id },
         { header: 'प्रवर्ग', accessorKey: 'category', render: (i) => i.id === 0 ? <span className="font-bold">{i.category}</span> : i.category },
@@ -6892,12 +5734,21 @@ const Reports = () => {
               <h2 className="text-xl font-bold text-center md:text-left">डॉ. पंजाबराव देशमुख व्याज सवलत योजना - एकत्रीकरण गोषवारा</h2>
               <p className="text-sm text-center md:text-left opacity-80 mt-1">Summary of Dr. P. Deshmukh Interest Subvention</p>
             </div>
-            <button
-              onClick={handleDeshmukhSummaryExport}
-              className="flex items-center gap-2 px-3 py-2 bg-green-500/20 hover:bg-green-500/40 text-green-100 rounded-lg transition text-sm font-medium border border-green-400/30"
-            >
-              <Download size={16} /> Export Excel
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                onClick={handleDeshmukhSummaryExport}
+                className="flex items-center gap-2 px-3 py-2 bg-green-500/20 hover:bg-green-500/40 text-green-100 rounded-lg transition text-sm font-medium border border-green-400/30"
+              >
+                <Download size={16} /> Export Excel
+              </button>
+              <button
+                onClick={handleDeshmukhCombinedExport}
+                className="flex items-center gap-2 px-3 py-2 bg-white/15 hover:bg-white/25 text-white rounded-lg transition text-sm font-medium border border-white/30"
+                title="देशमुख योजना यादी व गोषवारा दोन्ही शीट्स एकाच Excel फाईलमध्ये डाउनलोड करा"
+              >
+                <FileSpreadsheet size={16} /> Combined Excel (यादी + गोषवारा)
+              </button>
+            </div>
           </div>
           <div className="flex-1 flex flex-col min-h-0 p-6 overflow-hidden">
             {fySelector}
@@ -7046,6 +5897,575 @@ const Reports = () => {
     return null;
   };
 
+  const handleExportCategoryCombinedExcel = async () => {
+    const wb = XLSXStyle.utils.book_new();
+    const todayStr = format(new Date(), 'yyyy-MM-dd');
+
+    if (selectedCategory === 'loan') {
+      const demandInfo = computeDemandRegisterData(members, transactions, settings, demandDate);
+      const filteredRows = filterDemandRows(demandInfo.demandData);
+      const detailRows = filteredRows.length > 0 ? filteredRows : demandInfo.demandData;
+
+      XLSXStyle.utils.book_append_sheet(
+        wb,
+        buildDemandDetailedSheet(detailRows, demandDate, demandInfo.targetYear, demandFilter),
+        'Karj_Magani_Yadi'
+      );
+      XLSXStyle.utils.book_append_sheet(
+        wb,
+        buildDemandSummarySheet({
+          demandDate,
+          targetYear: demandInfo.targetYear,
+          largeStats: demandInfo.largeStats,
+          smallStats: demandInfo.smallStats,
+          totalStats1: demandInfo.totalStats1,
+          adivasiStats: demandInfo.adivasiStats,
+          nonAdivasiStats: demandInfo.nonAdivasiStats,
+          stTotalInterest: demandInfo.stTotalInterest,
+          mtTotalInterest: demandInfo.mtTotalInterest
+        }),
+        'Magani_Goshwara'
+      );
+
+      const appendLoanStatusSheet = (sheetName: string, title: string, items: typeof loanData) => {
+        const rows = items.map(d => [
+          d.memberNo,
+          d.name,
+          d.village,
+          d.loanType,
+          d.loanDate,
+          d.principal,
+          d.interest,
+          d.total,
+          d.overdueDays
+        ]);
+        const ws = buildGenericStyledSheet({
+          title,
+          subtitle: `तारीख: ${fmtDateDMY(todayStr)}`,
+          headers: ['सभासद क्र.', 'कर्जदार सभासदाचे नाव', 'गाव', 'कर्ज प्रकार', 'कर्ज उचल तारीख', 'मुद्दल बाकी (₹)', 'थकीत व्याज (₹)', 'एकूण बाकी (₹)', 'थकीत दिवस'],
+          rows,
+          totalsRow: [
+            'एकूण', '', '', '', '',
+            items.reduce((s, d) => s + d.principal, 0),
+            items.reduce((s, d) => s + d.interest, 0),
+            items.reduce((s, d) => s + d.total, 0),
+            ''
+          ],
+          alignments: ['center', 'left', 'center', 'center', 'center', 'right', 'right', 'right', 'center'],
+          colWidths: [12, 28, 16, 14, 15, 16, 16, 16, 12]
+        });
+        XLSXStyle.utils.book_append_sheet(wb, ws, sheetName);
+      };
+
+      appendLoanStatusSheet('All_Outstanding', 'सर्व कर्ज बाकी यादी (All Outstanding)', loanData);
+
+      const fyStart = new Date(activeStart);
+      const defaulterRows = loanData.filter(d => d.total > 0 && d.loanDate !== 'N/A' && new Date(d.loanDate) < fyStart);
+      appendLoanStatusSheet('Overdue_Defaulters', 'थकीत वसुली यादी (Overdue Defaulters)', defaulterRows);
+
+      const unpaidNpa = getFYLoans(activeStart, activeEnd, true).filter(item => !item.isRepaid);
+      const npaMap = new Map<string, any[]>();
+      unpaidNpa.forEach(item => {
+        const key = `${item.member.name.trim()}_${item.member.village.trim()}`;
+        if (!npaMap.has(key)) npaMap.set(key, []);
+        npaMap.get(key)!.push(item);
+      });
+      const npaRows = Array.from(npaMap.values()).map((groupItems, idx) => {
+        const first = groupItems[0];
+        let stPrin = 0, mtPrin = 0, stInt = 0, mtInt = 0;
+        groupItems.forEach(item => {
+          if (item.member.loanType === 'Medium Term') {
+            mtPrin += item.remainingPrincipal;
+            mtInt += item.interest6 || 0;
+          } else {
+            stPrin += item.remainingPrincipal;
+            stInt += item.interest6 || 0;
+          }
+        });
+        return [
+          idx + 1,
+          groupItems.map(i => i.member.memberNo).filter((v, idx2, a) => a.indexOf(v) === idx2).join(', '),
+          first.member.name,
+          first.member.village,
+          first.member.ledgerPageNo || first.member.memberNo || '-',
+          stPrin,
+          mtPrin,
+          stInt,
+          mtInt
+        ];
+      });
+      XLSXStyle.utils.book_append_sheet(
+        wb,
+        buildGenericStyledSheet({
+          title: `दिनांक ${fmtDateDMY(activeEnd)} ची थकीत कर्जदार व NPA यादी`,
+          headers: ['अ. क्र.', 'सभासद क्र.', 'कर्जदार सभासदाचे नाव', 'गाव', 'खाते पान क्र.', 'अमु बाकी (₹)', 'ममु बाकी (₹)', 'अमु थकीत व्याज (₹)', 'ममु थकीत व्याज (₹)'],
+          rows: npaRows,
+          totalsRow: [
+            '', '', 'एकूण', '', '',
+            npaRows.reduce((s, r) => s + Number(r[5]), 0),
+            npaRows.reduce((s, r) => s + Number(r[6]), 0),
+            npaRows.reduce((s, r) => s + Number(r[7]), 0),
+            npaRows.reduce((s, r) => s + Number(r[8]), 0)
+          ],
+          alignments: ['center', 'center', 'left', 'center', 'center', 'right', 'right', 'right', 'right'],
+          colWidths: [8, 14, 28, 16, 14, 15, 15, 16, 16]
+        }),
+        'NPA_List'
+      );
+
+      const ratePerAcre = settings.nclRatePerAcre || 32000;
+      const cropRows = members.map((m, idx) => {
+        const landVal = parseFloat(m.landArea || '0') || 0;
+        return [
+          idx + 1,
+          m.memberNo,
+          m.name,
+          m.village,
+          Number(landVal.toFixed(2)),
+          'धान (Paddy) / सोयाबीन',
+          Math.round(landVal * ratePerAcre)
+        ];
+      });
+      XLSXStyle.utils.book_append_sheet(
+        wb,
+        buildGenericStyledSheet({
+          title: '७/१२ आणि ८-अ नुसार पीक पेरा अहवाल',
+          headers: ['अ.क्र.', 'सभासद क्र.', 'नाव', 'गाव', 'आराजी / क्षेत्र (Ha.R)', 'पीक पेरा (Crop Sown)', 'कर्ज मर्यादा (₹)'],
+          rows: cropRows,
+          totalsRow: [
+            '', '', 'एकूण', '',
+            Number(cropRows.reduce((s, r) => s + Number(r[4]), 0).toFixed(2)),
+            '',
+            cropRows.reduce((s, r) => s + Number(r[6]), 0)
+          ],
+          alignments: ['center', 'center', 'left', 'center', 'right', 'center', 'right'],
+          colWidths: [8, 12, 28, 16, 18, 24, 16]
+        }),
+        'Crop_Wise_7_12'
+      );
+
+      await saveWorkbookBlob(wb, `Loan_All_Reports_${demandDate}.xlsx`);
+      return;
+    }
+
+    if (selectedCategory === 'schemes') {
+      const { startYear, endYear, allResolvedIncentiveData, summaryData } = computeDeshmukhIncentiveData(
+        members,
+        transactions,
+        deshmukhFY
+      );
+      const filteredList = allResolvedIncentiveData.filter(
+        item => deshmukhCategory === 'ALL' || item.category === deshmukhCategory
+      );
+      XLSXStyle.utils.book_append_sheet(
+        wb,
+        buildDeshmukhDetailedSheet(filteredList, startYear, endYear, deshmukhCategory, fmtDateDMY),
+        'Deshmukh_List'
+      );
+      XLSXStyle.utils.book_append_sheet(
+        wb,
+        buildDeshmukhSummarySheet(summaryData, deshmukhFY, startYear, endYear),
+        'Deshmukh_Summary'
+      );
+      await saveWorkbookBlob(wb, `Dr_Panjabrao_Deshmukh_All_${deshmukhFY}.xlsx`);
+      return;
+    }
+
+    if (selectedCategory === 'bank_incentive') {
+      const allIncentiveLoans = getFYLoans(activeStart, activeEnd);
+      const appendIncentiveBracketSheet = (sheetName: string, title: string, list: typeof allIncentiveLoans) => {
+        const rows = list.map((item, idx) => [
+          idx + 1,
+          item.member.name,
+          fmtDateDMY(item.loanDate),
+          item.loanAmount,
+          fmtDateDMY(item.repaymentDate),
+          item.repaymentAmount,
+          item.days,
+          item.product,
+          item.interest3 || 0,
+          item.interest2_5 || 0
+        ]);
+        XLSXStyle.utils.book_append_sheet(
+          wb,
+          buildGenericStyledSheet({
+            title,
+            subtitle: `कालावधी: ${fmtDateDMY(activeStart)} ते ${fmtDateDMY(activeEnd)}`,
+            headers: ['अ. क्र.', 'सभासदांचे नाव', 'कर्ज तारीख', 'कर्ज रक्कम', 'परतफेड तारीख', 'परतफेड रक्कम', 'दिवस', 'प्रॉडक्ट', '3% व्याज', '2.50% व्याज'],
+            rows,
+            totalsRow: [
+              '', 'एकूण', '',
+              list.reduce((s, i) => s + i.loanAmount, 0),
+              '',
+              list.reduce((s, i) => s + i.repaymentAmount, 0),
+              '',
+              list.reduce((s, i) => s + i.product, 0),
+              list.reduce((s, i) => s + (i.interest3 || 0), 0),
+              list.reduce((s, i) => s + (i.interest2_5 || 0), 0)
+            ],
+            alignments: ['center', 'left', 'center', 'right', 'center', 'right', 'center', 'right', 'right', 'right'],
+            colWidths: [8, 28, 14, 15, 14, 15, 10, 16, 14, 14]
+          }),
+          sheetName
+        );
+      };
+
+      appendIncentiveBracketSheet('Within_50000', 'बँक प्रोत्साहन - ५०,००० /- पावेतो', allIncentiveLoans.filter(i => i.loanAmount <= 50000));
+      appendIncentiveBracketSheet('Above_50000', 'बँक प्रोत्साहन - ५०,००० /- चे वरील', allIncentiveLoans.filter(i => i.loanAmount > 50000));
+
+      const limits = [
+        { title: '50,000 /- पावेतो', above: false },
+        { title: '50,000 /- चे वरील', above: true }
+      ];
+      const summaryRows = limits.map((l, idx) => {
+        const filtered = allIncentiveLoans.filter(item => (l.above ? item.loanAmount > 50000 : item.loanAmount <= 50000));
+        const disb = filtered.reduce((s, i) => s + i.loanAmount, 0);
+        const repay = filtered.reduce((s, i) => s + i.repaymentAmount, 0);
+        const prod = filtered.reduce((s, i) => s + i.product, 0);
+        const int3 = filtered.reduce((s, i) => s + (i.interest3 || 0), 0);
+        const int2_5 = filtered.reduce((s, i) => s + (i.interest2_5 || 0), 0);
+        const repaidCnt = filtered.filter(i => i.isRepaid).length;
+        const bal = disb - repay;
+        return [idx + 1, filtered.length, l.title, disb, fmtDateDMY(activeEnd), repaidCnt, repay, prod, int3, int2_5, bal, repay + bal];
+      });
+      XLSXStyle.utils.book_append_sheet(
+        wb,
+        buildGenericStyledSheet({
+          title: 'Bank Incentive Summary (गोषवारा)',
+          subtitle: `कालावधी: ${fmtDateDMY(activeStart)} ते ${fmtDateDMY(activeEnd)}`,
+          headers: ['अ. क्र.', 'सभासद संख्या', 'कर्ज वाटप मर्यादा', 'कर्जवाटप रक्कम', 'परतफेड दिनांक', 'परतफेड सभासद', 'परतफेड रक्कम', 'प्रॉडक्ट', '3% व्याज', '2.50% व्याज', 'चालु कर्जबाकी', 'एकूण'],
+          rows: summaryRows,
+          totalsRow: [
+            '',
+            summaryRows.reduce((s, r) => s + Number(r[1]), 0),
+            'एकूण',
+            summaryRows.reduce((s, r) => s + Number(r[3]), 0),
+            '',
+            summaryRows.reduce((s, r) => s + Number(r[5]), 0),
+            summaryRows.reduce((s, r) => s + Number(r[6]), 0),
+            summaryRows.reduce((s, r) => s + Number(r[7]), 0),
+            summaryRows.reduce((s, r) => s + Number(r[8]), 0),
+            summaryRows.reduce((s, r) => s + Number(r[9]), 0),
+            summaryRows.reduce((s, r) => s + Number(r[10]), 0),
+            summaryRows.reduce((s, r) => s + Number(r[11]), 0)
+          ],
+          alignments: ['center', 'center', 'left', 'right', 'center', 'center', 'right', 'right', 'right', 'right', 'right', 'right'],
+          colWidths: [8, 12, 22, 16, 14, 14, 16, 18, 14, 14, 16, 16]
+        }),
+        'Summary_Goshwara'
+      );
+
+      await saveWorkbookBlob(wb, `Bank_Incentive_All_${activeStart}_to_${activeEnd}.xlsx`);
+      return;
+    }
+
+    if (selectedCategory === 'financial') {
+      XLSXStyle.utils.book_append_sheet(
+        wb,
+        buildGenericStyledSheet({
+          title: 'Daybook (रोजकीर्द)',
+          subtitle: `तारीख: ${fmtDateDMY(todayStr)}`,
+          headers: ['तारीख', 'प्रकार', 'खाते', 'तपशील', 'रक्कम (₹)'],
+          rows: financialData.map(t => [
+            fmtDateDMY(t.date),
+            t.type === 'Credit' ? 'Receipt (जमा)' : 'Payment (खर्च)',
+            t.accountType,
+            t.details || '',
+            Number(t.amount || 0)
+          ]),
+          alignments: ['center', 'center', 'center', 'left', 'right'],
+          colWidths: [14, 18, 16, 36, 16]
+        }),
+        'Daybook'
+      );
+
+      const groupByCat = (txns: typeof transactions): Record<string, number> =>
+        txns.reduce<Record<string, number>>((acc, curr) => {
+          const cat = curr.accountType === 'Expense' ? (curr.expenseCategory || 'General Expense') : curr.accountType;
+          acc[cat] = (Number(acc[cat]) || 0) + Number(curr.amount);
+          return acc;
+        }, {});
+      const receiptGroups = groupByCat(transactions.filter(t => t.type === 'Credit'));
+      const paymentGroups = groupByCat(transactions.filter(t => t.type === 'Debit'));
+      const totalReceipts = Object.values(receiptGroups).reduce((a, b) => a + b, 0);
+      const totalPayments = Object.values(paymentGroups).reduce((a, b) => a + b, 0);
+      const rpRows: Array<Array<string | number>> = [
+        ...Object.entries(receiptGroups).map(([cat, amt]) => [cat, 'RECEIPT (जमा)', amt]),
+        ...Object.entries(paymentGroups).map(([cat, amt]) => [cat, 'PAYMENT (खर्च)', amt]),
+        ['एकूण जमा (Total Receipts)', 'Summary', totalReceipts],
+        ['एकूण खर्च (Total Payments)', 'Summary', totalPayments]
+      ];
+      XLSXStyle.utils.book_append_sheet(
+        wb,
+        buildGenericStyledSheet({
+          title: 'Receipt & Payment Account (जमा-खर्च पत्रक)',
+          headers: ['तपशील / खाते (Category)', 'प्रकार (Type)', 'रक्कम (₹)'],
+          rows: rpRows,
+          totalsRow: ['Closing Balance (अखेर शिल्लक)', '', totalReceipts - totalPayments],
+          alignments: ['left', 'center', 'right'],
+          colWidths: [34, 18, 18]
+        }),
+        'Receipt_and_Payment'
+      );
+
+      const realizedInterest = transactions
+        .filter(t => t.type === 'Credit' && (t.accountType === 'Loan' || t.details.toLowerCase().includes('interest')))
+        .reduce((acc, curr) => acc + (curr.interestPaid || 0), 0);
+      const accruedInterest = members.reduce((acc, curr) => acc + (curr.loanInterestDue || 0), 0);
+      const expenses = transactions.filter(t => t.type === 'Debit' && t.accountType === 'Expense').reduce((acc, curr) => acc + curr.amount, 0);
+      const netProfit = (realizedInterest + accruedInterest) - expenses;
+      XLSXStyle.utils.book_append_sheet(
+        wb,
+        buildGenericStyledSheet({
+          title: 'Profit & Loss Statement (नफा-तोटा पत्रक)',
+          headers: ['तपशील (Item)', 'रक्कम (₹)'],
+          rows: [
+            ['Realized Interest Income (वसूल व्याज उत्पन्न)', realizedInterest],
+            ['Accrued Interest Due (येणे बाकी व्याज)', accruedInterest],
+            ['Total Interest Income (एकूण व्याज उत्पन्न)', realizedInterest + accruedInterest],
+            ['Total Expenses (एकूण खर्च)', expenses]
+          ],
+          totalsRow: ['Estimated Net Profit (अंदाजित निव्वळ नफा)', netProfit],
+          alignments: ['left', 'right'],
+          colWidths: [42, 20]
+        }),
+        'Profit_and_Loss'
+      );
+
+      const totalShares = members.reduce((acc, curr) => acc + Number(curr.shareBalance), 0);
+      const totalSavings = members.reduce((acc, curr) => acc + Number(curr.savingsBalance), 0);
+      const totalLoanPrincipal = members.reduce((acc, curr) => acc + Number(curr.loanPrincipal), 0);
+      XLSXStyle.utils.book_append_sheet(
+        wb,
+        buildGenericStyledSheet({
+          title: 'Balance Sheet (ताळेबंद)',
+          subtitle: `As of ${fmtDateDMY(todayStr)}`,
+          headers: ['बाजू (Side)', 'तपशील (Particulars)', 'रक्कम (₹)'],
+          rows: [
+            ['LIABILITIES (देणी)', 'Share Capital (वसूल भागभांडवल)', totalShares],
+            ['LIABILITIES (देणी)', 'Members Savings (ठेवी)', totalSavings],
+            ['ASSETS (मालमत्ता)', 'Loans Outstanding (कर्ज येणे बाकी)', totalLoanPrincipal]
+          ],
+          alignments: ['center', 'left', 'right'],
+          colWidths: [22, 36, 20]
+        }),
+        'Balance_Sheet'
+      );
+
+      await saveWorkbookBlob(wb, `Financial_All_Reports_${todayStr}.xlsx`);
+      return;
+    }
+
+    if (selectedCategory === 'membership') {
+      const shareMembers = members
+        .filter(m => (m.shareBalance || 0) > 0)
+        .sort((a, b) => {
+          const numA = parseInt(a.memberNo.replace(/\D/g, '')) || 0;
+          const numB = parseInt(b.memberNo.replace(/\D/g, '')) || 0;
+          return numA !== numB ? numA - numB : a.memberNo.localeCompare(b.memberNo);
+        });
+      XLSXStyle.utils.book_append_sheet(
+        wb,
+        buildGenericStyledSheet({
+          title: 'Shares Capital Register (भागभांडवल यादी)',
+          headers: ['सभासद क्र.', 'सभासदांचे नाव', 'गाव', 'प्रवर्ग', 'लिंग', 'भागभांडवल / शेअर्स (₹)'],
+          rows: shareMembers.map(m => [m.memberNo, m.name, m.village, m.category || '', m.gender || '', m.shareBalance || 0]),
+          totalsRow: ['एकूण', '', '', '', '', shareMembers.reduce((s, m) => s + (m.shareBalance || 0), 0)],
+          alignments: ['center', 'left', 'center', 'center', 'center', 'right'],
+          colWidths: [12, 28, 16, 12, 12, 20]
+        }),
+        'Shares_Capital'
+      );
+
+      const casteSummary = ['ST', 'SC', 'OBC', 'OPEN'].map(cat => {
+        const grp = members.filter(m => m.category === cat);
+        return ['प्रवर्ग (Caste)', cat, grp.length, grp.reduce((s, m) => s + (m.shareBalance || 0), 0), grp.reduce((s, m) => s + (m.loanPrincipal || 0), 0)];
+      });
+      const genderSummary = ['Male', 'Female'].map(g => {
+        const grp = members.filter(m => m.gender === g);
+        return ['लिंग (Gender)', g === 'Male' ? 'पुरुष (Male)' : 'महिला (Female)', grp.length, grp.reduce((s, m) => s + (m.shareBalance || 0), 0), grp.reduce((s, m) => s + (m.loanPrincipal || 0), 0)];
+      });
+      XLSXStyle.utils.book_append_sheet(
+        wb,
+        buildGenericStyledSheet({
+          title: 'प्रवर्ग व लिंग निहाय गोषवारा (Caste & Gender Summary)',
+          headers: ['वर्गीकरण', 'गट', 'सभासद संख्या', 'एकूण शेअर्स (₹)', 'एकूण कर्ज बाकी (₹)'],
+          rows: [...casteSummary, ...genderSummary],
+          totalsRow: ['एकूण सभासद', '', members.length, members.reduce((s, m) => s + (m.shareBalance || 0), 0), members.reduce((s, m) => s + (m.loanPrincipal || 0), 0)],
+          alignments: ['center', 'left', 'center', 'right', 'right'],
+          colWidths: [18, 20, 14, 18, 18]
+        }),
+        'Caste_Gender_Summary'
+      );
+
+      const allActiveLoans = getFYLoans(activeStart, activeEnd, true);
+      const loanLookup = new Map();
+      allActiveLoans.forEach(l => loanLookup.set(l.member.id, l));
+      const voterRows = members.filter(m => m.isActive).map((m, idx) => {
+        const currentLoan = loanLookup.get(m.id);
+        const hasOverdue = currentLoan && !currentLoan.isRepaid && currentLoan.interest6 && currentLoan.interest6 > 0;
+        return [idx + 1, m.memberNo, m.name, m.village, m.shareBalance || 0, hasOverdue ? 'थकबाकीदार (अपात्र)' : 'पात्र (Eligible)'];
+      });
+      XLSXStyle.utils.book_append_sheet(
+        wb,
+        buildGenericStyledSheet({
+          title: 'पात्र मतदार यादी (Voter List)',
+          headers: ['अ.क्र.', 'सभासद क्र.', 'नाव', 'गाव', 'शेअर्स (₹)', 'मतदान पात्रता'],
+          rows: voterRows,
+          alignments: ['center', 'center', 'left', 'center', 'right', 'center'],
+          colWidths: [8, 12, 28, 16, 14, 22]
+        }),
+        'Voter_List'
+      );
+
+      const divRows = shareMembers.map((m, idx) => [
+        idx + 1,
+        m.memberNo,
+        m.name,
+        m.village,
+        m.shareBalance,
+        Math.round(m.shareBalance * (dividendRate / 100))
+      ]);
+      XLSXStyle.utils.book_append_sheet(
+        wb,
+        buildGenericStyledSheet({
+          title: `लाभांश वाटप यादी (Dividend @ ${dividendRate}%)`,
+          headers: ['अ.क्र.', 'सभासद क्र.', 'नाव', 'गाव', 'शेअर्स (₹)', 'लाभांश रक्कम (₹)'],
+          rows: divRows,
+          totalsRow: ['', '', 'एकूण', '', divRows.reduce((s, r) => s + Number(r[4]), 0), divRows.reduce((s, r) => s + Number(r[5]), 0)],
+          alignments: ['center', 'center', 'left', 'center', 'right', 'right'],
+          colWidths: [8, 12, 28, 16, 16, 18]
+        }),
+        'Dividend_Distribution'
+      );
+
+      const kycRows = members.map((m, idx) => {
+        const missing = [];
+        if (!m.aadhar || m.aadhar.length < 12) missing.push('आधार कार्ड');
+        if (!m.bankAccountNo) missing.push('बँक खाते');
+        if (!m.mobile || m.mobile.length < 10) missing.push('मोबाईल क्र.');
+        if (!m.photoUrl) missing.push('फोटो');
+        return [idx + 1, m.memberNo, m.name, m.village, m.aadhar || '-', m.bankAccountNo || '-', m.mobile || '-', missing.length > 0 ? missing.join(', ') : 'सर्व पूर्ण (All OK)'];
+      });
+      XLSXStyle.utils.book_append_sheet(
+        wb,
+        buildGenericStyledSheet({
+          title: 'KYC आणि डॉक्युमेंट्स तपासणी अहवाल',
+          headers: ['अ.क्र.', 'सभासद क्र.', 'नाव', 'गाव', 'आधार क्र.', 'बँक खाते', 'मोबाईल', 'अपूर्ण कागदपत्रे / माहिती'],
+          rows: kycRows,
+          alignments: ['center', 'center', 'left', 'center', 'center', 'center', 'center', 'left'],
+          colWidths: [8, 12, 26, 14, 16, 18, 14, 28]
+        }),
+        'KYC_Documents'
+      );
+
+      await saveWorkbookBlob(wb, `Membership_All_Reports_${todayStr}.xlsx`);
+      return;
+    }
+
+    if (selectedCategory === ('inventory' as CategoryId)) {
+      const totalPurchaseBags = paddyPurchases.reduce((acc, curr) => acc + (Number(curr.godownBags) || 0) + (Number(curr.shedBags) || 0) + (Number(curr.openBags) || 0), 0);
+      const totalPurchaseWeight = paddyPurchases.reduce((acc, curr) => acc + (Number(curr.godownWeight) || 0) + (Number(curr.shedWeight) || 0) + (Number(curr.openWeight) || 0), 0);
+      const totalDispatchBags = dispatches.reduce((acc, curr) => acc + (Number(curr.bags) || 0), 0);
+      const totalDispatchWeight = dispatches.reduce((acc, curr) => acc + (Number(curr.weight) || 0), 0);
+      const godownBags = paddyPurchases.reduce((acc, curr) => acc + (Number(curr.godownBags) || 0), 0) - dispatches.filter(d => d.storageSource === 'Godown').reduce((acc, curr) => acc + (Number(curr.bags) || 0), 0);
+      const shedBags = paddyPurchases.reduce((acc, curr) => acc + (Number(curr.shedBags) || 0), 0) - dispatches.filter(d => d.storageSource === 'Shed').reduce((acc, curr) => acc + (Number(curr.bags) || 0), 0);
+      const openBags = paddyPurchases.reduce((acc, curr) => acc + (Number(curr.openBags) || 0), 0) - dispatches.filter(d => d.storageSource === 'Open').reduce((acc, curr) => acc + (Number(curr.bags) || 0), 0);
+
+      XLSXStyle.utils.book_append_sheet(
+        wb,
+        buildGenericStyledSheet({
+          title: 'Paddy Stock Report (धान साठा अहवाल)',
+          subtitle: `तारीख: ${fmtDateDMY(todayStr)}`,
+          headers: ['तपशील / साठा विभाग', 'पोती (Bags)', 'वजन (Qtl)'],
+          rows: [
+            ['Total Purchased (एकूण खरेदी)', totalPurchaseBags, Number(totalPurchaseWeight.toFixed(2))],
+            ['Total Dispatched (एकूण वाहतूक)', totalDispatchBags, Number(totalDispatchWeight.toFixed(2))],
+            ['Current Stock (सध्याचा एकूण साठा)', totalPurchaseBags - totalDispatchBags, Number((totalPurchaseWeight - totalDispatchWeight).toFixed(2))],
+            ['Godown Stock (गोदाम)', godownBags, '-'],
+            ['Shed Stock (शेड)', shedBags, '-'],
+            ['Open Stock (उघड्यावर)', openBags, '-']
+          ],
+          alignments: ['left', 'right', 'right'],
+          colWidths: [34, 16, 16]
+        }),
+        'Paddy_Stock'
+      );
+
+      const getAdjustment = (item: any) =>
+        inventoryAdjustments.filter(a => a.item === item).reduce((acc, curr) => curr.type === 'Damage' ? acc - curr.quantity : acc + curr.quantity, 0);
+      const pNew = paddyPurchases.reduce((acc, curr) => acc + (Number(curr.newBags) || 0), 0);
+      const pOld = paddyPurchases.reduce((acc, curr) => acc + (Number(curr.oldBags) || 0), 0);
+      const pUsed = paddyPurchases.reduce((acc, curr) => acc + (Number(curr.usedOnceBags) || 0), 0);
+      const aNew = getAdjustment('NewBags');
+      const aOld = getAdjustment('OldBags');
+      const aUsed = getAdjustment('UsedOnceBags');
+      XLSXStyle.utils.book_append_sheet(
+        wb,
+        buildGenericStyledSheet({
+          title: 'Gunny Bags Inventory (रिकाम्या पोत्यांचा साठा)',
+          headers: ['पोत्यांचा प्रकार', 'प्रारंभिक / जमा साठा', 'खरेदीत वापरलेले', 'शिल्लक साठा'],
+          rows: [
+            ['New Bags (नवीन)', aNew, pNew, aNew - pNew],
+            ['Old Bags (जुने)', aOld, pOld, aOld - pOld],
+            ['Used Once (एकदा वापरलेले)', aUsed, pUsed, aUsed - pUsed]
+          ],
+          totalsRow: ['एकूण', aNew + aOld + aUsed, pNew + pOld + pUsed, (aNew - pNew) + (aOld - pOld) + (aUsed - pUsed)],
+          alignments: ['left', 'right', 'right', 'right'],
+          colWidths: [28, 22, 18, 16]
+        }),
+        'Gunny_Bags'
+      );
+
+      const seasonRows = paddySeasons.map(season => {
+        const sp = paddyPurchases.filter(p => p.season === season.code);
+        const pBags = sp.reduce((acc, curr) => acc + (Number(curr.newBags) || 0) + (Number(curr.oldBags) || 0) + (Number(curr.usedOnceBags) || 0), 0);
+        const pWt = sp.reduce((acc, curr) => acc + (Number(curr.newWeight) || 0) + (Number(curr.oldWeight) || 0) + (Number(curr.usedOnceWeight) || 0), 0);
+        const sd = dispatches.filter(d => d.season === season.code);
+        const dBags = sd.reduce((acc, curr) => acc + (Number(curr.bags) || 0), 0);
+        const dWt = sd.reduce((acc, curr) => acc + (Number(curr.weight) || 0), 0);
+        const bBags = Math.max(0, pBags - dBags);
+        const bWt = Math.max(0, pWt - dWt);
+        const actBags = season.actualBags !== undefined ? season.actualBags : bBags;
+        const actWt = season.actualWeight !== undefined ? season.actualWeight : bWt;
+        const lossWt = Math.max(0, bWt - actWt);
+        return [
+          season.code,
+          pBags, Number(pWt.toFixed(2)),
+          dBags, Number(dWt.toFixed(2)),
+          bBags, Number(bWt.toFixed(2)),
+          actBags, Number(actWt.toFixed(2)),
+          Number(lossWt.toFixed(2))
+        ];
+      });
+      XLSXStyle.utils.book_append_sheet(
+        wb,
+        buildGenericStyledSheet({
+          title: 'Paddy Season Summary (हंगामनिहाय धान गोषवारा)',
+          headers: ['हंगाम', 'खरेदी पोती', 'खरेदी वजन (Qtl)', 'वाहतूक पोती', 'वाहतूक वजन (Qtl)', 'बुक शिल्लक पोती', 'बुक वजन (Qtl)', 'प्रत्यक्ष पोती', 'प्रत्यक्ष वजन (Qtl)', 'घट वजन (Qtl)'],
+          rows: seasonRows,
+          totalsRow: [
+            'एकूण',
+            seasonRows.reduce((s, r) => s + Number(r[1]), 0),
+            Number(seasonRows.reduce((s, r) => s + Number(r[2]), 0).toFixed(2)),
+            seasonRows.reduce((s, r) => s + Number(r[3]), 0),
+            Number(seasonRows.reduce((s, r) => s + Number(r[4]), 0).toFixed(2)),
+            seasonRows.reduce((s, r) => s + Number(r[5]), 0),
+            Number(seasonRows.reduce((s, r) => s + Number(r[6]), 0).toFixed(2)),
+            seasonRows.reduce((s, r) => s + Number(r[7]), 0),
+            Number(seasonRows.reduce((s, r) => s + Number(r[8]), 0).toFixed(2)),
+            Number(seasonRows.reduce((s, r) => s + Number(r[9]), 0).toFixed(2))
+          ],
+          alignments: ['center', 'right', 'right', 'right', 'right', 'right', 'right', 'right', 'right', 'right'],
+          colWidths: [14, 12, 16, 12, 16, 15, 16, 14, 16, 14]
+        }),
+        'Season_Summary'
+      );
+
+      await saveWorkbookBlob(wb, `Inventory_All_Reports_${todayStr}.xlsx`);
+    }
+  };
+
   const renderContent = () => {
     switch (selectedCategory) {
       case 'financial': return renderFinancial();
@@ -7107,16 +6527,26 @@ const Reports = () => {
       {/* Top Navigation Bar */}
       <div className="bg-white dark:bg-slate-800 border-b dark:border-slate-700 p-4 shadow-sm z-10">
         <div className="flex flex-col gap-4">
-          <div className="flex items-center gap-3">
-            <button onClick={handleBack} className="p-2 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-full transition text-slate-600 dark:text-slate-300">
-              <ArrowLeft size={20} />
-            </button>
-            <div className={`p-2 rounded-lg ${currentCategory?.color} text-white`}>
-              {currentCategory?.icon}
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <button onClick={handleBack} className="p-2 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-full transition text-slate-600 dark:text-slate-300">
+                <ArrowLeft size={20} />
+              </button>
+              <div className={`p-2 rounded-lg ${currentCategory?.color} text-white`}>
+                {currentCategory?.icon}
+              </div>
+              <h1 className="text-xl font-bold text-slate-800 dark:text-white">
+                {currentCategory?.title}
+              </h1>
             </div>
-            <h1 className="text-xl font-bold text-slate-800 dark:text-white">
-              {currentCategory?.title}
-            </h1>
+            <button
+              onClick={handleExportCategoryCombinedExcel}
+              className="px-4 py-2 rounded-lg text-sm font-semibold transition-all shadow bg-teal-600 hover:bg-teal-700 text-white flex items-center gap-2"
+              title="या विभागातील सर्व अहवाल एकाच Excel फाईलमध्ये वेगवेगळ्या शीट्सवर डाउनलोड करा"
+            >
+              <FileSpreadsheet size={16} />
+              Combined Excel (सर्व शीट्स)
+            </button>
           </div>
 
           {/* Sub-Tabs Scroller */}
