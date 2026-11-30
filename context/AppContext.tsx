@@ -9,6 +9,7 @@ import {
 import { db, auth, signInWithEmail, signUpWithEmail, signOutUser, sendPasswordResetEmail as sendResetEmail, setupRecaptcha, signInWithPhone, verifyOTP, clearRecaptcha } from '../services/firebase';
 import { doc, setDoc, getDoc, onSnapshot } from 'firebase/firestore';
 import { onAuthStateChanged, User, ConfirmationResult, ApplicationVerifier } from 'firebase/auth';
+import { computeSatbaraTotals, mergeSatbaraLists } from '../utils/paddySatbara';
 
 interface AppContextType {
   members: Member[];
@@ -75,6 +76,7 @@ interface AppContextType {
   updatePaddySocietyBill: (bill: PaddySocietyBill) => void;
   deletePaddySocietyBill: (id: string) => void;
   upsertPaddyFarmerProfiles: (profiles: PaddyFarmerProfile[]) => void;
+  savePaddyFarmerProfile: (profile: PaddyFarmerProfile) => void;
   addPaddyToken: (token: PaddyTokenRecord) => void;
   updatePaddyToken: (token: PaddyTokenRecord) => void;
   deletePaddyToken: (id: string) => void;
@@ -979,8 +981,59 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     setPaddyFarmerProfiles(prev => {
       const map = new Map<string, PaddyFarmerProfile>();
       prev.forEach(p => map.set(`${sanitizeSeasonCode(p.season)}_${p.paddyFarmerId.trim().toLowerCase()}`, p));
-      profiles.forEach(p => map.set(`${sanitizeSeasonCode(p.season)}_${p.paddyFarmerId.trim().toLowerCase()}`, p));
+      profiles.forEach(p => {
+        const key = `${sanitizeSeasonCode(p.season)}_${p.paddyFarmerId.trim().toLowerCase()}`;
+        const existing = map.get(key);
+        if (!existing) {
+          const satbaraList = p.satbaraList || [];
+          const totals = satbaraList.length > 0 ? computeSatbaraTotals(satbaraList) : null;
+          map.set(key, totals ? { ...p, satbaraList, ...totals } : p);
+          return;
+        }
+        const mergedSatbara = mergeSatbaraLists(existing.satbaraList || [], p.satbaraList || []);
+        const totals = mergedSatbara.length > 0 ? computeSatbaraTotals(mergedSatbara) : null;
+        map.set(key, {
+          ...existing,
+          ...p,
+          id: existing.id,
+          memberId: p.memberId || existing.memberId,
+          memberNo: p.memberNo || existing.memberNo,
+          nameEn: p.nameEn || existing.nameEn,
+          villageEn: p.villageEn || existing.villageEn,
+          mobile: p.mobile || existing.mobile,
+          aadhar: p.aadhar || existing.aadhar,
+          bankAccountNo: p.bankAccountNo || existing.bankAccountNo,
+          govtFarmerId: p.govtFarmerId || existing.govtFarmerId,
+          isTribal: p.isTribal !== undefined ? p.isTribal : existing.isTribal,
+          farmerCategory: p.farmerCategory || existing.farmerCategory,
+          satbaraList: mergedSatbara.length > 0 ? mergedSatbara : existing.satbaraList,
+          totalPaddyAreaHa: totals ? totals.totalPaddyAreaHa : (p.totalPaddyAreaHa ?? existing.totalPaddyAreaHa),
+          totalLandAreaHa: totals ? totals.totalLandAreaHa : (p.totalLandAreaHa ?? existing.totalLandAreaHa),
+          registeredAcres: totals ? totals.registeredAcres : (p.registeredAcres ?? existing.registeredAcres)
+        });
+      });
       return Array.from(map.values());
+    });
+  };
+
+  const savePaddyFarmerProfile = (profile: PaddyFarmerProfile) => {
+    const satbaraList = profile.satbaraList || [];
+    const totals = computeSatbaraTotals(satbaraList);
+    const normalized: PaddyFarmerProfile = {
+      ...profile,
+      satbaraList,
+      totalPaddyAreaHa: satbaraList.length > 0 ? totals.totalPaddyAreaHa : 0,
+      totalLandAreaHa: satbaraList.length > 0 ? totals.totalLandAreaHa : 0,
+      registeredAcres: satbaraList.length > 0 ? totals.registeredAcres : undefined,
+      timestamp: Date.now()
+    };
+    setPaddyFarmerProfiles(prev => {
+      const targetKey = `${sanitizeSeasonCode(normalized.season)}_${normalized.paddyFarmerId.trim().toLowerCase()}`;
+      const idx = prev.findIndex(
+        p => p.id === normalized.id || `${sanitizeSeasonCode(p.season)}_${p.paddyFarmerId.trim().toLowerCase()}` === targetKey
+      );
+      if (idx >= 0) return prev.map((p, i) => (i === idx ? normalized : p));
+      return [normalized, ...prev];
     });
   };
 
@@ -1181,7 +1234,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       addDispatch, updateDispatch, deleteDispatch,
       addInventoryAdjustment, updateInventoryAdjustment, deleteInventoryAdjustment,
       upsertPaddyCommissionConfig, addPaddySocietyBill, updatePaddySocietyBill, deletePaddySocietyBill,
-      upsertPaddyFarmerProfiles, addPaddyToken, updatePaddyToken, deletePaddyToken, importPaddyTokensAndProfiles,
+      upsertPaddyFarmerProfiles, savePaddyFarmerProfile, addPaddyToken, updatePaddyToken, deletePaddyToken, importPaddyTokensAndProfiles,
       addSocietyBank, updateSocietyBank, deleteSocietyBank,
       addAuditNote, updateAuditNote, deleteAuditNote,
       addStaffSalary, updateStaffSalary, deleteStaffSalary, getStaffSalariesByMonth,

@@ -180,6 +180,7 @@ export interface PaddyCommissionConfig {
   season: string;              // Season code (e.g., "25K", "26R")
   mspCommonPerQtl?: number;    // सामान्य धान MSP दर प्रति क्विंटल (₹)
   mspGradeAPerQtl?: number;    // ग्रेड-A / अव्वल धान MSP दर प्रति क्विंटल (₹)
+  paddyLimitQtlPerHa?: number; // प्रती हेक्टर धान खरेदी मर्यादा (Qtl/Ha, उदा. 40)
   commissionPerQtl: number;    // संस्था कमिशन दर प्रति क्विंटल (₹)
   hamaliMode: 'per_bag' | 'per_qtl';
   hamaliRate: number;          // हमाली/तोलई दर (₹)
@@ -205,6 +206,15 @@ export interface PaddySocietyBill {
   timestamp: number;
 }
 
+export interface PaddySatbaraEntry {
+  id: string;
+  village?: string;          // गाव / शिवार (इतर गावातील ७/१२ असल्यास)
+  khataNo?: string;          // खाते क्र. / ८-अ
+  gutNo: string;             // गट क्र. / सर्व्हे क्र. (उदा. 124/1)
+  totalAreaHa?: number;      // ७/१२ एकूण क्षेत्र (हेक्टर.आर)
+  paddyAreaHa: number;       // धान लागवड क्षेत्र (हेक्टर.आर)
+}
+
 export interface PaddyFarmerProfile {
   id: string;
   season: string;
@@ -219,6 +229,9 @@ export interface PaddyFarmerProfile {
   aadhar?: string;
   bankAccountNo?: string;
   registeredAcres?: number;
+  satbaraList?: PaddySatbaraEntry[]; // एकापेक्षा जास्त ७/१२ गट व हेक्टर आराजी नोंदी
+  totalLandAreaHa?: number;          // सर्व ७/१२ गटांची एकूण जमीन आराजी (Ha.R)
+  totalPaddyAreaHa?: number;         // सर्व ७/१२ गटांची एकूण धान आराजी (Ha.R)
   govtFarmerId?: string;       // शासकीय ७/१२ Farmer ID (असल्यास)
   isTribal?: boolean;          // true = आदिवासी (ST), false = गैर-आदिवासी
   farmerCategory?: string;     // 'आदिवासी (ST)' | 'गैर-आदिवासी'

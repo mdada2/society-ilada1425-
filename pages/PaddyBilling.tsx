@@ -24,17 +24,25 @@ import {
   FileSpreadsheet,
   ArrowLeft,
   Settings2,
-  BadgeCheck
+  BadgeCheck,
+  MapPin
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import {
   Member,
   PaddyCommissionConfig,
   PaddyFarmerProfile,
+  PaddySatbaraEntry,
   PaddySocietyBill,
   PaddyTokenRecord
 } from '../types';
 import { buildGenericStyledSheet, saveWorkbookBlob } from '../utils/reportExcelBuilders';
+import {
+  computeSatbaraTotals,
+  formatHaRDisplay,
+  mergeSatbaraLists,
+  sumHectareR
+} from '../utils/paddySatbara';
 
 type BillingMainTab = 'commission' | 'tokens';
 type TokenSubView = 'tokens' | 'farmers';
@@ -159,6 +167,8 @@ const PaddyBilling: React.FC = () => {
     updatePaddySocietyBill,
     deletePaddySocietyBill,
     paddyFarmerProfiles,
+    upsertPaddyFarmerProfiles,
+    savePaddyFarmerProfile,
     paddyTokens,
     addPaddyToken,
     updatePaddyToken,
@@ -186,12 +196,14 @@ const PaddyBilling: React.FC = () => {
         ? {
             ...existing,
             mspCommonPerQtl: existing.mspCommonPerQtl ?? defaultCommon,
-            mspGradeAPerQtl: existing.mspGradeAPerQtl ?? defaultGradeA
+            mspGradeAPerQtl: existing.mspGradeAPerQtl ?? defaultGradeA,
+            paddyLimitQtlPerHa: existing.paddyLimitQtlPerHa ?? 40
           }
         : {
             season: selectedSeason,
             mspCommonPerQtl: defaultCommon,
             mspGradeAPerQtl: defaultGradeA,
+            paddyLimitQtlPerHa: 40,
             commissionPerQtl: 31,
             hamaliMode: 'per_bag',
             hamaliRate: 8,
@@ -201,6 +213,14 @@ const PaddyBilling: React.FC = () => {
           }
     );
   }, [paddyCommissionConfigs, selectedSeason, settings.paddySettings]);
+
+  const seasonLimitPerHa = useMemo(() => {
+    const targetCfg =
+      selectedSeason !== 'ALL'
+        ? currentConfig
+        : paddyCommissionConfigs.find(c => c.season === defaultSeasonCode);
+    return targetCfg?.paddyLimitQtlPerHa ?? 40;
+  }, [selectedSeason, currentConfig, paddyCommissionConfigs, defaultSeasonCode]);
 
   const seasonMspCommon = useMemo(() => {
     const targetCfg =
@@ -231,7 +251,8 @@ const PaddyBilling: React.FC = () => {
     setRateDraft({
       ...currentConfig,
       mspCommonPerQtl: currentConfig.mspCommonPerQtl ?? seasonMspCommon,
-      mspGradeAPerQtl: currentConfig.mspGradeAPerQtl ?? seasonMspGradeA
+      mspGradeAPerQtl: currentConfig.mspGradeAPerQtl ?? seasonMspGradeA,
+      paddyLimitQtlPerHa: currentConfig.paddyLimitQtlPerHa ?? seasonLimitPerHa
     });
     setEditingRates(true);
   };
@@ -240,10 +261,12 @@ const PaddyBilling: React.FC = () => {
     e.preventDefault();
     const commonMsp = Number(rateDraft.mspCommonPerQtl) > 0 ? Number(rateDraft.mspCommonPerQtl) : seasonMspCommon;
     const gradeAMsp = Number(rateDraft.mspGradeAPerQtl) > 0 ? Number(rateDraft.mspGradeAPerQtl) : (commonMsp + 20);
+    const limitPerHa = rateDraft.paddyLimitQtlPerHa !== undefined ? Math.max(0, Number(rateDraft.paddyLimitQtlPerHa) || 0) : 40;
     upsertPaddyCommissionConfig({
       ...rateDraft,
       mspCommonPerQtl: commonMsp,
       mspGradeAPerQtl: gradeAMsp,
+      paddyLimitQtlPerHa: limitPerHa,
       season: selectedSeason,
       updatedAt: Date.now()
     });
@@ -530,6 +553,25 @@ const PaddyBilling: React.FC = () => {
   const [overwriteExistingFarmerIds, setOverwriteExistingFarmerIds] = useState(false);
   const [importSummary, setImportSummary] = useState<string | null>(null);
 
+  // Multi-7/12 Management Modal State
+  const [satbaraModalFarmer, setSatbaraModalFarmer] = useState<{
+    profileId: string;
+    season: string;
+    paddyFarmerId: string;
+    memberId?: string;
+    memberNo?: string;
+    name: string;
+    nameEn?: string;
+    village: string;
+    mobile?: string;
+    bankAccountNo?: string;
+    govtFarmerId?: string;
+    isTribal?: boolean;
+    farmerCategory?: string;
+    soldQtl: number;
+  } | null>(null);
+  const [satbaraDrafts, setSatbaraDrafts] = useState<PaddySatbaraEntry[]>([]);
+
   const memberMatchLookup = useMemo(() => {
     const byMemberNo = new Map<string, Member>();
     const byPaddyId = new Map<string, Member>();
@@ -683,6 +725,8 @@ const PaddyBilling: React.FC = () => {
 
     const map = new Map<string, {
       key: string;
+      profileId?: string;
+      season: string;
       paddyFarmerId: string;
       memberId?: string;
       memberNo?: string;
@@ -694,6 +738,9 @@ const PaddyBilling: React.FC = () => {
       govtFarmerId?: string;
       isTribal?: boolean;
       farmerCategory?: string;
+      satbaraList: PaddySatbaraEntry[];
+      totalLandAreaHa: number;
+      totalPaddyAreaHa: number;
       tokenCount: number;
       totalBags: number;
       totalWeightQtl: number;
@@ -709,9 +756,15 @@ const PaddyBilling: React.FC = () => {
         const existing = map.get(key);
         const linkedM = p.memberId ? memberById.get(p.memberId) : undefined;
         const resolvedTribal = p.isTribal !== undefined ? p.isTribal : linkedM ? linkedM.category === 'ST' : undefined;
+        const satbaraList = p.satbaraList || [];
+        const totals = satbaraList.length > 0 ? computeSatbaraTotals(satbaraList) : null;
+        const paddyHa = totals ? totals.totalPaddyAreaHa : (Number(p.totalPaddyAreaHa) || 0);
+        const landHa = totals ? totals.totalLandAreaHa : (Number(p.totalLandAreaHa) || paddyHa);
         if (!existing) {
           map.set(key, {
             key,
+            profileId: p.id,
+            season: p.season,
             paddyFarmerId: p.paddyFarmerId,
             memberId: p.memberId,
             memberNo: p.memberNo,
@@ -723,6 +776,9 @@ const PaddyBilling: React.FC = () => {
             govtFarmerId: p.govtFarmerId || linkedM?.farmerId,
             isTribal: resolvedTribal,
             farmerCategory: p.farmerCategory || (resolvedTribal === true ? 'आदिवासी (ST)' : resolvedTribal === false ? 'गैर-आदिवासी' : undefined),
+            satbaraList,
+            totalLandAreaHa: landHa,
+            totalPaddyAreaHa: paddyHa,
             tokenCount: 0,
             totalBags: 0,
             totalWeightQtl: 0,
@@ -740,6 +796,7 @@ const PaddyBilling: React.FC = () => {
         const tokTribal = t.isTribal !== undefined ? t.isTribal : linkedM ? linkedM.category === 'ST' : undefined;
         const existing = map.get(key) || {
           key,
+          season: t.season,
           paddyFarmerId: t.paddyFarmerId,
           memberId: t.memberId,
           memberNo: t.memberNo,
@@ -751,6 +808,9 @@ const PaddyBilling: React.FC = () => {
           govtFarmerId: t.govtFarmerId || linkedM?.farmerId,
           isTribal: tokTribal,
           farmerCategory: t.farmerCategory || (tokTribal === true ? 'आदिवासी (ST)' : tokTribal === false ? 'गैर-आदिवासी' : undefined),
+          satbaraList: [],
+          totalLandAreaHa: 0,
+          totalPaddyAreaHa: 0,
           tokenCount: 0,
           totalBags: 0,
           totalWeightQtl: 0,
@@ -797,11 +857,132 @@ const PaddyBilling: React.FC = () => {
           (f.nameEn || '').toLowerCase().includes(q) ||
           (f.paddyFarmerId || '').toLowerCase().includes(q) ||
           (f.village || '').toLowerCase().includes(q) ||
-          (f.memberNo || '').toLowerCase().includes(q)
+          (f.memberNo || '').toLowerCase().includes(q) ||
+          f.satbaraList.some(s => (s.gutNo || '').toLowerCase().includes(q))
         );
       })
       .sort((a, b) => b.totalWeightQtl - a.totalWeightQtl || a.name.localeCompare(b.name));
   }, [members, paddyFarmerProfiles, paddyTokens, selectedSeason, tokenLinkFilter, tokenStatusFilter, tokenSearch]);
+
+  const openSatbaraModal = (f: (typeof farmerAggregates)[number]) => {
+    setSatbaraModalFarmer({
+      profileId: f.profileId || `pprof_${f.season}_${f.paddyFarmerId}`,
+      season: f.season,
+      paddyFarmerId: f.paddyFarmerId,
+      memberId: f.memberId,
+      memberNo: f.memberNo,
+      name: f.name,
+      nameEn: f.nameEn,
+      village: f.village,
+      mobile: f.mobile,
+      bankAccountNo: f.bankAccountNo,
+      govtFarmerId: f.govtFarmerId,
+      isTribal: f.isTribal,
+      farmerCategory: f.farmerCategory,
+      soldQtl: f.totalWeightQtl
+    });
+    if (f.satbaraList.length > 0) {
+      setSatbaraDrafts(f.satbaraList.map(s => ({ ...s })));
+    } else {
+      setSatbaraDrafts([
+        {
+          id: `sat_${Date.now()}_1`,
+          village: f.village || 'इळदा',
+          khataNo: '',
+          gutNo: '',
+          totalAreaHa: 0,
+          paddyAreaHa: 0
+        }
+      ]);
+    }
+  };
+
+  const handleAddSatbaraRow = () => {
+    setSatbaraDrafts(prev => [
+      ...prev,
+      {
+        id: `sat_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        village: satbaraModalFarmer?.village || 'इळदा',
+        khataNo: '',
+        gutNo: '',
+        totalAreaHa: 0,
+        paddyAreaHa: 0
+      }
+    ]);
+  };
+
+  const handleSaveSatbaraModal = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!satbaraModalFarmer) return;
+    const cleaned: PaddySatbaraEntry[] = satbaraDrafts
+      .filter(s => (s.gutNo || '').trim() !== '' || (Number(s.paddyAreaHa) || 0) > 0 || (Number(s.totalAreaHa) || 0) > 0)
+      .map((s, idx) => {
+        const tot = Math.max(0, Number(s.totalAreaHa) || 0);
+        const paddy = Math.max(0, Number(s.paddyAreaHa) || 0) || tot;
+        return {
+          id: s.id || `sat_${Date.now()}_${idx}`,
+          village: (s.village || '').trim() || satbaraModalFarmer.village || 'इळदा',
+          khataNo: (s.khataNo || '').trim() || undefined,
+          gutNo: (s.gutNo || '').trim() || `७/१२-${idx + 1}`,
+          totalAreaHa: tot > 0 ? Number(tot.toFixed(2)) : Number(paddy.toFixed(2)),
+          paddyAreaHa: Number(paddy.toFixed(2))
+        };
+      });
+
+    savePaddyFarmerProfile({
+      id: satbaraModalFarmer.profileId,
+      season: satbaraModalFarmer.season,
+      paddyFarmerId: satbaraModalFarmer.paddyFarmerId,
+      memberId: satbaraModalFarmer.memberId,
+      memberNo: satbaraModalFarmer.memberNo,
+      name: satbaraModalFarmer.name,
+      nameEn: satbaraModalFarmer.nameEn,
+      village: satbaraModalFarmer.village,
+      mobile: satbaraModalFarmer.mobile,
+      bankAccountNo: satbaraModalFarmer.bankAccountNo,
+      govtFarmerId: satbaraModalFarmer.govtFarmerId,
+      isTribal: satbaraModalFarmer.isTribal,
+      farmerCategory: satbaraModalFarmer.farmerCategory,
+      satbaraList: cleaned,
+      timestamp: Date.now()
+    });
+    setSatbaraModalFarmer(null);
+  };
+
+  const satbaraDraftTotals = useMemo(
+    () => computeSatbaraTotals(satbaraDrafts),
+    [satbaraDrafts]
+  );
+
+  const activeTokenFarmerQuota = useMemo(() => {
+    const targetSeason = selectedSeason === 'ALL' ? defaultSeasonCode : selectedSeason;
+    const pid = normalizeText(tkPaddyFarmerId);
+    const prof = paddyFarmerProfiles.find(
+      p =>
+        p.season === targetSeason &&
+        ((pid && normalizeText(p.paddyFarmerId) === pid) ||
+          (tkMemberId && p.memberId === tkMemberId))
+    );
+    const totalHa = prof?.totalPaddyAreaHa || 0;
+    const satbaraCount = prof?.satbaraList?.length || 0;
+    const otherSoldQtl = paddyTokens
+      .filter(
+        t =>
+          t.season === targetSeason &&
+          t.id !== editingTokenId &&
+          ((pid && normalizeText(t.paddyFarmerId) === pid) ||
+            (tkMemberId && t.memberId === tkMemberId))
+      )
+      .reduce((s, t) => s + (Number(t.weightQtl) || 0), 0);
+    const maxQtl = seasonLimitPerHa > 0 && totalHa > 0 ? Number((totalHa * seasonLimitPerHa).toFixed(2)) : 0;
+    return {
+      hasArea: totalHa > 0 || satbaraCount > 0,
+      satbaraCount,
+      totalHa,
+      otherSoldQtl,
+      maxQtl
+    };
+  }, [paddyFarmerProfiles, paddyTokens, selectedSeason, defaultSeasonCode, tkPaddyFarmerId, tkMemberId, editingTokenId, seasonLimitPerHa]);
 
   const tokenSummaryKPI = useMemo(() => {
     const memberById = new Map<string, Member>();
@@ -1073,6 +1254,11 @@ const PaddyBilling: React.FC = () => {
       'Village',
       'VillageEn',
       'TribalStatus',
+      'GutNo',
+      'KhataNo',
+      'SatbaraVillage',
+      'TotalAreaHa',
+      'PaddyAreaHa',
       'Mobile',
       'Aadhar',
       'BankAccountNo',
@@ -1088,6 +1274,7 @@ const PaddyBilling: React.FC = () => {
       'UTR',
       'Remarks'
     ];
+    // Sample 1 + Sample 2 demonstrate Option 2: separate rows for multiple 7/12 extracts of the same farmer
     const sample1 = [
       'MH-PADDY-10025',
       '987654321012',
@@ -1096,6 +1283,11 @@ const PaddyBilling: React.FC = () => {
       'इळदा',
       'Ilada',
       'आदिवासी',
+      '124/1',
+      '45',
+      'इळदा',
+      '1.20',
+      '1.00',
       '9876543210',
       '123456789012',
       '02003020001234',
@@ -1109,9 +1301,37 @@ const PaddyBilling: React.FC = () => {
       String(Math.round(20 * seasonMspCommon)),
       '22-12-2025',
       'PFMS998877',
-      'DBT पूर्ण'
+      'DBT पूर्ण (७/१२ क्र. १)'
     ];
     const sample2 = [
+      'MH-PADDY-10025',
+      '987654321012',
+      'सुजान इसर बागडेरीया',
+      'Sujan Isar Bagderiya',
+      'इळदा',
+      'Ilada',
+      'आदिवासी',
+      '85/2',
+      '18',
+      'बोरगाव',
+      '0.75',
+      '0.65',
+      '9876543210',
+      '',
+      '',
+      '',
+      '',
+      '',
+      '',
+      '',
+      '',
+      '',
+      '',
+      '',
+      '',
+      'दुसरा ७/१२ गट (टोकन नाही)'
+    ];
+    const sample3 = [
       'MH-PADDY-10026',
       '',
       'रमेश शामराव पाटील',
@@ -1119,6 +1339,11 @@ const PaddyBilling: React.FC = () => {
       'इळदा',
       'Ilada',
       'गैर-आदिवासी',
+      '42/3',
+      '12',
+      'इळदा',
+      '0.90',
+      '0.80',
       '9822001122',
       '234567890123',
       '02003020005678',
@@ -1135,12 +1360,13 @@ const PaddyBilling: React.FC = () => {
       'प्रलंबित'
     ];
     const wb = XLSX.utils.book_new();
-    const ws = XLSX.utils.aoa_to_sheet([headers, sample1, sample2]);
+    const ws = XLSX.utils.aoa_to_sheet([headers, sample1, sample2, sample3]);
     ws['!cols'] = [
       { wch: 18 }, { wch: 16 }, { wch: 24 }, { wch: 24 }, { wch: 14 }, { wch: 14 },
-      { wch: 16 }, { wch: 14 }, { wch: 16 }, { wch: 18 }, { wch: 12 }, { wch: 14 },
+      { wch: 16 }, { wch: 12 }, { wch: 10 }, { wch: 14 }, { wch: 12 }, { wch: 12 },
+      { wch: 14 }, { wch: 16 }, { wch: 18 }, { wch: 12 }, { wch: 14 },
       { wch: 18 }, { wch: 8 }, { wch: 12 }, { wch: 12 }, { wch: 14 }, { wch: 14 },
-      { wch: 14 }, { wch: 14 }, { wch: 16 }
+      { wch: 14 }, { wch: 14 }, { wch: 22 }
     ];
     XLSX.utils.book_append_sheet(wb, ws, 'Mahamandal_Tokens');
     XLSX.writeFile(wb, 'Mahamandal_Paddy_Tokens_Template.xlsx');
@@ -1182,6 +1408,11 @@ const PaddyBilling: React.FC = () => {
       const idxVillageEn = findCol(['villageen', 'village (english)', 'village en', 'english village', 'गावाचे इंग्रजी नाव']);
       const idxVillage = findCol(['village', 'गाव', 'city']);
       const idxTribal = findCol(['tribalstatus', 'tribal status', 'tribal', 'is tribal', 'istribal', 'आदिवासी', 'आदि / गैर-आदि', 'प्रवर्ग', 'caste', 'category']);
+      const idxGutNo = findCol(['gutno', 'gut no', 'surveyno', 'survey no', 'gat no', 'gatno', '7/12 no', 'satbara', 'गट क्र.', 'गट क्र', 'सर्व्हे क्र', 'सातबारा']);
+      const idxKhataNo = findCol(['khatano', 'khata no', '8a', '८-अ', 'खाते क्र.', 'खाते क्र', 'खाता क्र']);
+      const idxSatbaraVillage = findCol(['satbaravillage', 'landvillage', 'satbara village', '७/१२ गाव', 'जमीन गाव', 'शिवार']);
+      const idxTotalHa = findCol(['totalareaha', 'total area ha', 'total ha', 'total area', 'एकूण हेक्टर', 'एकूण आराजी']);
+      const idxPaddyHa = findCol(['paddyareaha', 'paddy area ha', 'paddy ha', 'paddy area', 'sownarea', 'croparea', 'धान क्षेत्र', 'धान हेक्टर', 'धान आराजी', 'areaha', 'area ha', 'hectare', 'आराजी', 'हेक्टर']);
       const idxMobile = findCol(['mobile', 'phone', 'मोबाईल']);
       const idxAadhar = findCol(['aadhar', 'aadhaar', 'uid', 'आधार']);
       const idxBank = findCol(['bankaccountno', 'bank account', 'bank acc', 'बँक खाते', 'account no']);
@@ -1208,7 +1439,8 @@ const PaddyBilling: React.FC = () => {
       }
 
       const targetSeason = selectedSeason === 'ALL' ? defaultSeasonCode : selectedSeason;
-      const newProfiles: PaddyFarmerProfile[] = [];
+      const profileMap = new Map<string, PaddyFarmerProfile>();
+      const profileByPaddyIdInBatch = new Map<string, PaddyFarmerProfile>();
       const newTokens: PaddyTokenRecord[] = [];
       const memberUpdatesMap = new Map<string, {
         memberId: string;
@@ -1223,6 +1455,7 @@ const PaddyBilling: React.FC = () => {
       let nameEnFilledCount = 0;
       let tribalRowCount = 0;
       let nonTribalRowCount = 0;
+      let satbaraRowCount = 0;
 
       for (let r = 1; r < rows.length; r++) {
         const row = rows[r] as any[];
@@ -1257,7 +1490,11 @@ const PaddyBilling: React.FC = () => {
           memberNoCell
         );
 
-        const rawName = rawNameCell || matchedMember?.name || '';
+        const prevByPid = paddyFarmerId ? profileByPaddyIdInBatch.get(normalizeText(paddyFarmerId)) : undefined;
+        const storedByPid = paddyFarmerId
+          ? paddyFarmerProfiles.find(p => p.season === targetSeason && normalizeText(p.paddyFarmerId) === normalizeText(paddyFarmerId))
+          : undefined;
+        const rawName = rawNameCell || matchedMember?.name || prevByPid?.name || storedByPid?.name || '';
         if (!rawName) continue;
 
         const tribalParsed = parseTribalStatus(
@@ -1316,6 +1553,7 @@ const PaddyBilling: React.FC = () => {
         const displayVillage =
           (isAsciiEnglishText(rawVillage) && matchedMember?.village ? matchedMember.village : rawVillage) ||
           matchedMember?.village ||
+          prevByPid?.village ||
           'इळदा';
         const effectivePaddyId =
           paddyFarmerId ||
@@ -1323,25 +1561,6 @@ const PaddyBilling: React.FC = () => {
         const resolvedNameEn = detectedNameEn || matchedMember?.nameEn || undefined;
         const resolvedVillageEn = detectedVillageEn || matchedMember?.villageEn || undefined;
         const resolvedGovtId = govtFarmerId || matchedMember?.farmerId || undefined;
-
-        newProfiles.push({
-          id: `pprof_${targetSeason}_${effectivePaddyId}`,
-          season: targetSeason,
-          paddyFarmerId: effectivePaddyId,
-          memberId: matchedMember?.id,
-          memberNo: matchedMember?.memberNo,
-          name: displayName,
-          nameEn: resolvedNameEn,
-          village: displayVillage,
-          villageEn: resolvedVillageEn,
-          isTribal: tribalParsed.isTribal,
-          farmerCategory: tribalParsed.farmerCategory,
-          mobile: mobile || matchedMember?.mobile || undefined,
-          aadhar: aadhar || undefined,
-          bankAccountNo: bankAcc || matchedMember?.bankAccountNo || undefined,
-          govtFarmerId: resolvedGovtId,
-          timestamp: Date.now()
-        });
 
         const tokenNo = idxToken !== -1 ? String(row[idxToken] || '').trim() : '';
         const varietyStr = idxVariety !== -1 ? String(row[idxVariety] || '').trim() : '';
@@ -1359,9 +1578,86 @@ const PaddyBilling: React.FC = () => {
         if (paidAmount === 0 && grossAmount > 0 && /paid|पूर्ण|जमा|completed|done/.test(rawStatusStr)) {
           paidAmount = grossAmount;
         }
+        const hasTokenData = Boolean(tokenNo || weightQtl > 0 || bags > 0 || grossAmount > 0);
+
+        // Option 2 Multi-7/12 Parsing: collect & merge separate 7/12 rows belonging to this farmer
+        const gutNo = idxGutNo !== -1 ? String(row[idxGutNo] || '').trim() : '';
+        const khataNo = idxKhataNo !== -1 ? String(row[idxKhataNo] || '').trim() : '';
+        const satbaraVillage =
+          (idxSatbaraVillage !== -1 ? String(row[idxSatbaraVillage] || '').trim() : '') || displayVillage;
+        const parsedTotalHa = idxTotalHa !== -1 ? parseNum(row[idxTotalHa]) : 0;
+        const parsedPaddyHa = idxPaddyHa !== -1 ? parseNum(row[idxPaddyHa]) : 0;
+        const paddyAreaHa = parsedPaddyHa > 0 ? Number(parsedPaddyHa.toFixed(2)) : Number(parsedTotalHa.toFixed(2));
+        const totalAreaHa = parsedTotalHa > 0 ? Number(parsedTotalHa.toFixed(2)) : paddyAreaHa;
+
+        const profileKey = `${targetSeason}_${effectivePaddyId.trim().toLowerCase()}`;
+        const existingInMap = profileMap.get(profileKey);
+        const currentSatbaraList = existingInMap?.satbaraList || [];
+
+        let incomingSatbara: PaddySatbaraEntry[] = [];
+        if (gutNo) {
+          incomingSatbara = [{
+            id: `sat_${Date.now()}_${r}`,
+            village: satbaraVillage,
+            khataNo: khataNo || undefined,
+            gutNo,
+            totalAreaHa,
+            paddyAreaHa
+          }];
+          satbaraRowCount++;
+        } else if (!hasTokenData && (paddyAreaHa > 0 || totalAreaHa > 0)) {
+          incomingSatbara = [{
+            id: `sat_${Date.now()}_${r}`,
+            village: satbaraVillage,
+            khataNo: khataNo || undefined,
+            gutNo: `७/१२-${currentSatbaraList.length + 1}`,
+            totalAreaHa,
+            paddyAreaHa
+          }];
+          satbaraRowCount++;
+        } else if (hasTokenData && (paddyAreaHa > 0 || totalAreaHa > 0) && currentSatbaraList.length === 0) {
+          incomingSatbara = [{
+            id: `sat_${Date.now()}_${r}`,
+            village: satbaraVillage,
+            khataNo: khataNo || undefined,
+            gutNo: 'मुख्य ७/१२',
+            totalAreaHa,
+            paddyAreaHa
+          }];
+          satbaraRowCount++;
+        }
+
+        const mergedSatbara = mergeSatbaraLists(currentSatbaraList, incomingSatbara);
+        const areaTotals = mergedSatbara.length > 0 ? computeSatbaraTotals(mergedSatbara) : null;
+
+        const nextProfile: PaddyFarmerProfile = {
+          id: existingInMap?.id || `pprof_${targetSeason}_${effectivePaddyId}`,
+          season: targetSeason,
+          paddyFarmerId: effectivePaddyId,
+          memberId: matchedMember?.id || existingInMap?.memberId,
+          memberNo: matchedMember?.memberNo || existingInMap?.memberNo,
+          name: existingInMap?.name || displayName,
+          nameEn: resolvedNameEn || existingInMap?.nameEn,
+          village: existingInMap?.village || displayVillage,
+          villageEn: resolvedVillageEn || existingInMap?.villageEn,
+          isTribal: tribalParsed.isTribal !== undefined ? tribalParsed.isTribal : existingInMap?.isTribal,
+          farmerCategory: tribalParsed.farmerCategory || existingInMap?.farmerCategory,
+          mobile: mobile || matchedMember?.mobile || existingInMap?.mobile || undefined,
+          aadhar: aadhar || existingInMap?.aadhar || undefined,
+          bankAccountNo: bankAcc || matchedMember?.bankAccountNo || existingInMap?.bankAccountNo || undefined,
+          govtFarmerId: resolvedGovtId || existingInMap?.govtFarmerId,
+          satbaraList: mergedSatbara.length > 0 ? mergedSatbara : existingInMap?.satbaraList,
+          totalPaddyAreaHa: areaTotals ? areaTotals.totalPaddyAreaHa : existingInMap?.totalPaddyAreaHa,
+          totalLandAreaHa: areaTotals ? areaTotals.totalLandAreaHa : existingInMap?.totalLandAreaHa,
+          registeredAcres: areaTotals ? areaTotals.registeredAcres : existingInMap?.registeredAcres,
+          timestamp: Date.now()
+        };
+
+        profileMap.set(profileKey, nextProfile);
+        if (paddyFarmerId) profileByPaddyIdInBatch.set(normalizeText(paddyFarmerId), nextProfile);
 
         // Only add a token record if token number or weight/bags/amount exist
-        if (tokenNo || weightQtl > 0 || bags > 0 || grossAmount > 0) {
+        if (hasTokenData) {
           const paymentStatus: PaddyTokenRecord['paymentStatus'] =
             grossAmount > 0 && paidAmount >= grossAmount ? 'Paid' : paidAmount > 0 ? 'Partial' : 'Pending';
           const purchaseDateIso = idxDate !== -1 ? parseExcelDateToISO(row[idxDate]) : format(new Date(), 'yyyy-MM-dd');
@@ -1398,12 +1694,13 @@ const PaddyBilling: React.FC = () => {
         }
       }
 
+      const newProfiles = Array.from(profileMap.values());
       const memberUpdates = Array.from(memberUpdatesMap.values());
       importPaddyTokensAndProfiles(newProfiles, newTokens, memberUpdates, {
         overwriteExistingIds: saveMatchedPaddyIdToMembers && overwriteExistingFarmerIds
       });
       setImportSummary(
-        `हंगाम ${targetSeason}: एकूण ${newProfiles.length} शेतकरी प्रोफाईल्स व ${newTokens.length} टोकन नोंदी इम्पोर्ट झाल्या (${linkedCount} सभासद लिंक, ${nonMemberCount} बिगर-सभासद | आदिवासी: ${tribalRowCount}, गैर-आदिवासी: ${nonTribalRowCount} | ${farmerIdFilledCount} सभासदांचे Farmer ID ${overwriteExistingFarmerIds ? 'अपडेट' : 'जतन'} व ${nameEnFilledCount} इंग्रजी नाव प्रोफाईलवर जतन).`
+        `हंगाम ${targetSeason}: एकूण ${newProfiles.length} अद्वितीय शेतकरी प्रोफाईल्स (${satbaraRowCount} ७/१२ नोंदी) व ${newTokens.length} टोकन नोंदी इम्पोर्ट झाल्या (${linkedCount} ओळी सभासद लिंक, ${nonMemberCount} बिगर-सभासद | आदिवासी: ${tribalRowCount}, गैर-आदिवासी: ${nonTribalRowCount} | ${farmerIdFilledCount} सभासदांचे Farmer ID ${overwriteExistingFarmerIds ? 'अपडेट' : 'जतन'} व ${nameEnFilledCount} इंग्रजी नाव जतन).`
       );
     } catch (err) {
       console.error('Import failed:', err);
@@ -1458,42 +1755,99 @@ const PaddyBilling: React.FC = () => {
     });
 
     const wsFarmers = buildGenericStyledSheet({
-      title: 'महामंडळ शेतकरीनिहाय धान विक्री गोषवारा',
+      title: 'महामंडळ शेतकरीनिहाय धान विक्री व ७/१२ आराजी गोषवारा',
       subtitle: `हंगाम: ${selectedSeason}`,
       headers: [
         'अ.क्र.', 'महामंडळ Farmer ID', 'प्रकार / सभासद क्र.', 'शेतकऱ्याचे नाव', 'इंग्रजी नाव', 'गाव', 'प्रवर्ग (आदि/गैर-आदि)',
-        'एकूण टोकन', 'एकूण पोती', 'एकूण वजन (Qtl)', 'एकूण देय (₹)', 'जमा रक्कम (₹)', 'येणे बाकी (₹)'
+        '७/१२ संख्या', 'गट क्र. तपशील', 'एकूण जमीन (Ha.R)', 'धान आराजी (Ha.R)', 'मर्यादा (Qtl)',
+        'एकूण टोकन', 'एकूण पोती', 'एकूण वजन (Qtl)', 'शिल्लक मर्यादा (Qtl)', 'एकूण देय (₹)', 'जमा रक्कम (₹)', 'येणे बाकी (₹)'
       ],
-      rows: farmerAggregates.map((f, idx) => [
-        idx + 1,
-        f.paddyFarmerId,
-        f.memberNo ? `सभासद (${f.memberNo})` : 'बिगर-सभासद',
-        f.name,
-        f.nameEn || '-',
-        f.village,
-        f.isTribal === true ? 'आदिवासी' : f.isTribal === false ? 'गैर-आदिवासी' : '-',
-        f.tokenCount,
-        f.totalBags,
-        Number(f.totalWeightQtl.toFixed(2)),
-        f.totalGross,
-        f.totalPaid,
-        Math.max(0, f.totalGross - f.totalPaid)
-      ]),
+      rows: farmerAggregates.map((f, idx) => {
+        const limitQtl = seasonLimitPerHa > 0 && f.totalPaddyAreaHa > 0 ? Number((f.totalPaddyAreaHa * seasonLimitPerHa).toFixed(2)) : 0;
+        const remQtl = limitQtl > 0 ? Number((limitQtl - f.totalWeightQtl).toFixed(2)) : 0;
+        return [
+          idx + 1,
+          f.paddyFarmerId,
+          f.memberNo ? `सभासद (${f.memberNo})` : 'बिगर-सभासद',
+          f.name,
+          f.nameEn || '-',
+          f.village,
+          f.isTribal === true ? 'आदिवासी' : f.isTribal === false ? 'गैर-आदिवासी' : '-',
+          f.satbaraList.length,
+          f.satbaraList.map(s => `${s.gutNo} (${s.paddyAreaHa.toFixed(2)})`).join(', ') || '-',
+          f.totalLandAreaHa > 0 ? Number(f.totalLandAreaHa.toFixed(2)) : 0,
+          f.totalPaddyAreaHa > 0 ? Number(f.totalPaddyAreaHa.toFixed(2)) : 0,
+          limitQtl > 0 ? limitQtl : '-',
+          f.tokenCount,
+          f.totalBags,
+          Number(f.totalWeightQtl.toFixed(2)),
+          limitQtl > 0 ? remQtl : '-',
+          f.totalGross,
+          f.totalPaid,
+          Math.max(0, f.totalGross - f.totalPaid)
+        ];
+      }),
       totalsRow: [
         '', '', '', `एकूण (${farmerAggregates.length} शेतकरी)`, '', '', '',
+        farmerAggregates.reduce((s, f) => s + f.satbaraList.length, 0),
+        '',
+        sumHectareR(farmerAggregates.map(f => f.totalLandAreaHa)),
+        sumHectareR(farmerAggregates.map(f => f.totalPaddyAreaHa)),
+        seasonLimitPerHa > 0
+          ? Number((sumHectareR(farmerAggregates.map(f => f.totalPaddyAreaHa)) * seasonLimitPerHa).toFixed(2))
+          : '',
         farmerAggregates.reduce((s, f) => s + f.tokenCount, 0),
         farmerAggregates.reduce((s, f) => s + f.totalBags, 0),
         Number(farmerAggregates.reduce((s, f) => s + f.totalWeightQtl, 0).toFixed(2)),
+        '',
         farmerAggregates.reduce((s, f) => s + f.totalGross, 0),
         farmerAggregates.reduce((s, f) => s + f.totalPaid, 0),
         farmerAggregates.reduce((s, f) => s + Math.max(0, f.totalGross - f.totalPaid), 0)
       ],
-      alignments: ['center', 'center', 'center', 'left', 'left', 'center', 'center', 'center', 'right', 'right', 'right', 'right', 'right'],
-      colWidths: [7, 20, 18, 24, 22, 14, 16, 12, 12, 14, 15, 15, 15]
+      alignments: ['center', 'center', 'center', 'left', 'left', 'center', 'center', 'center', 'left', 'right', 'right', 'right', 'center', 'right', 'right', 'right', 'right', 'right', 'right'],
+      colWidths: [7, 20, 18, 24, 22, 14, 16, 11, 28, 15, 15, 13, 12, 12, 14, 15, 15, 15, 15]
     });
 
     XLSXStyle.utils.book_append_sheet(wb, wsTokens, 'Paddy_Tokens_List');
     XLSXStyle.utils.book_append_sheet(wb, wsFarmers, 'Farmer_Wise_Summary');
+
+    const satbaraRows: Array<Array<string | number>> = [];
+    farmerAggregates.forEach(f => {
+      f.satbaraList.forEach(s => {
+        satbaraRows.push([
+          satbaraRows.length + 1,
+          f.season,
+          f.paddyFarmerId,
+          f.name,
+          s.village || f.village,
+          s.khataNo || '-',
+          s.gutNo,
+          Number((s.totalAreaHa || s.paddyAreaHa || 0).toFixed(2)),
+          Number((s.paddyAreaHa || 0).toFixed(2))
+        ]);
+      });
+    });
+
+    if (satbaraRows.length > 0) {
+      const wsSatbara = buildGenericStyledSheet({
+        title: 'शेतकरीनिहाय ७/१२ गट व हेक्टर.आर आराजी तपशील',
+        subtitle: `हंगाम: ${selectedSeason} | एकूण ७/१२ नोंदी: ${satbaraRows.length}`,
+        headers: [
+          'अ.क्र.', 'हंगाम', 'महामंडळ Farmer ID', 'शेतकऱ्याचे नाव', '७/१२ गाव',
+          'खाते क्र.', 'गट / सर्व्हे क्र.', 'एकूण जमीन (Ha.R)', 'धान आराजी (Ha.R)'
+        ],
+        rows: satbaraRows,
+        totalsRow: [
+          '', '', '', `एकूण (${satbaraRows.length} गट)`, '', '', '',
+          sumHectareR(satbaraRows.map(r => Number(r[7]))),
+          sumHectareR(satbaraRows.map(r => Number(r[8])))
+        ],
+        alignments: ['center', 'center', 'center', 'left', 'center', 'center', 'center', 'right', 'right'],
+        colWidths: [7, 10, 20, 26, 15, 12, 16, 16, 16]
+      });
+      XLSXStyle.utils.book_append_sheet(wb, wsSatbara, 'Farmer_7_12_Details');
+    }
+
     await saveWorkbookBlob(wb, `Paddy_Farmer_Tokens_${selectedSeason}_${format(new Date(), 'yyyy-MM-dd')}.xlsx`);
   };
 
@@ -1721,20 +2075,35 @@ const PaddyBilling: React.FC = () => {
                     className="w-full p-2 text-sm border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-900 dark:text-white"
                   />
                 </div>
-                <div className="flex items-end">
+                <div>
+                  <label className="block text-[11px] font-bold text-indigo-700 dark:text-indigo-400 mb-1">खरेदी मर्यादा (Qtl / Ha)</label>
+                  <input
+                    type="number"
+                    step="0.5"
+                    min="0"
+                    value={rateDraft.paddyLimitQtlPerHa ?? 40}
+                    onChange={e => setRateDraft({ ...rateDraft, paddyLimitQtlPerHa: parseNum(e.target.value) })}
+                    className="w-full p-2 text-sm border border-indigo-300 dark:border-indigo-700 rounded-lg bg-indigo-50 dark:bg-slate-900 dark:text-white font-bold"
+                  />
+                </div>
+                <div className="flex items-end md:col-span-4 justify-end">
                   <button
                     type="submit"
-                    className="w-full py-2 px-3 bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold rounded-lg flex items-center justify-center gap-1.5 shadow-sm"
+                    className="py-2 px-5 bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold rounded-lg flex items-center justify-center gap-1.5 shadow-sm"
                   >
                     <Save size={16} /> जतन करा
                   </button>
                 </div>
               </form>
             ) : (
-              <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 text-xs">
+              <div className="grid grid-cols-2 sm:grid-cols-6 gap-3 text-xs">
                 <div className="p-2.5 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 flex justify-between items-center">
                   <span className="text-amber-800 dark:text-amber-300 font-semibold">MSP दर</span>
                   <span className="font-bold text-amber-900 dark:text-amber-200">₹{seasonMspCommon} / ₹{seasonMspGradeA}</span>
+                </div>
+                <div className="p-2.5 rounded-xl bg-indigo-50 dark:bg-indigo-950/30 border border-indigo-200 dark:border-indigo-800 flex justify-between items-center">
+                  <span className="text-indigo-700 dark:text-indigo-300 font-semibold">७/१२ मर्यादा</span>
+                  <span className="font-bold text-indigo-900 dark:text-indigo-200">{seasonLimitPerHa > 0 ? `${seasonLimitPerHa} Qtl/Ha` : 'मर्यादा नाही'}</span>
                 </div>
                 <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border dark:border-slate-700 flex justify-between items-center">
                   <span className="text-slate-500">कमिशन (₹{currentConfig.commissionPerQtl}/Qtl)</span>
@@ -2149,6 +2518,7 @@ const PaddyBilling: React.FC = () => {
                       <th className="px-3 py-2.5">महामंडळ Farmer ID</th>
                       <th className="px-3 py-2.5">शेतकऱ्याचे नाव / गाव</th>
                       <th className="px-3 py-2.5">सभासद प्रोफाईल</th>
+                      <th className="px-3 py-2.5">७/१२ गट व एकूण आराजी (Ha.R)</th>
                       <th className="px-3 py-2.5 text-center">टोकन</th>
                       <th className="px-3 py-2.5 text-right">एकूण पोती</th>
                       <th className="px-3 py-2.5 text-right">एकूण वजन (Qtl)</th>
@@ -2160,6 +2530,8 @@ const PaddyBilling: React.FC = () => {
                   <tbody className="divide-y divide-slate-100 dark:divide-slate-700">
                     {farmerAggregates.map(f => {
                       const pending = Math.max(0, f.totalGross - f.totalPaid);
+                      const maxQtl = seasonLimitPerHa > 0 && f.totalPaddyAreaHa > 0 ? Number((f.totalPaddyAreaHa * seasonLimitPerHa).toFixed(2)) : 0;
+                      const isOverLimit = maxQtl > 0 && f.totalWeightQtl > maxQtl;
                       return (
                         <tr key={f.key} className="hover:bg-slate-50 dark:hover:bg-slate-700/40">
                           <td className="px-3 py-2.5 font-mono text-xs font-bold text-indigo-700 dark:text-indigo-300">
@@ -2195,9 +2567,45 @@ const PaddyBilling: React.FC = () => {
                               <span className="text-xs text-slate-500">बिगर-सभासद</span>
                             )}
                           </td>
+                          <td className="px-3 py-2.5 min-w-[200px]">
+                            {f.satbaraList.length > 0 || f.totalPaddyAreaHa > 0 ? (
+                              <div className="space-y-1">
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-teal-100 text-teal-800 dark:bg-teal-900/40 dark:text-teal-300">
+                                    {f.satbaraList.length} ७/१२ • {f.totalPaddyAreaHa.toFixed(2)} Ha
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() => openSatbaraModal(f)}
+                                    className="text-[11px] text-indigo-600 dark:text-indigo-400 font-bold hover:underline"
+                                  >
+                                    सुधारा
+                                  </button>
+                                </div>
+                                <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate max-w-[240px]" title={f.satbaraList.map(s => `${s.gutNo} (${s.village || f.village}): ${s.paddyAreaHa.toFixed(2)} Ha`).join(', ')}>
+                                  {f.satbaraList.map(s => `${s.gutNo}: ${s.paddyAreaHa.toFixed(2)}`).join(' + ')}
+                                </div>
+                                {maxQtl > 0 && (
+                                  <div className={`text-[10px] font-bold ${isOverLimit ? 'text-red-600 dark:text-red-400' : 'text-slate-500'}`}>
+                                    मर्यादा: {maxQtl.toFixed(1)} Qtl | {isOverLimit ? `जास्त: +${(f.totalWeightQtl - maxQtl).toFixed(1)}` : `शिल्लक: ${Math.max(0, maxQtl - f.totalWeightQtl).toFixed(1)}`}
+                                  </div>
+                                )}
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => openSatbaraModal(f)}
+                                className="px-2.5 py-1 border border-dashed border-teal-400 dark:border-teal-700 text-teal-700 dark:text-teal-300 rounded-lg text-[11px] font-bold hover:bg-teal-50 dark:hover:bg-teal-950/30 transition"
+                              >
+                                + ७/१२ जोडा
+                              </button>
+                            )}
+                          </td>
                           <td className="px-3 py-2.5 text-center font-bold">{f.tokenCount}</td>
                           <td className="px-3 py-2.5 text-right font-mono">{f.totalBags.toLocaleString()}</td>
-                          <td className="px-3 py-2.5 text-right font-mono font-bold">{f.totalWeightQtl.toFixed(2)}</td>
+                          <td className={`px-3 py-2.5 text-right font-mono font-bold ${isOverLimit ? 'text-red-600 dark:text-red-400' : ''}`}>
+                            {f.totalWeightQtl.toFixed(2)}
+                          </td>
                           <td className="px-3 py-2.5 text-right font-mono font-bold">₹{f.totalGross.toLocaleString()}</td>
                           <td className="px-3 py-2.5 text-right font-mono text-emerald-600 font-bold">₹{f.totalPaid.toLocaleString()}</td>
                           <td className="px-3 py-2.5 text-right font-mono text-amber-600 font-bold">₹{pending.toLocaleString()}</td>
@@ -2206,7 +2614,7 @@ const PaddyBilling: React.FC = () => {
                     })}
                     {farmerAggregates.length === 0 && (
                       <tr>
-                        <td colSpan={9} className="p-8 text-center text-slate-400">
+                        <td colSpan={10} className="p-8 text-center text-slate-400">
                           शेतकरी माहिती आढळली नाही.
                         </td>
                       </tr>
@@ -2420,6 +2828,35 @@ const PaddyBilling: React.FC = () => {
                 </div>
               </div>
 
+              {activeTokenFarmerQuota.hasArea && (
+                <div className={`p-2.5 rounded-xl border text-xs ${
+                  activeTokenFarmerQuota.maxQtl > 0 &&
+                  activeTokenFarmerQuota.otherSoldQtl + parseNum(tkWeightQtl) > activeTokenFarmerQuota.maxQtl
+                    ? 'bg-amber-50 dark:bg-amber-950/30 border-amber-300 dark:border-amber-700 text-amber-900 dark:text-amber-300'
+                    : 'bg-teal-50 dark:bg-teal-950/30 border-teal-200 dark:border-teal-800 text-teal-800 dark:text-teal-300'
+                }`}>
+                  <div className="font-bold flex flex-wrap items-center gap-x-3 gap-y-1">
+                    <span>७/१२ नोंदी: {activeTokenFarmerQuota.satbaraCount} गट</span>
+                    <span>• एकूण आराजी: {formatHaRDisplay(activeTokenFarmerQuota.totalHa)}</span>
+                    {activeTokenFarmerQuota.maxQtl > 0 && (
+                      <>
+                        <span>• कमाल मर्यादा: {activeTokenFarmerQuota.maxQtl.toFixed(2)} Qtl</span>
+                        <span>• इतर टोकन: {activeTokenFarmerQuota.otherSoldQtl.toFixed(2)} Qtl</span>
+                        <span>
+                          • शिल्लक: {(activeTokenFarmerQuota.maxQtl - activeTokenFarmerQuota.otherSoldQtl).toFixed(2)} Qtl
+                        </span>
+                      </>
+                    )}
+                  </div>
+                  {activeTokenFarmerQuota.maxQtl > 0 &&
+                    activeTokenFarmerQuota.otherSoldQtl + parseNum(tkWeightQtl) > activeTokenFarmerQuota.maxQtl && (
+                      <div className="text-[11px] font-bold mt-1 text-red-600 dark:text-red-400">
+                        * सूचना: या टोकननंतर एकूण विक्री ({(activeTokenFarmerQuota.otherSoldQtl + parseNum(tkWeightQtl)).toFixed(2)} Qtl) ७/१२ मर्यादेपेक्षा जास्त होत आहे.
+                      </div>
+                    )}
+                </div>
+              )}
+
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
                   <label className="block text-xs font-bold text-slate-500 mb-1">जमा रक्कम (₹)</label>
@@ -2462,6 +2899,10 @@ const PaddyBilling: React.FC = () => {
             <div className="p-5 space-y-4 text-sm">
               <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
                 तुम्ही महामंडळाची <b>शेतकरी नोंदणी यादी</b> किंवा <b>खरेदी टोकन व पेमेंट यादी</b> मोजक्या माहितीसहही (किमान <b>FarmerName</b> किंवा <b>MemberNo</b>) Excel अपलोड करू शकता. आधार, बँक खाते, मोबाईल, Farmer ID, सभासद क्र. किंवा नाव+गाव (इंग्रजी/मराठी) नुसार आपोआप लिंक होईल.
+                <br />
+                <span className="text-[11px] font-bold text-teal-700 dark:text-teal-300">
+                  * अनेक ७/१२ गटांसाठी (`GutNo`, `TotalAreaHa`, `PaddyAreaHa`, `SatbaraVillage`): एकाच शेतकऱ्याचे वेगवेगळ्या ओळींत (टोकनशिवाय सुद्धा) गट दिल्यास ते आपोआप एकत्र होऊन एकूण हेक्टर.आर आराजीची बेरीज निघते.
+                </span>
                 <br />
                 <span className="text-[11px] font-bold text-amber-700 dark:text-amber-400">
                   * Excel मध्ये `RatePerQtl` रिकामा असल्यास हंगाम {selectedSeason === 'ALL' ? defaultSeasonCode : selectedSeason} चा MSP दर (सामान्य ₹{seasonMspCommon} / ग्रेड-A ₹{seasonMspGradeA}) लागू होईल.
@@ -2516,6 +2957,169 @@ const PaddyBilling: React.FC = () => {
                 <button onClick={() => setShowImportModal(false)} className="px-4 py-2 rounded-lg bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200 font-bold">बंद करा</button>
               </div>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* ===================== MODAL: FARMER MULTI-7/12 & HECTARE AREA ===================== */}
+      {satbaraModalFarmer && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white dark:bg-slate-800 rounded-2xl shadow-2xl w-full max-w-3xl border dark:border-slate-700 overflow-hidden max-h-[92vh] flex flex-col">
+            <div className="p-4 bg-teal-600 text-white flex justify-between items-center shrink-0">
+              <div>
+                <h3 className="font-bold text-lg flex items-center gap-2">
+                  <MapPin size={18} /> शेतकरी अनेक ७/१२ गट व हेक्टर.आर आराजी
+                </h3>
+                <p className="text-xs text-teal-100">
+                  {satbaraModalFarmer.name} ({satbaraModalFarmer.paddyFarmerId}) • हंगाम {satbaraModalFarmer.season}
+                </p>
+              </div>
+              <button onClick={() => setSatbaraModalFarmer(null)}><X size={20} /></button>
+            </div>
+
+            <form onSubmit={handleSaveSatbaraModal} className="p-5 space-y-4 text-sm overflow-y-auto">
+              {/* Totals Summary Strip */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+                <div className="p-3 rounded-xl bg-teal-50 dark:bg-teal-950/30 border border-teal-200 dark:border-teal-800">
+                  <div className="text-teal-700 dark:text-teal-400 font-bold">एकूण ७/१२ गट</div>
+                  <div className="text-base font-black text-teal-900 dark:text-teal-200 mt-0.5">
+                    {satbaraDrafts.filter(s => (s.gutNo || '').trim() !== '' || (Number(s.paddyAreaHa) || 0) > 0 || (Number(s.totalAreaHa) || 0) > 0).length}
+                  </div>
+                </div>
+                <div className="p-3 rounded-xl bg-blue-50 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-800">
+                  <div className="text-blue-700 dark:text-blue-400 font-bold">एकूण ७/१२ जमीन</div>
+                  <div className="text-sm font-black text-blue-900 dark:text-blue-200 mt-0.5">
+                    {formatHaRDisplay(satbaraDraftTotals.totalLandAreaHa)}
+                  </div>
+                </div>
+                <div className="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800">
+                  <div className="text-emerald-700 dark:text-emerald-400 font-bold">एकूण धान आराजी (बेरीज)</div>
+                  <div className="text-sm font-black text-emerald-900 dark:text-emerald-200 mt-0.5">
+                    {formatHaRDisplay(satbaraDraftTotals.totalPaddyAreaHa)}
+                  </div>
+                  <div className="text-[10px] text-emerald-700 dark:text-emerald-400">~ {satbaraDraftTotals.registeredAcres} एकर</div>
+                </div>
+                <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800">
+                  <div className="text-amber-700 dark:text-amber-400 font-bold">खरेदी मर्यादा ({seasonLimitPerHa} Qtl/Ha)</div>
+                  {seasonLimitPerHa > 0 ? (
+                    <>
+                      <div className="text-sm font-black text-amber-900 dark:text-amber-200 mt-0.5">
+                        {(satbaraDraftTotals.totalPaddyAreaHa * seasonLimitPerHa).toFixed(2)} Qtl
+                      </div>
+                      <div className="text-[10px] text-amber-700 dark:text-amber-400">
+                        विक्री: {satbaraModalFarmer.soldQtl.toFixed(2)} Qtl
+                      </div>
+                    </>
+                  ) : (
+                    <div className="text-xs font-bold text-slate-500 mt-1">मर्यादा बंद</div>
+                  )}
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold text-slate-600 dark:text-slate-300">
+                    प्रत्येक ७/१२ गट क्रमांक व हेक्टर.आर (उदा. 1 हेक्टर 20 आर साठी `1.20` टाका):
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleAddSatbaraRow}
+                    className="px-3 py-1.5 bg-teal-600 hover:bg-teal-700 text-white rounded-lg text-xs font-bold flex items-center gap-1 shadow-sm"
+                  >
+                    <Plus size={14} /> आणखी ७/१२ जोडा
+                  </button>
+                </div>
+
+                <div className="space-y-2">
+                  {satbaraDrafts.map((entry, idx) => (
+                    <div key={entry.id} className="grid grid-cols-12 gap-2 items-end p-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border dark:border-slate-700">
+                      <div className="col-span-6 sm:col-span-3">
+                        <label className="block text-[10px] font-bold text-slate-500 mb-0.5">गाव / शिवार</label>
+                        <input
+                          type="text"
+                          value={entry.village || ''}
+                          onChange={e => setSatbaraDrafts(prev => prev.map((it, i) => i === idx ? { ...it, village: e.target.value } : it))}
+                          placeholder="गाव"
+                          className="w-full p-1.5 text-xs border dark:border-slate-600 rounded-lg bg-white dark:bg-slate-800 dark:text-white"
+                        />
+                      </div>
+                      <div className="col-span-6 sm:col-span-2">
+                        <label className="block text-[10px] font-bold text-slate-500 mb-0.5">खाते क्र.</label>
+                        <input
+                          type="text"
+                          value={entry.khataNo || ''}
+                          onChange={e => setSatbaraDrafts(prev => prev.map((it, i) => i === idx ? { ...it, khataNo: e.target.value } : it))}
+                          placeholder="४५"
+                          className="w-full p-1.5 text-xs border dark:border-slate-600 rounded-lg bg-white dark:bg-slate-800 dark:text-white"
+                        />
+                      </div>
+                      <div className="col-span-4 sm:col-span-2">
+                        <label className="block text-[10px] font-bold text-teal-700 dark:text-teal-300 mb-0.5">गट / सर्व्हे क्र. *</label>
+                        <input
+                          type="text"
+                          value={entry.gutNo}
+                          onChange={e => setSatbaraDrafts(prev => prev.map((it, i) => i === idx ? { ...it, gutNo: e.target.value } : it))}
+                          placeholder="124/1"
+                          className="w-full p-1.5 text-xs border border-teal-300 dark:border-teal-700 rounded-lg bg-white dark:bg-slate-800 dark:text-white font-mono font-bold"
+                        />
+                      </div>
+                      <div className="col-span-4 sm:col-span-2">
+                        <label className="block text-[10px] font-bold text-slate-500 mb-0.5">एकूण (Ha.R)</label>
+                        <input
+                          type="number"
+                          step="0.01"
+                          min="0"
+                          value={entry.totalAreaHa === 0 ? '' : entry.totalAreaHa ?? ''}
+                          onChange={e => {
+                            const val = parseFloat(e.target.value) || 0;
+                            setSatbaraDrafts(prev => prev.map((it, i) => i === idx ? { ...it, totalAreaHa: val, paddyAreaHa: it.paddyAreaHa || val } : it));
+                          }}
+                          placeholder="1.20"
+                          className="w-full p-1.5 text-xs border dark:border-slate-600 rounded-lg bg-white dark:bg-slate-800 dark:text-white font-mono"
+                        />
+                      </div>
+                      <div className="col-span-3 sm:col-span-2">
+                        <label className="block text-[10px] font-bold text-emerald-700 dark:text-emerald-400 mb-0.5">धान आराजी (Ha.R)</label>
+                        <input
+                          type="number"
+                          step="0.01"
+                          min="0"
+                          value={entry.paddyAreaHa === 0 ? '' : entry.paddyAreaHa}
+                          onChange={e => {
+                            const val = parseFloat(e.target.value) || 0;
+                            setSatbaraDrafts(prev => prev.map((it, i) => i === idx ? { ...it, paddyAreaHa: val } : it));
+                          }}
+                          placeholder="1.00"
+                          className="w-full p-1.5 text-xs border border-emerald-400 dark:border-emerald-700 rounded-lg bg-white dark:bg-slate-800 dark:text-white font-mono font-bold"
+                        />
+                      </div>
+                      <div className="col-span-1 flex justify-end">
+                        <button
+                          type="button"
+                          onClick={() => setSatbaraDrafts(prev => prev.filter((_, i) => i !== idx))}
+                          className="p-1.5 text-red-500 hover:bg-red-50 dark:hover:bg-red-900/30 rounded-lg"
+                          title="हा ७/१२ काढा"
+                        >
+                          <Trash2 size={15} />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                  {satbaraDrafts.length === 0 && (
+                    <div className="p-4 text-center text-xs text-slate-400 border border-dashed rounded-xl">
+                      सध्या ७/१२ नोंद नाही. वरील &quot;+ आणखी ७/१२ जोडा&quot; वर क्लिक करा.
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex justify-end gap-2 pt-3 border-t dark:border-slate-700">
+                <button type="button" onClick={() => setSatbaraModalFarmer(null)} className="px-4 py-2 rounded-lg bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200 font-bold">रद्द</button>
+                <button type="submit" className="px-4 py-2 rounded-lg bg-teal-600 hover:bg-teal-700 text-white font-bold flex items-center gap-1.5">
+                  <Save size={15} /> ७/१२ आराजी जतन करा
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

@@ -6,6 +6,7 @@ import { ArrowLeft, Edit, Save, X, Info, CreditCard, Plus, User, Camera, Chevron
 import { format } from 'date-fns';
 import { TransactionType, AccountType, Member } from '../types';
 import { calculateLoanInterest } from '../utils/loanCalculator';
+import { computeSatbaraTotals, formatHaRDisplay } from '../utils/paddySatbara';
 import { jsPDF } from 'jspdf';
 import html2canvas from 'html2canvas';
 import { generateNarration, generateCreditScore } from '../services/ai';
@@ -196,6 +197,14 @@ const MemberDetails = () => {
     );
     const resolvedPaddyFarmerId =
         member.paddyFarmerId || memberPaddyTokens[0]?.paddyFarmerId || memberPaddyProfileList[0]?.paddyFarmerId || '';
+
+    const activeSeasonCode = settings.paddySettings?.currentSeason || '';
+    const memberSatbaraProfile =
+        memberPaddyProfileList.find(p => p.season === activeSeasonCode && (p.satbaraList?.length || 0) > 0) ||
+        memberPaddyProfileList.find(p => (p.satbaraList?.length || 0) > 0) ||
+        memberPaddyProfileList[0];
+    const memberSatbaraList = memberSatbaraProfile?.satbaraList || [];
+    const memberSatbaraTotals = computeSatbaraTotals(memberSatbaraList);
 
     const handleSave = () => {
         if (formData) {
@@ -1018,6 +1027,26 @@ const MemberDetails = () => {
                                 </span>
                             </div>
                         </div>
+
+                        {memberSatbaraList.length > 0 && (
+                            <div className="p-3 rounded-xl bg-teal-50 dark:bg-teal-950/20 border border-teal-200 dark:border-teal-800 text-xs space-y-2">
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <span className="font-bold text-teal-800 dark:text-teal-300">
+                                        हंगाम {memberSatbaraProfile?.season} — नोंदवलेले ७/१२ गट ({memberSatbaraList.length})
+                                    </span>
+                                    <span className="font-black text-teal-900 dark:text-teal-200">
+                                        एकूण धान आराजी: {formatHaRDisplay(memberSatbaraTotals.totalPaddyAreaHa)} (~ {memberSatbaraTotals.registeredAcres} एकर)
+                                    </span>
+                                </div>
+                                <div className="flex flex-wrap gap-1.5">
+                                    {memberSatbaraList.map(s => (
+                                        <span key={s.id} className="px-2 py-0.5 rounded-lg bg-white dark:bg-slate-800 border border-teal-200 dark:border-teal-700 text-slate-700 dark:text-slate-200 font-medium">
+                                            गट <b>{s.gutNo}</b> ({s.village || member.village}): {Number(s.paddyAreaHa || 0).toFixed(2)} Ha
+                                        </span>
+                                    ))}
+                                </div>
+                            </div>
+                        )}
 
                         <div className="w-full overflow-x-auto">
                             <table className="w-full text-sm text-left">
