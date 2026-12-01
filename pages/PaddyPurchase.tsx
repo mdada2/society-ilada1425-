@@ -2072,7 +2072,7 @@ const PaddyPurchase = () => {
                         className={
                             isRecordsExpanded
                                 ? 'space-y-4'
-                                : 'max-h-[410px] md:max-h-[315px] overflow-y-auto overscroll-contain space-y-3 sm:space-y-4 pr-1 sm:pr-1.5 p-2 sm:p-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-900/40 shadow-inner'
+                                : 'max-h-[455px] md:max-h-[325px] overflow-y-auto overscroll-contain space-y-3 sm:space-y-4 pr-1 sm:pr-1.5 p-2 sm:p-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-900/40 shadow-inner'
                         }
                     >
                         {visibleRecords.map(record => {
@@ -2169,13 +2169,15 @@ const PaddyPurchase = () => {
                                     <button
                                         type="button"
                                         onClick={() => toggleTextFormat(record)}
-                                        className="w-full text-left px-4 py-2.5 bg-slate-50 dark:bg-slate-800/50 text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-blue-50/70 dark:hover:bg-slate-700 transition flex items-center justify-between border-t dark:border-slate-700"
+                                        className="w-full text-left px-4 py-2.5 bg-slate-50 dark:bg-slate-800/50 text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-blue-50/70 dark:hover:bg-slate-700 transition flex items-center justify-between gap-2 border-t dark:border-slate-700"
                                     >
-                                        <span className="flex items-center gap-1.5">
-                                            <MessageSquare size={14} className="text-blue-600 dark:text-blue-400" />
-                                            टेक्स्ट पहा / एडिट करा (View &amp; Edit Text Format)
+                                        <span className="flex items-center gap-1.5 min-w-0 truncate">
+                                            <MessageSquare size={14} className="text-blue-600 dark:text-blue-400 shrink-0" />
+                                            <span className="truncate">
+                                                टेक्स्ट पहा / एडिट करा <span className="hidden sm:inline text-slate-400 font-medium">(View &amp; Edit)</span>
+                                            </span>
                                         </span>
-                                        <span className="text-[10px] text-blue-600 dark:text-blue-400 font-bold">
+                                        <span className="text-[11px] text-blue-600 dark:text-blue-400 font-bold whitespace-nowrap shrink-0">
                                             पॉपअप उघडा ↗
                                         </span>
                                     </button>
