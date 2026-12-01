@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { MapPin, Plus, Save, Trash2, X } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { PaddyFarmerProfile, PaddySatbaraEntry } from '../types';
@@ -117,8 +118,8 @@ const PaddySatbaraModal: React.FC<PaddySatbaraModalProps> = ({
     onClose();
   };
 
-  return (
-    <div className="fixed inset-0 z-[120] bg-black/60 backdrop-blur-sm flex justify-center p-3 sm:p-4 overflow-y-auto">
+  const modalNode = (
+    <div className="fixed inset-0 z-[120] !mt-0 bg-black/60 backdrop-blur-sm flex justify-center p-3 sm:p-4 overflow-y-auto">
       <div className="my-auto bg-white dark:bg-slate-800 rounded-2xl shadow-2xl w-full max-w-3xl border dark:border-slate-700 overflow-hidden modal-viewport-safe flex flex-col">
         <div className="px-4 py-3 sm:p-4 bg-teal-600 text-white flex justify-between items-center gap-2 shrink-0">
           <div className="min-w-0">
@@ -282,6 +283,8 @@ const PaddySatbaraModal: React.FC<PaddySatbaraModalProps> = ({
       </div>
     </div>
   );
+
+  return typeof document !== 'undefined' ? createPortal(modalNode, document.body) : modalNode;
 };
 
 export default PaddySatbaraModal;

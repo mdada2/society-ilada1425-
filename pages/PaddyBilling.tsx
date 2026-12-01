@@ -1531,6 +1531,7 @@ const PaddyBilling: React.FC = () => {
   };
 
   return (
+    <>
     <div className="p-4 md:p-6 pb-24 space-y-5">
       {/* Page Header */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-white dark:bg-slate-800 p-4 rounded-2xl shadow-sm border border-slate-200 dark:border-slate-700">
@@ -2309,6 +2310,8 @@ const PaddyBilling: React.FC = () => {
         </div>
       )}
 
+    </div>
+
       {/* ===================== MODAL: ADD/EDIT BILL ===================== */}
       {showBillModal && (
         <div className="fixed inset-0 z-[120] bg-black/60 backdrop-blur-sm flex justify-center p-3 sm:p-4 overflow-y-auto">
@@ -2476,7 +2479,7 @@ const PaddyBilling: React.FC = () => {
         onClose={() => setSatbaraTarget(null)}
         onSave={savePaddyFarmerProfile}
       />
-    </div>
+    </>
   );
 };
 
