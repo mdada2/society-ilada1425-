@@ -228,3 +228,16 @@ body,
     font-size: 10px !important;
   }
 }
+
+/* Mobile-safe modal viewport height (dvh with vh fallback for older WebViews) */
+.modal-viewport-safe {
+  max-height: 86vh;
+  max-height: calc(100dvh - 1.5rem);
+}
+
+@media (min-width: 640px) {
+  .modal-viewport-safe {
+    max-height: 90vh;
+    max-height: 90dvh;
+  }
+}

@@ -439,16 +439,19 @@ const PaddyTokenModal: React.FC<PaddyTokenModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
-      <div className="bg-white dark:bg-slate-800 rounded-2xl shadow-2xl w-full max-w-2xl border dark:border-slate-700 overflow-hidden max-h-[92vh] flex flex-col">
-        <div className="p-4 bg-blue-600 text-white flex justify-between items-center shrink-0">
-          <h3 className="font-bold text-lg">
+    <div className="fixed inset-0 z-[120] bg-black/60 backdrop-blur-sm flex justify-center p-3 sm:p-4 overflow-y-auto">
+      <div className="my-auto bg-white dark:bg-slate-800 rounded-2xl shadow-2xl w-full max-w-2xl border dark:border-slate-700 overflow-hidden modal-viewport-safe flex flex-col">
+        <div className="px-4 py-3 sm:p-4 bg-blue-600 text-white flex justify-between items-center gap-2 shrink-0">
+          <h3 className="font-bold text-base sm:text-lg leading-snug">
             {editingToken ? 'टोकन नोंद बदला' : 'नवीन शेतकरी धान खरेदी टोकन नोंद'}
           </h3>
-          <button type="button" onClick={onClose}><X size={20} /></button>
+          <button type="button" onClick={onClose} className="p-1 rounded-lg hover:bg-white/15 shrink-0" aria-label="बंद करा">
+            <X size={20} />
+          </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="p-5 space-y-3 text-sm overflow-y-auto">
+        <form onSubmit={handleSubmit} className="flex-1 flex flex-col min-h-0">
+          <div className="flex-1 overflow-y-auto overscroll-contain p-4 sm:p-5 space-y-3 text-sm">
           {/* Season Selector + Linked Member Info */}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 p-3 bg-slate-50 dark:bg-slate-900 rounded-xl border dark:border-slate-700">
             <div>
@@ -708,9 +711,11 @@ const PaddyTokenModal: React.FC<PaddyTokenModalProps> = ({
             );
           })()}
 
-          <div className="flex justify-end gap-2 pt-3 border-t dark:border-slate-700">
-            <button type="button" onClick={onClose} className="px-4 py-2 rounded-lg bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200 font-bold">रद्द</button>
-            <button type="submit" className="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-bold flex items-center gap-1.5">
+          </div>
+
+          <div className="shrink-0 px-4 sm:px-5 py-3 bg-white dark:bg-slate-800 border-t dark:border-slate-700 flex justify-end gap-2">
+            <button type="button" onClick={onClose} className="px-4 py-2 rounded-lg bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200 font-bold text-sm">रद्द</button>
+            <button type="submit" className="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-bold text-sm flex items-center gap-1.5">
               <Save size={15} /> टोकन जतन करा
             </button>
           </div>

@@ -2311,13 +2311,13 @@ const PaddyBilling: React.FC = () => {
 
       {/* ===================== MODAL: ADD/EDIT BILL ===================== */}
       {showBillModal && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white dark:bg-slate-800 rounded-2xl shadow-2xl w-full max-w-lg border dark:border-slate-700 overflow-hidden">
-            <div className="p-4 bg-emerald-600 text-white flex justify-between items-center">
-              <h3 className="font-bold text-lg">{editingBillId ? 'बिल संपादित करा' : 'नवीन संस्थेचे कमिशन / हमाली / वाहतूक बिल'}</h3>
-              <button onClick={() => setShowBillModal(false)}><X size={20} /></button>
+        <div className="fixed inset-0 z-[120] bg-black/60 backdrop-blur-sm flex justify-center p-3 sm:p-4 overflow-y-auto">
+          <div className="my-auto bg-white dark:bg-slate-800 rounded-2xl shadow-2xl w-full max-w-lg border dark:border-slate-700 overflow-hidden modal-viewport-safe flex flex-col">
+            <div className="px-4 py-3 sm:p-4 bg-emerald-600 text-white flex justify-between items-center gap-2 shrink-0">
+              <h3 className="font-bold text-base sm:text-lg leading-snug">{editingBillId ? 'बिल संपादित करा' : 'नवीन संस्थेचे कमिशन / हमाली / वाहतूक बिल'}</h3>
+              <button type="button" onClick={() => setShowBillModal(false)} className="p-1 rounded-lg hover:bg-white/15 shrink-0" aria-label="बंद करा"><X size={20} /></button>
             </div>
-            <form onSubmit={handleSaveBill} className="p-5 space-y-3 text-sm">
+            <form onSubmit={handleSaveBill} className="flex-1 overflow-y-auto overscroll-contain p-4 sm:p-5 space-y-3 text-sm">
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-bold text-slate-500 mb-1">बिल दिनांक</label>
@@ -2398,13 +2398,13 @@ const PaddyBilling: React.FC = () => {
 
       {/* ===================== MODAL: BULK MAHAMANDAL EXCEL IMPORT ===================== */}
       {showImportModal && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white dark:bg-slate-800 rounded-2xl shadow-2xl w-full max-w-lg border dark:border-slate-700 overflow-hidden">
-            <div className="p-4 bg-indigo-600 text-white flex justify-between items-center">
-              <h3 className="font-bold text-lg">महामंडळ शेतकरी ID व टोकन Excel Import</h3>
-              <button onClick={() => setShowImportModal(false)}><X size={20} /></button>
+        <div className="fixed inset-0 z-[120] bg-black/60 backdrop-blur-sm flex justify-center p-3 sm:p-4 overflow-y-auto">
+          <div className="my-auto bg-white dark:bg-slate-800 rounded-2xl shadow-2xl w-full max-w-lg border dark:border-slate-700 overflow-hidden modal-viewport-safe flex flex-col">
+            <div className="px-4 py-3 sm:p-4 bg-indigo-600 text-white flex justify-between items-center gap-2 shrink-0">
+              <h3 className="font-bold text-base sm:text-lg leading-snug">महामंडळ शेतकरी ID व टोकन Excel Import</h3>
+              <button type="button" onClick={() => setShowImportModal(false)} className="p-1 rounded-lg hover:bg-white/15 shrink-0" aria-label="बंद करा"><X size={20} /></button>
             </div>
-            <div className="p-5 space-y-4 text-sm">
+            <div className="flex-1 overflow-y-auto overscroll-contain p-4 sm:p-5 space-y-4 text-sm">
               <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
                 तुम्ही महामंडळाची <b>शेतकरी नोंदणी यादी</b> किंवा <b>खरेदी टोकन व पेमेंट यादी</b> मोजक्या माहितीसहही (किमान <b>FarmerName</b> किंवा <b>MemberNo</b>) Excel अपलोड करू शकता. आधार, बँक खाते, मोबाईल, Farmer ID, सभासद क्र. किंवा नाव+गाव (इंग्रजी/मराठी) नुसार आपोआप लिंक होईल.
                 <br />
