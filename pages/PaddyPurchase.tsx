@@ -1876,7 +1876,7 @@ const PaddyPurchase = () => {
                         </p>
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
-                        {filteredPurchases.length > 2 && (
+                        {(paddyPurchases.length > 0 || isRecordsExpanded) && (
                             <button
                                 type="button"
                                 onClick={() => setIsRecordsExpanded(prev => !prev)}
@@ -1885,7 +1885,7 @@ const PaddyPurchase = () => {
                                         ? 'bg-amber-50 dark:bg-amber-900/30 border-amber-300 dark:border-amber-700 text-amber-800 dark:text-amber-300'
                                         : 'bg-slate-100 dark:bg-slate-700 border-slate-200 dark:border-slate-600 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-600'
                                 }`}
-                                title={isRecordsExpanded ? 'नोंदी कॉम्पॅक्ट स्क्रोल बॉक्समध्ये ठेवा' : 'सर्व नोंदी पूर्ण उंचीत पसरवून पहा'}
+                                title={isRecordsExpanded ? 'नोंदी कॉम्पॅक्ट स्क्रोल बॉक्समध्ये ठेवा' : 'सर्व नोंदी व सुरुवात/शेवट दिनांक फिल्टर पसरवून पहा'}
                             >
                                 {isRecordsExpanded ? <><ChevronUp size={15} /> कॉम्पॅक्ट बॉक्स</> : <><ChevronDown size={15} /> यादी पसरवा</>}
                             </button>
@@ -1934,10 +1934,9 @@ const PaddyPurchase = () => {
 
                 {/* Search & Date Range Filter Bar */}
                 <div className="space-y-2.5 bg-white dark:bg-slate-800 p-3 rounded-xl border dark:border-slate-700 shadow-sm">
-                    <div className="grid grid-cols-1 sm:grid-cols-4 gap-2 items-end">
-                        <div className="sm:col-span-2 relative">
-                            <label className="block text-[10px] font-bold text-slate-500 mb-1">नोंद शोधा</label>
-                            <div className="relative">
+                    {!isRecordsExpanded ? (
+                        <div className="flex items-center gap-2">
+                            <div className="relative flex-1 min-w-0">
                                 <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
                                 <input
                                     type="text"
@@ -1947,40 +1946,102 @@ const PaddyPurchase = () => {
                                     className="w-full pl-9 pr-3 py-2 text-xs sm:text-sm border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-900 text-slate-800 dark:text-white outline-none focus:ring-2 focus:ring-blue-500"
                                 />
                             </div>
-                        </div>
-                        <div>
-                            <label className="block text-[10px] font-bold text-slate-500 mb-1">सुरुवात दिनांक (किंवा विशिष्ट तारीख)</label>
-                            <input
-                                type="date"
-                                value={filterStartDate}
-                                onChange={e => setFilterStartDate(e.target.value)}
-                                title="सुरुवात दिनांक"
-                                className="w-full px-2.5 py-2 text-xs sm:text-sm border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-900 text-slate-800 dark:text-white outline-none [color-scheme:light] dark:[color-scheme:dark]"
-                            />
-                        </div>
-                        <div>
-                            <label className="block text-[10px] font-bold text-slate-500 mb-1">शेवट दिनांक</label>
-                            <div className="flex gap-1.5">
+                            <div
+                                className={`relative shrink-0 flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg border text-xs sm:text-sm font-bold transition cursor-pointer ${
+                                    filterStartDate || filterEndDate
+                                        ? 'bg-blue-600 text-white border-blue-600 shadow-sm'
+                                        : 'bg-slate-50 dark:bg-slate-900 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-600 hover:bg-blue-50 dark:hover:bg-slate-700'
+                                }`}
+                                title="कॅलेंडरमधून विशिष्ट तारीख शोधा"
+                            >
+                                <Calendar size={16} className="shrink-0" />
+                                {filterStartDate && filterStartDate === filterEndDate ? (
+                                    <>
+                                        <span className="sm:hidden text-[11px] font-bold whitespace-nowrap">{formatDateDisplay(filterStartDate).slice(0, 5)}</span>
+                                        <span className="hidden sm:inline whitespace-nowrap">{formatDateDisplay(filterStartDate)}</span>
+                                    </>
+                                ) : (
+                                    <span className="hidden sm:inline whitespace-nowrap">तारीख</span>
+                                )}
                                 <input
                                     type="date"
-                                    value={filterEndDate}
-                                    onChange={e => setFilterEndDate(e.target.value)}
-                                    title="शेवट दिनांक"
-                                    className="flex-1 px-2.5 py-2 text-xs sm:text-sm border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-900 text-slate-800 dark:text-white outline-none [color-scheme:light] dark:[color-scheme:dark]"
+                                    value={filterStartDate && filterStartDate === filterEndDate ? filterStartDate : ''}
+                                    onChange={e => {
+                                        const d = e.target.value;
+                                        setFilterStartDate(d);
+                                        setFilterEndDate(d);
+                                    }}
+                                    onClick={e => {
+                                        try {
+                                            (e.currentTarget as HTMLInputElement & { showPicker?: () => void }).showPicker?.();
+                                        } catch {
+                                            // Native tap handles picker on mobile browsers
+                                        }
+                                    }}
+                                    aria-label="कॅलेंडरमधून तारीख शोधा"
+                                    className="absolute inset-0 w-full h-full opacity-0 cursor-pointer [color-scheme:light] dark:[color-scheme:dark]"
                                 />
-                                {(searchQuery || filterStartDate || filterEndDate) && (
-                                    <button
-                                        type="button"
-                                        onClick={() => { setSearchQuery(''); setFilterStartDate(''); setFilterEndDate(''); }}
-                                        title="फिल्टर साफ करा"
-                                        className="px-2.5 py-2 bg-red-50 dark:bg-red-900/30 text-red-600 dark:text-red-300 border border-red-200 dark:border-red-800 rounded-lg hover:bg-red-100 text-xs font-bold shrink-0"
-                                    >
-                                        <X size={16} />
-                                    </button>
-                                )}
+                            </div>
+                            {(searchQuery || filterStartDate || filterEndDate) && (
+                                <button
+                                    type="button"
+                                    onClick={() => { setSearchQuery(''); setFilterStartDate(''); setFilterEndDate(''); }}
+                                    title="फिल्टर साफ करा"
+                                    className="p-2 bg-red-50 dark:bg-red-900/30 text-red-600 dark:text-red-300 border border-red-200 dark:border-red-800 rounded-lg hover:bg-red-100 shrink-0"
+                                >
+                                    <X size={16} />
+                                </button>
+                            )}
+                        </div>
+                    ) : (
+                        <div className="grid grid-cols-1 sm:grid-cols-4 gap-2 items-end">
+                            <div className="sm:col-span-2 relative">
+                                <label className="block text-[10px] font-bold text-slate-500 mb-1">नोंद शोधा</label>
+                                <div className="relative">
+                                    <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                                    <input
+                                        type="text"
+                                        value={searchQuery}
+                                        onChange={e => setSearchQuery(e.target.value)}
+                                        placeholder="केंद्राचे नाव, तारीख किंवा टीप शोधा..."
+                                        className="w-full pl-9 pr-3 py-2 text-xs sm:text-sm border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-900 text-slate-800 dark:text-white outline-none focus:ring-2 focus:ring-blue-500"
+                                    />
+                                </div>
+                            </div>
+                            <div>
+                                <label className="block text-[10px] font-bold text-slate-500 mb-1">सुरुवात दिनांक (किंवा विशिष्ट तारीख)</label>
+                                <input
+                                    type="date"
+                                    value={filterStartDate}
+                                    onChange={e => setFilterStartDate(e.target.value)}
+                                    title="सुरुवात दिनांक"
+                                    className="w-full px-2.5 py-2 text-xs sm:text-sm border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-900 text-slate-800 dark:text-white outline-none [color-scheme:light] dark:[color-scheme:dark]"
+                                />
+                            </div>
+                            <div>
+                                <label className="block text-[10px] font-bold text-slate-500 mb-1">शेवट दिनांक</label>
+                                <div className="flex gap-1.5">
+                                    <input
+                                        type="date"
+                                        value={filterEndDate}
+                                        onChange={e => setFilterEndDate(e.target.value)}
+                                        title="शेवट दिनांक"
+                                        className="flex-1 px-2.5 py-2 text-xs sm:text-sm border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-900 text-slate-800 dark:text-white outline-none [color-scheme:light] dark:[color-scheme:dark]"
+                                    />
+                                    {(searchQuery || filterStartDate || filterEndDate) && (
+                                        <button
+                                            type="button"
+                                            onClick={() => { setSearchQuery(''); setFilterStartDate(''); setFilterEndDate(''); }}
+                                            title="फिल्टर साफ करा"
+                                            className="px-2.5 py-2 bg-red-50 dark:bg-red-900/30 text-red-600 dark:text-red-300 border border-red-200 dark:border-red-800 rounded-lg hover:bg-red-100 text-xs font-bold shrink-0"
+                                        >
+                                            <X size={16} />
+                                        </button>
+                                    )}
+                                </div>
                             </div>
                         </div>
-                    </div>
+                    )}
 
                     {/* Quick Date Filter Chips */}
                     <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-slate-100 dark:border-slate-700/70">
