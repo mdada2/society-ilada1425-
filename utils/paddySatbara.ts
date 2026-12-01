@@ -1,4 +1,4 @@
-import { PaddySatbaraEntry } from '../types';
+import { Member, PaddySatbaraEntry } from '../types';
 
 const normalizeText = (v?: string): string =>
   String(v || '')
@@ -33,6 +33,49 @@ export const computeSatbaraTotals = (entries: PaddySatbaraEntry[]) => {
 
 export const satbaraEntryKey = (entry: Pick<PaddySatbaraEntry, 'village' | 'gutNo'>): string =>
   `${normalizeText(entry.village)}|${normalizeText(entry.gutNo)}`;
+
+export const parseNumericInput = (val: unknown): number => {
+  if (typeof val === 'number') return Number.isFinite(val) ? val : 0;
+  const cleaned = String(val ?? '').replace(/[,₹\s]/g, '');
+  const n = parseFloat(cleaned);
+  return Number.isFinite(n) ? n : 0;
+};
+
+export const isAsciiEnglishText = (v?: string): boolean => {
+  const s = String(v || '').trim();
+  return s.length > 0 && /^[A-Za-z][A-Za-z0-9\s.,'()/-]*$/.test(s);
+};
+
+export const buildUpdatedMemberFromPatch = (
+  member: Member,
+  patch?: {
+    paddyFarmerId?: string;
+    farmerId?: string;
+    nameEn?: string;
+    villageEn?: string;
+  }
+): Member | null => {
+  if (!patch) return null;
+  const next: Member = { ...member };
+  let changed = false;
+  if (patch.paddyFarmerId && !member.paddyFarmerId) {
+    next.paddyFarmerId = patch.paddyFarmerId;
+    changed = true;
+  }
+  if (patch.farmerId && !member.farmerId) {
+    next.farmerId = patch.farmerId;
+    changed = true;
+  }
+  if (patch.nameEn && !member.nameEn) {
+    next.nameEn = patch.nameEn;
+    changed = true;
+  }
+  if (patch.villageEn && !member.villageEn) {
+    next.villageEn = patch.villageEn;
+    changed = true;
+  }
+  return changed ? next : null;
+};
 
 export const mergeSatbaraLists = (
   existing: PaddySatbaraEntry[] = [],

@@ -4,9 +4,11 @@ import { useApp } from '../context/AppContext';
 import { useDialog } from '../context/DialogContext';
 import { ArrowLeft, Edit, Save, X, Info, CreditCard, Plus, User, Camera, ChevronDown, ChevronUp, FileText, Minus, Wallet, TrendingUp, Sparkles, Loader2, Trash2, AlertCircle, Share2, Download, ShoppingBag } from 'lucide-react';
 import { format } from 'date-fns';
-import { TransactionType, AccountType, Member } from '../types';
+import { TransactionType, AccountType, Member, PaddyTokenRecord } from '../types';
 import { calculateLoanInterest } from '../utils/loanCalculator';
-import { computeSatbaraTotals, formatHaRDisplay } from '../utils/paddySatbara';
+import { buildUpdatedMemberFromPatch, computeSatbaraTotals, formatHaRDisplay } from '../utils/paddySatbara';
+import PaddyTokenModal, { PaddyTokenMemberPatch } from '../components/PaddyTokenModal';
+import PaddySatbaraModal, { PaddySatbaraModalTarget } from '../components/PaddySatbaraModal';
 import { jsPDF } from 'jspdf';
 import html2canvas from 'html2canvas';
 import { generateNarration, generateCreditScore } from '../services/ai';
@@ -17,7 +19,23 @@ import { Capacitor } from '@capacitor/core';
 const MemberDetails = () => {
     const { id } = useParams();
     const navigate = useNavigate();
-    const { members, getMember, transactions, updateMember, deleteTransaction, settings, paddyTokens, paddyFarmerProfiles } = useApp();
+    const {
+        members,
+        getMember,
+        transactions,
+        updateMember,
+        deleteTransaction,
+        settings,
+        paddyTokens,
+        paddyFarmerProfiles,
+        paddySeasons,
+        getActiveSeason,
+        paddyCommissionConfigs,
+        addPaddyToken,
+        updatePaddyToken,
+        deletePaddyToken,
+        savePaddyFarmerProfile
+    } = useApp();
     const { showConfirm } = useDialog();
     const member = getMember(id || '');
 
@@ -25,6 +43,9 @@ const MemberDetails = () => {
     const [isEditing, setIsEditing] = useState(false);
     const [formData, setFormData] = useState<Member | null>(null);
     const [historySubTab, setHistorySubTab] = useState<'transactions' | 'paddy'>('transactions');
+    const [showPaddyTokenModal, setShowPaddyTokenModal] = useState(false);
+    const [editingPaddyToken, setEditingPaddyToken] = useState<PaddyTokenRecord | null>(null);
+    const [satbaraTarget, setSatbaraTarget] = useState<PaddySatbaraModalTarget | null>(null);
 
     // Accrued Interest State
     const [accruedInterest, setAccruedInterest] = useState(0);
@@ -198,13 +219,77 @@ const MemberDetails = () => {
     const resolvedPaddyFarmerId =
         member.paddyFarmerId || memberPaddyTokens[0]?.paddyFarmerId || memberPaddyProfileList[0]?.paddyFarmerId || '';
 
-    const activeSeasonCode = settings.paddySettings?.currentSeason || '';
+    const activeSeasonObj = getActiveSeason();
+    const activeSeasonCode = activeSeasonObj?.code || settings.paddySettings?.currentSeason || paddySeasons[0]?.code || '25K';
     const memberSatbaraProfile =
         memberPaddyProfileList.find(p => p.season === activeSeasonCode && (p.satbaraList?.length || 0) > 0) ||
+        memberPaddyProfileList.find(p => p.season === activeSeasonCode) ||
         memberPaddyProfileList.find(p => (p.satbaraList?.length || 0) > 0) ||
         memberPaddyProfileList[0];
     const memberSatbaraList = memberSatbaraProfile?.satbaraList || [];
     const memberSatbaraTotals = computeSatbaraTotals(memberSatbaraList);
+    const activePaddyLimitPerHa =
+        paddyCommissionConfigs.find(c => c.season === (satbaraTarget?.season || memberSatbaraProfile?.season || activeSeasonCode))?.paddyLimitQtlPerHa ?? 40;
+
+    const handleSaveMemberToken = (payload: PaddyTokenRecord, memberPatch?: PaddyTokenMemberPatch) => {
+        if (editingPaddyToken) updatePaddyToken(payload);
+        else addPaddyToken(payload);
+
+        const patched = buildUpdatedMemberFromPatch(member, memberPatch);
+        if (patched) updateMember(patched);
+
+        setShowPaddyTokenModal(false);
+        setEditingPaddyToken(null);
+    };
+
+    const handleMarkMemberTokenPaid = (t: PaddyTokenRecord) => {
+        updatePaddyToken({
+            ...t,
+            paidAmount: t.grossAmount,
+            paymentDate: format(new Date(), 'yyyy-MM-dd'),
+            paymentStatus: 'Paid',
+            timestamp: Date.now()
+        });
+    };
+
+    const handleDeleteMemberToken = async (t: PaddyTokenRecord) => {
+        const ok = await showConfirm({
+            title: 'Delete Paddy Token?',
+            titleMr: 'ही टोकन नोंद काढायची का?',
+            message: `Token ${t.tokenNumber} (${t.weightQtl.toFixed(2)} Qtl) will be removed.`,
+            messageMr: `टोकन क्र. ${t.tokenNumber} (${t.weightQtl.toFixed(2)} Qtl) कायमचा काढला जाईल.`,
+            icon: '🗑️',
+            confirmText: 'Delete',
+            confirmTextMr: 'काढून टाका',
+            confirmColor: 'red'
+        });
+        if (ok) deletePaddyToken(t.id);
+    };
+
+    const handleOpenMemberSatbara = () => {
+        const targetSeason = memberSatbaraProfile?.season || activeSeasonCode;
+        const pid = resolvedPaddyFarmerId || member.farmerId || `MEM-${member.memberNo}`;
+        const seasonSoldQtl = memberPaddyTokens
+            .filter(t => t.season === targetSeason)
+            .reduce((s, t) => s + (Number(t.weightQtl) || 0), 0);
+        setSatbaraTarget({
+            profileId: memberSatbaraProfile?.id || `pprof_${targetSeason}_${pid}`,
+            season: targetSeason,
+            paddyFarmerId: pid,
+            memberId: member.id,
+            memberNo: member.memberNo,
+            name: member.name,
+            nameEn: member.nameEn,
+            village: member.village,
+            mobile: member.mobile,
+            bankAccountNo: member.bankAccountNo,
+            govtFarmerId: member.farmerId,
+            isTribal: member.category === 'ST',
+            farmerCategory: member.category === 'ST' ? 'आदिवासी (ST)' : 'गैर-आदिवासी',
+            soldQtl: seasonSoldQtl,
+            satbaraList: memberSatbaraProfile?.satbaraList || []
+        });
+    };
 
     const handleSave = () => {
         if (formData) {
@@ -944,13 +1029,29 @@ const MemberDetails = () => {
                             </button>
                         </div>
                     ) : (
-                        <button
-                            type="button"
-                            onClick={() => navigate('/paddy-billing')}
-                            className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded text-xs font-bold no-print"
-                        >
-                            सर्व टोकन ट्रॅकर उघडा
-                        </button>
+                        <div className="flex flex-wrap gap-2 no-print">
+                            <button
+                                type="button"
+                                onClick={() => { setEditingPaddyToken(null); setShowPaddyTokenModal(true); }}
+                                className="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded text-xs font-bold flex items-center gap-1 shadow-sm"
+                            >
+                                <Plus size={14} /> नवीन टोकन नोंद
+                            </button>
+                            <button
+                                type="button"
+                                onClick={handleOpenMemberSatbara}
+                                className="px-3 py-1.5 bg-teal-600 hover:bg-teal-700 text-white rounded text-xs font-bold flex items-center gap-1 shadow-sm"
+                            >
+                                <Edit size={13} /> {memberSatbaraList.length > 0 ? `७/१२ (${memberSatbaraList.length})` : '+ ७/१२ जोडा'}
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => navigate('/paddy-billing')}
+                                className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded text-xs font-bold"
+                            >
+                                सर्व टोकन ट्रॅकर उघडा
+                            </button>
+                        </div>
                     )}
                 </div>
 
@@ -1031,9 +1132,18 @@ const MemberDetails = () => {
                         {memberSatbaraList.length > 0 && (
                             <div className="p-3 rounded-xl bg-teal-50 dark:bg-teal-950/20 border border-teal-200 dark:border-teal-800 text-xs space-y-2">
                                 <div className="flex flex-wrap items-center justify-between gap-2">
-                                    <span className="font-bold text-teal-800 dark:text-teal-300">
-                                        हंगाम {memberSatbaraProfile?.season} — नोंदवलेले ७/१२ गट ({memberSatbaraList.length})
-                                    </span>
+                                    <div className="flex items-center gap-2">
+                                        <span className="font-bold text-teal-800 dark:text-teal-300">
+                                            हंगाम {memberSatbaraProfile?.season} — नोंदवलेले ७/१२ गट ({memberSatbaraList.length})
+                                        </span>
+                                        <button
+                                            type="button"
+                                            onClick={handleOpenMemberSatbara}
+                                            className="text-[11px] font-bold text-indigo-600 dark:text-indigo-400 hover:underline no-print"
+                                        >
+                                            सुधारा / जोडा
+                                        </button>
+                                    </div>
                                     <span className="font-black text-teal-900 dark:text-teal-200">
                                         एकूण धान आराजी: {formatHaRDisplay(memberSatbaraTotals.totalPaddyAreaHa)} (~ {memberSatbaraTotals.registeredAcres} एकर)
                                     </span>
@@ -1060,6 +1170,7 @@ const MemberDetails = () => {
                                         <th className="p-2.5 text-right">जमा (₹)</th>
                                         <th className="p-2.5 text-right">बाकी (₹)</th>
                                         <th className="p-2.5 text-center">स्थिती</th>
+                                        <th className="p-2.5 text-right no-print">कृती</th>
                                     </tr>
                                 </thead>
                                 <tbody>
@@ -1083,12 +1194,41 @@ const MemberDetails = () => {
                                                     {t.paymentStatus}
                                                 </span>
                                             </td>
+                                            <td className="p-2.5 text-right whitespace-nowrap no-print">
+                                                <div className="flex items-center justify-end gap-1">
+                                                    {t.paymentStatus !== 'Paid' && (
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => handleMarkMemberTokenPaid(t)}
+                                                            className="px-2 py-1 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300 rounded text-[11px] font-bold"
+                                                        >
+                                                            जमा करा
+                                                        </button>
+                                                    )}
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => { setEditingPaddyToken(t); setShowPaddyTokenModal(true); }}
+                                                        className="p-1.5 text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-900/30 rounded"
+                                                        title="टोकन बदला"
+                                                    >
+                                                        <Edit size={14} />
+                                                    </button>
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => handleDeleteMemberToken(t)}
+                                                        className="p-1.5 text-red-500 hover:bg-red-50 dark:hover:bg-red-900/30 rounded"
+                                                        title="टोकन काढा"
+                                                    >
+                                                        <Trash2 size={14} />
+                                                    </button>
+                                                </div>
+                                            </td>
                                         </tr>
                                     ))}
                                     {memberPaddyTokens.length === 0 && (
                                         <tr>
-                                            <td colSpan={8} className="p-6 text-center text-slate-500 dark:text-slate-400">
-                                                या सभासदाची अद्याप कोणतीही धान खरेदी टोकन नोंद आढळली नाही.
+                                            <td colSpan={9} className="p-6 text-center text-slate-500 dark:text-slate-400">
+                                                या सभासदाची अद्याप कोणतीही धान खरेदी टोकन नोंद आढळली नाही. वरील &quot;+ नवीन टोकन नोंद&quot; वापरा.
                                             </td>
                                         </tr>
                                     )}
@@ -1226,6 +1366,29 @@ const MemberDetails = () => {
                     </div>
                 </div>
             </div>
+
+            <PaddyTokenModal
+                isOpen={showPaddyTokenModal}
+                onClose={() => { setShowPaddyTokenModal(false); setEditingPaddyToken(null); }}
+                editingToken={editingPaddyToken}
+                lockedMember={member}
+                defaultSeasonCode={activeSeasonCode}
+                paddySeasons={paddySeasons}
+                paddyCommissionConfigs={paddyCommissionConfigs}
+                paddyFarmerProfiles={paddyFarmerProfiles}
+                paddyTokens={paddyTokens}
+                members={members}
+                defaultSettingsMspCommon={settings.paddySettings?.mspCommonPerQtl}
+                defaultSettingsMspGradeA={settings.paddySettings?.mspGradeAPerQtl}
+                onSave={handleSaveMemberToken}
+            />
+
+            <PaddySatbaraModal
+                target={satbaraTarget}
+                limitPerHa={activePaddyLimitPerHa}
+                onClose={() => setSatbaraTarget(null)}
+                onSave={savePaddyFarmerProfile}
+            />
 
         </div>
     );
