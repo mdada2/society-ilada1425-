@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { Link } from 'react-router-dom';
 import { useApp } from '../context/AppContext';
 import { format } from 'date-fns';
@@ -842,6 +843,10 @@ const PaddyPurchase = () => {
     }, [seasonFilter, paddyPurchases, getPurchasesBySeason, searchQuery, filterStartDate, filterEndDate]);
 
     const visibleRecords = showAllRecords ? filteredPurchases : filteredPurchases.slice(0, 100);
+    const activeTextRecord = useMemo(
+        () => (expandedTextId ? paddyPurchases.find(p => p.id === expandedTextId) || null : null),
+        [paddyPurchases, expandedTextId]
+    );
 
     const getLocalIsoOffset = (daysOffset = 0) => {
         const d = new Date();
@@ -2031,9 +2036,6 @@ const PaddyPurchase = () => {
                         {visibleRecords.map(record => {
                             const dailyStats = computePaddyStats(record, paddyPurchases, 'daily');
                             const stats = computePaddyStats(record, paddyPurchases, 'cumulative');
-                            const currentTextMode = textModeMap[record.id] || defaultShareMode;
-                            const isExpanded = expandedTextId === record.id;
-                            const isTextSaved = savedTextFeedbackId === record.id;
 
                             return (
                                 <div key={record.id} className="bg-white dark:bg-slate-800 rounded-xl shadow-sm border dark:border-slate-700 overflow-hidden">
@@ -2121,92 +2123,20 @@ const PaddyPurchase = () => {
                                         </div>
                                     </div>
 
-                                    {/* Editable View Text Format */}
-                                    <div className="relative">
-                                        <button
-                                            onClick={() => toggleTextFormat(record)}
-                                            className="w-full text-left px-4 py-2.5 bg-slate-50 dark:bg-slate-800/50 text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 transition flex items-center justify-between border-t dark:border-slate-700"
-                                        >
-                                            <span className="flex items-center gap-1.5">
-                                                {isExpanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
-                                                टेक्स्ट पहा / एडिट करा (View & Edit Text Format)
-                                            </span>
-                                            <span className="text-[10px] text-blue-600 dark:text-blue-400">
-                                                {isExpanded ? 'बंद करा' : 'बदलण्यासाठी क्लिक करा'}
-                                            </span>
-                                        </button>
-
-                                        {isExpanded && (
-                                            <div className="p-4 bg-slate-50 dark:bg-slate-900 border-t dark:border-slate-700 space-y-3 animate-fade-in">
-                                                {/* Controls bar */}
-                                                <div className="flex flex-wrap items-center justify-between gap-2">
-                                                    <div className="flex rounded-lg overflow-hidden border dark:border-slate-700 bg-white dark:bg-slate-800">
-                                                        <button
-                                                            type="button"
-                                                            onClick={() => handleTextModeSwitch(record, 'cumulative')}
-                                                            className={`px-3 py-1.5 text-xs font-bold transition ${
-                                                                currentTextMode === 'cumulative'
-                                                                    ? 'bg-emerald-600 text-white'
-                                                                    : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700'
-                                                            }`}
-                                                        >
-                                                            एकूण संचित (Cumulative)
-                                                        </button>
-                                                        <button
-                                                            type="button"
-                                                            onClick={() => handleTextModeSwitch(record, 'daily')}
-                                                            className={`px-3 py-1.5 text-xs font-bold transition ${
-                                                                currentTextMode === 'daily'
-                                                                    ? 'bg-blue-600 text-white'
-                                                                    : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700'
-                                                            }`}
-                                                        >
-                                                            फक्त आजची (Daily)
-                                                        </button>
-                                                    </div>
-
-                                                    <div className="flex flex-wrap gap-1.5">
-                                                        <button
-                                                            type="button"
-                                                            onClick={() => handleResetEditedText(record)}
-                                                            className="px-2.5 py-1.5 text-xs font-bold rounded-lg border dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 flex items-center gap-1 transition"
-                                                            title="मूळ फॉरमॅट परत आणा"
-                                                        >
-                                                            <RotateCcw size={13} /> Reset
-                                                        </button>
-                                                        <button
-                                                            type="button"
-                                                            onClick={() => handleSaveEditedText(record)}
-                                                            className="px-3 py-1.5 text-xs font-bold rounded-lg bg-amber-600 hover:bg-amber-700 text-white flex items-center gap-1 transition shadow-sm"
-                                                        >
-                                                            {isTextSaved ? <><Check size={13} /> सेव्ह झाले!</> : <><Save size={13} /> टेक्स्ट सेव्ह करा</>}
-                                                        </button>
-                                                        <button
-                                                            type="button"
-                                                            onClick={() => handleCopy(record)}
-                                                            className="px-3 py-1.5 text-xs font-bold rounded-lg bg-blue-600 hover:bg-blue-700 text-white flex items-center gap-1 transition shadow-sm"
-                                                        >
-                                                            <Copy size={13} /> कॉपी
-                                                        </button>
-                                                        <button
-                                                            type="button"
-                                                            onClick={() => handleShare(record)}
-                                                            className="px-3 py-1.5 text-xs font-bold rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white flex items-center gap-1 transition shadow-sm"
-                                                        >
-                                                            <Share2 size={13} /> शेअर
-                                                        </button>
-                                                    </div>
-                                                </div>
-
-                                                <textarea
-                                                    value={editedTextMap[record.id] ?? getEffectiveText(record)}
-                                                    onChange={(e) => setEditedTextMap(prev => ({ ...prev, [record.id]: e.target.value }))}
-                                                    rows={14}
-                                                    className="w-full p-3 border dark:border-slate-700 rounded-xl bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-200 font-mono text-xs leading-relaxed outline-none focus:ring-2 focus:ring-blue-500 resize-y"
-                                                />
-                                            </div>
-                                        )}
-                                    </div>
+                                    {/* Text Format Popup Trigger */}
+                                    <button
+                                        type="button"
+                                        onClick={() => toggleTextFormat(record)}
+                                        className="w-full text-left px-4 py-2.5 bg-slate-50 dark:bg-slate-800/50 text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-blue-50/70 dark:hover:bg-slate-700 transition flex items-center justify-between border-t dark:border-slate-700"
+                                    >
+                                        <span className="flex items-center gap-1.5">
+                                            <MessageSquare size={14} className="text-blue-600 dark:text-blue-400" />
+                                            टेक्स्ट पहा / एडिट करा (View &amp; Edit Text Format)
+                                        </span>
+                                        <span className="text-[10px] text-blue-600 dark:text-blue-400 font-bold">
+                                            पॉपअप उघडा ↗
+                                        </span>
+                                    </button>
                                 </div>
                             );
                         })}
@@ -2222,6 +2152,128 @@ const PaddyPurchase = () => {
                     </div>
                 )}
             </div>
+
+            {/* Text View & Edit Popup Modal */}
+            {activeTextRecord && (() => {
+                const currentModalMode = textModeMap[activeTextRecord.id] || defaultShareMode;
+                const isModalTextSaved = savedTextFeedbackId === activeTextRecord.id;
+                const modalNode = (
+                    <div className="fixed inset-0 z-[120] !mt-0 bg-black/65 backdrop-blur-sm flex justify-center p-3 sm:p-4 overflow-y-auto">
+                        <div className="my-auto bg-white dark:bg-slate-800 rounded-2xl w-full max-w-2xl shadow-2xl border dark:border-slate-700 overflow-hidden modal-viewport-safe flex flex-col">
+                            {/* Header */}
+                            <div className="px-4 py-3 sm:p-4 bg-blue-600 text-white flex justify-between items-center gap-2 shrink-0">
+                                <div className="min-w-0">
+                                    <h3 className="font-bold text-base sm:text-lg flex items-center gap-2 leading-snug">
+                                        <MessageSquare size={18} className="shrink-0" />
+                                        <span>टेक्स्ट पहा / एडिट करा</span>
+                                    </h3>
+                                    <p className="text-xs text-blue-100 truncate mt-0.5">
+                                        {activeTextRecord.centerName} • दिनांक: {formatDateDisplay(activeTextRecord.date)}
+                                        {activeTextRecord.season ? ` • हंगाम ${activeTextRecord.season}` : ''}
+                                    </p>
+                                </div>
+                                <button
+                                    type="button"
+                                    onClick={() => setExpandedTextId(null)}
+                                    className="p-1.5 rounded-lg hover:bg-white/15 shrink-0 transition"
+                                    aria-label="बंद करा"
+                                >
+                                    <X size={20} />
+                                </button>
+                            </div>
+
+                            {/* Mode Switch & Reset Bar */}
+                            <div className="px-4 py-2.5 bg-slate-50 dark:bg-slate-900 border-b dark:border-slate-700 flex flex-wrap items-center justify-between gap-2 shrink-0">
+                                <div className="flex rounded-lg overflow-hidden border dark:border-slate-700 bg-white dark:bg-slate-800">
+                                    <button
+                                        type="button"
+                                        onClick={() => handleTextModeSwitch(activeTextRecord, 'cumulative')}
+                                        className={`px-3 py-1.5 text-xs font-bold transition ${
+                                            currentModalMode === 'cumulative'
+                                                ? 'bg-emerald-600 text-white'
+                                                : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700'
+                                        }`}
+                                    >
+                                        एकूण संचित (Cumulative)
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => handleTextModeSwitch(activeTextRecord, 'daily')}
+                                        className={`px-3 py-1.5 text-xs font-bold transition ${
+                                            currentModalMode === 'daily'
+                                                ? 'bg-blue-600 text-white'
+                                                : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700'
+                                        }`}
+                                    >
+                                        फक्त आजची (Daily)
+                                    </button>
+                                </div>
+
+                                <div className="flex items-center gap-2">
+                                    {activeTextRecord.customShareText && (
+                                        <span className="px-2 py-0.5 bg-blue-100 text-blue-700 dark:bg-blue-900/50 dark:text-blue-300 rounded text-[10px] font-bold">
+                                            Edited
+                                        </span>
+                                    )}
+                                    <button
+                                        type="button"
+                                        onClick={() => handleResetEditedText(activeTextRecord)}
+                                        className="px-2.5 py-1.5 text-xs font-bold rounded-lg border dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 flex items-center gap-1 transition"
+                                        title="मूळ फॉरमॅट परत आणा"
+                                    >
+                                        <RotateCcw size={13} /> Reset
+                                    </button>
+                                </div>
+                            </div>
+
+                            {/* Editable Textarea Body */}
+                            <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-3 sm:p-4 bg-slate-100/70 dark:bg-slate-950/50">
+                                <textarea
+                                    value={editedTextMap[activeTextRecord.id] ?? getEffectiveText(activeTextRecord)}
+                                    onChange={(e) => setEditedTextMap(prev => ({ ...prev, [activeTextRecord.id]: e.target.value }))}
+                                    rows={15}
+                                    className="w-full min-h-[240px] p-3 sm:p-3.5 border dark:border-slate-700 rounded-xl bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200 font-mono text-xs sm:text-sm leading-relaxed outline-none focus:ring-2 focus:ring-blue-500 resize-y"
+                                />
+                            </div>
+
+                            {/* Sticky Footer Actions */}
+                            <div className="shrink-0 px-4 py-3 bg-white dark:bg-slate-800 border-t dark:border-slate-700 flex flex-wrap items-center justify-between gap-2">
+                                <button
+                                    type="button"
+                                    onClick={() => setExpandedTextId(null)}
+                                    className="px-3.5 py-2 rounded-lg bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200 font-bold text-xs sm:text-sm hover:bg-slate-200 dark:hover:bg-slate-600 transition"
+                                >
+                                    बंद करा
+                                </button>
+                                <div className="flex flex-wrap items-center gap-2">
+                                    <button
+                                        type="button"
+                                        onClick={() => handleSaveEditedText(activeTextRecord)}
+                                        className="px-3.5 py-2 text-xs sm:text-sm font-bold rounded-lg bg-amber-600 hover:bg-amber-700 text-white flex items-center gap-1.5 transition shadow-sm"
+                                    >
+                                        {isModalTextSaved ? <><Check size={14} /> सेव्ह झाले!</> : <><Save size={14} /> टेक्स्ट सेव्ह करा</>}
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => handleCopy(activeTextRecord)}
+                                        className="px-3.5 py-2 text-xs sm:text-sm font-bold rounded-lg bg-blue-600 hover:bg-blue-700 text-white flex items-center gap-1.5 transition shadow-sm"
+                                    >
+                                        <Copy size={14} /> कॉपी
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => handleShare(activeTextRecord)}
+                                        className="px-3.5 py-2 text-xs sm:text-sm font-bold rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white flex items-center gap-1.5 transition shadow-sm"
+                                    >
+                                        <Share2 size={14} /> शेअर
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                );
+                return typeof document !== 'undefined' ? createPortal(modalNode, document.body) : modalNode;
+            })()}
 
             {/* Single Record Card Preview & Download Modal */}
             {previewCardRecord && (() => {
