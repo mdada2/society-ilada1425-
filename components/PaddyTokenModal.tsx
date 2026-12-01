@@ -16,6 +16,7 @@ export interface PaddyTokenMemberPatch {
   farmerId?: string;
   nameEn?: string;
   villageEn?: string;
+  overwriteFarmerId?: boolean;
 }
 
 export interface PaddyTokenModalProps {
@@ -75,6 +76,7 @@ const PaddyTokenModal: React.FC<PaddyTokenModalProps> = ({
   const [tkMemberId, setTkMemberId] = useState('');
   const [tkMemberNo, setTkMemberNo] = useState('');
   const [tkPaddyFarmerId, setTkPaddyFarmerId] = useState('');
+  const [tkGovtFarmerId, setTkGovtFarmerId] = useState('');
   const [tkFarmerName, setTkFarmerName] = useState('');
   const [tkFarmerNameEn, setTkFarmerNameEn] = useState('');
   const [tkVillage, setTkVillage] = useState('');
@@ -95,6 +97,7 @@ const PaddyTokenModal: React.FC<PaddyTokenModalProps> = ({
   const [tkUtrRef, setTkUtrRef] = useState('');
   const [tkRemarks, setTkRemarks] = useState('');
   const [syncPaddyIdToMember, setSyncPaddyIdToMember] = useState(true);
+  const [overwriteGovtFarmerId, setOverwriteGovtFarmerId] = useState(false);
 
   const getSeasonRates = (seasonCode: string) => {
     const cfg = paddyCommissionConfigs.find(c => c.season === seasonCode);
@@ -113,6 +116,7 @@ const PaddyTokenModal: React.FC<PaddyTokenModalProps> = ({
       setTkMemberId(editingToken.memberId || lockedMember?.id || '');
       setTkMemberNo(editingToken.memberNo || lockedMember?.memberNo || '');
       setTkPaddyFarmerId(editingToken.paddyFarmerId || '');
+      setTkGovtFarmerId(editingToken.govtFarmerId || lockedMember?.farmerId || '');
       setTkFarmerName(editingToken.farmerName || lockedMember?.name || '');
       setTkFarmerNameEn(editingToken.farmerNameEn || lockedMember?.nameEn || '');
       setTkVillage(editingToken.village || lockedMember?.village || 'इळदा');
@@ -143,6 +147,7 @@ const PaddyTokenModal: React.FC<PaddyTokenModalProps> = ({
       setTkUtrRef(editingToken.utrOrRef || '');
       setTkRemarks(editingToken.remarks || '');
       setSyncPaddyIdToMember(true);
+      setOverwriteGovtFarmerId(false);
       return;
     }
 
@@ -161,6 +166,7 @@ const PaddyTokenModal: React.FC<PaddyTokenModalProps> = ({
     setTkUtrRef('');
     setTkRemarks('');
     setSyncPaddyIdToMember(true);
+    setOverwriteGovtFarmerId(false);
 
     if (lockedMember) {
       const matchedProfile = paddyFarmerProfiles.find(
@@ -169,6 +175,7 @@ const PaddyTokenModal: React.FC<PaddyTokenModalProps> = ({
       setTkMemberId(lockedMember.id);
       setTkMemberNo(lockedMember.memberNo);
       setTkPaddyFarmerId(lockedMember.paddyFarmerId || matchedProfile?.paddyFarmerId || '');
+      setTkGovtFarmerId(lockedMember.farmerId || matchedProfile?.govtFarmerId || '');
       setTkFarmerName(lockedMember.name);
       setTkFarmerNameEn(lockedMember.nameEn || '');
       setTkVillage(lockedMember.village || 'इळदा');
@@ -181,6 +188,7 @@ const PaddyTokenModal: React.FC<PaddyTokenModalProps> = ({
       setTkMemberId('');
       setTkMemberNo('');
       setTkPaddyFarmerId('');
+      setTkGovtFarmerId('');
       setTkFarmerName('');
       setTkFarmerNameEn('');
       setTkVillage('इळदा');
@@ -275,6 +283,7 @@ const PaddyTokenModal: React.FC<PaddyTokenModalProps> = ({
     setTkAadhar(m.aadhar || '');
     setTkBankAcc(m.bankAccountNo || '');
     if (m.paddyFarmerId) setTkPaddyFarmerId(m.paddyFarmerId);
+    if (m.farmerId) setTkGovtFarmerId(m.farmerId);
     setMemberLookupSearch('');
   };
 
@@ -314,7 +323,7 @@ const PaddyTokenModal: React.FC<PaddyTokenModalProps> = ({
           tkBankAcc,
           tkFarmerName,
           tkVillage,
-          undefined,
+          tkGovtFarmerId,
           tkMobile,
           tkFarmerNameEn,
           tkVillageEn
@@ -332,12 +341,14 @@ const PaddyTokenModal: React.FC<PaddyTokenModalProps> = ({
       resolvedIsTribal === true ? 'आदिवासी (ST)' : resolvedIsTribal === false ? 'गैर-आदिवासी' : undefined;
     const resolvedNameEn =
       tkFarmerNameEn.trim() || (isAsciiEnglishText(tkFarmerName) ? tkFarmerName.trim() : '') || matched?.nameEn || undefined;
+    const trimmedGovtId = tkGovtFarmerId.trim();
+    const resolvedGovtId = trimmedGovtId || matched?.farmerId || editingToken?.govtFarmerId || undefined;
 
     const payload: PaddyTokenRecord = {
       id: editingToken?.id || `ptok_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       season: tkSeason || defaultSeasonCode,
       paddyFarmerId: tkPaddyFarmerId.trim() || tkTokenNo.trim(),
-      govtFarmerId: matched?.farmerId || editingToken?.govtFarmerId || undefined,
+      govtFarmerId: resolvedGovtId,
       memberId: matched?.id || undefined,
       memberNo: matched?.memberNo || tkMemberNo || undefined,
       farmerName: tkFarmerName.trim(),
@@ -372,8 +383,16 @@ const PaddyTokenModal: React.FC<PaddyTokenModalProps> = ({
         patch.paddyFarmerId = trimmedPid;
         hasChange = true;
       }
-      if (trimmedPid && !matched.farmerId) {
-        patch.farmerId = trimmedPid;
+      const farmerIdToSync = trimmedGovtId || trimmedPid;
+      const shouldOverwriteFarmerId =
+        Boolean(trimmedGovtId) &&
+        Boolean(matched.farmerId) &&
+        trimmedGovtId !== matched.farmerId &&
+        (overwriteGovtFarmerId || matched.farmerId === matched.paddyFarmerId);
+
+      if (farmerIdToSync && (!matched.farmerId || shouldOverwriteFarmerId)) {
+        patch.farmerId = farmerIdToSync;
+        if (shouldOverwriteFarmerId) patch.overwriteFarmerId = true;
         hasChange = true;
       }
       if (resolvedNameEn && !matched.nameEn) {
@@ -468,11 +487,18 @@ const PaddyTokenModal: React.FC<PaddyTokenModalProps> = ({
             )}
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-bold text-indigo-700 dark:text-indigo-300 mb-1">महामंडळ Farmer ID *</label>
               <input type="text" value={tkPaddyFarmerId} onChange={e => setTkPaddyFarmerId(e.target.value)} placeholder="उदा. MH-PADDY-1025" className="w-full p-2 border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-900 dark:text-white font-mono" />
             </div>
+            <div>
+              <label className="block text-xs font-bold text-emerald-700 dark:text-emerald-300 mb-1">Govt Farmer ID (७/१२ AgriStack ID)</label>
+              <input type="text" value={tkGovtFarmerId} onChange={e => setTkGovtFarmerId(e.target.value)} placeholder="उदा. ११/१२ अंकी AgriStack ID" className="w-full p-2 border border-emerald-300 dark:border-emerald-700 rounded-lg bg-emerald-50/40 dark:bg-slate-900 dark:text-white font-mono" />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-bold text-slate-500 mb-1">शेतकऱ्याचे नाव (मराठी) *</label>
               <input type="text" value={tkFarmerName} onChange={e => setTkFarmerName(e.target.value)} required className="w-full p-2 border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-900 dark:text-white" />
@@ -603,12 +629,28 @@ const PaddyTokenModal: React.FC<PaddyTokenModalProps> = ({
             </div>
           </div>
 
-          {tkMemberId && (tkPaddyFarmerId.trim() || tkFarmerNameEn.trim()) && (
-            <label className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300 cursor-pointer pt-1">
-              <input type="checkbox" checked={syncPaddyIdToMember} onChange={e => setSyncPaddyIdToMember(e.target.checked)} className="accent-blue-600" />
-              हा महामंडळ Farmer ID व इंग्रजी नाव सभासदाच्या प्रोफाईलवर रिकामे असल्यास (`Farmer ID` / `NameEn`) जतन करा
-            </label>
-          )}
+          {(tkMemberId || lockedMember) && (tkGovtFarmerId.trim() || tkPaddyFarmerId.trim() || tkFarmerNameEn.trim()) && (() => {
+            const activeM = lockedMember || members.find(m => m.id === tkMemberId);
+            const showOverwriteGovtOption =
+              Boolean(activeM?.farmerId) &&
+              Boolean(tkGovtFarmerId.trim()) &&
+              tkGovtFarmerId.trim() !== activeM?.farmerId &&
+              activeM?.farmerId !== activeM?.paddyFarmerId;
+            return (
+              <div className="space-y-1.5 pt-1">
+                <label className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300 cursor-pointer">
+                  <input type="checkbox" checked={syncPaddyIdToMember} onChange={e => setSyncPaddyIdToMember(e.target.checked)} className="accent-blue-600" />
+                  हा AgriStack (Govt ID), महामंडळ Farmer ID व इंग्रजी नाव सभासदाच्या प्रोफाईलवर (`Govt Farmer ID` / `NameEn`) आपोआप जतन करा
+                </label>
+                {syncPaddyIdToMember && showOverwriteGovtOption && (
+                  <label className="flex items-center gap-2 text-xs text-amber-700 dark:text-amber-300 pl-5 cursor-pointer font-bold">
+                    <input type="checkbox" checked={overwriteGovtFarmerId} onChange={e => setOverwriteGovtFarmerId(e.target.checked)} className="accent-amber-600" />
+                    आधीचा Govt Farmer ID ({activeM?.farmerId}) बदलून नवीन AgriStack ID अपडेट करा
+                  </label>
+                )}
+              </div>
+            );
+          })()}
 
           <div className="flex justify-end gap-2 pt-3 border-t dark:border-slate-700">
             <button type="button" onClick={onClose} className="px-4 py-2 rounded-lg bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200 font-bold">रद्द</button>

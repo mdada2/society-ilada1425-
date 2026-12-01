@@ -53,6 +53,7 @@ export const buildUpdatedMemberFromPatch = (
     farmerId?: string;
     nameEn?: string;
     villageEn?: string;
+    overwriteFarmerId?: boolean;
   }
 ): Member | null => {
   if (!patch) return null;
@@ -62,7 +63,10 @@ export const buildUpdatedMemberFromPatch = (
     next.paddyFarmerId = patch.paddyFarmerId;
     changed = true;
   }
-  if (patch.farmerId && !member.farmerId) {
+  if (
+    patch.farmerId &&
+    (!member.farmerId || (patch.overwriteFarmerId && patch.farmerId !== member.farmerId))
+  ) {
     next.farmerId = patch.farmerId;
     changed = true;
   }

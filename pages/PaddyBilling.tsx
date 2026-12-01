@@ -661,6 +661,7 @@ const PaddyBilling: React.FC = () => {
         return (
           t.farmerName.toLowerCase().includes(q) ||
           (t.paddyFarmerId || '').toLowerCase().includes(q) ||
+          (t.govtFarmerId || '').toLowerCase().includes(q) ||
           (t.tokenNumber || '').toLowerCase().includes(q) ||
           (t.village || '').toLowerCase().includes(q) ||
           (t.memberNo || '').toLowerCase().includes(q) ||
@@ -2101,6 +2102,9 @@ const PaddyBilling: React.FC = () => {
                           </td>
                           <td className="px-3 py-2.5 font-mono text-xs font-semibold text-indigo-700 dark:text-indigo-300">
                             {t.paddyFarmerId}
+                            {t.govtFarmerId && (
+                              <div className="text-[10px] text-slate-400 font-normal">AgriStack: {t.govtFarmerId}</div>
+                            )}
                           </td>
                           <td className="px-3 py-2.5">
                             <div className="flex flex-wrap items-center gap-1.5">
