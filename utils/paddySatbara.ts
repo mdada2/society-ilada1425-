@@ -95,3 +95,29 @@ export const mergeSatbaraLists = (
   });
   return Array.from(map.values());
 };
+
+export const collectUniqueVillages = (
+  members: Array<{ village?: string }>,
+  farmerProfiles: Array<{ village?: string; satbaraList?: PaddySatbaraEntry[] }>,
+  tokens: Array<{ village?: string }>,
+  extraVillages: Array<string | undefined> = ['इळदा']
+): string[] => {
+  const counts = new Map<string, number>();
+  const addVillage = (raw?: string, weight = 1) => {
+    const v = String(raw || '').trim();
+    if (!v || v.toLowerCase() === 'n/a' || v === '-') return;
+    counts.set(v, (counts.get(v) || 0) + weight);
+  };
+
+  extraVillages.forEach(v => addVillage(v, 5));
+  members.forEach(m => addVillage(m.village, 3));
+  farmerProfiles.forEach(p => {
+    addVillage(p.village, 2);
+    p.satbaraList?.forEach(s => addVillage(s.village, 2));
+  });
+  tokens.forEach(t => addVillage(t.village, 1));
+
+  return Array.from(counts.entries())
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'mr'))
+    .map(([name]) => name);
+};

@@ -8,7 +8,8 @@ import {
   PaddySeason,
   PaddyTokenRecord
 } from '../types';
-import { formatHaRDisplay, isAsciiEnglishText, parseNumericInput } from '../utils/paddySatbara';
+import { collectUniqueVillages, formatHaRDisplay, isAsciiEnglishText, parseNumericInput } from '../utils/paddySatbara';
+import VillagePickerInput from './VillagePickerInput';
 
 export interface PaddyTokenMemberPatch {
   memberId: string;
@@ -258,6 +259,11 @@ const PaddyTokenModal: React.FC<PaddyTokenModalProps> = ({
         normText(t.tokenNumber) === cleanTok
     ) || null;
   }, [paddyTokens, tkSeason, tkTokenNo, editingToken?.id]);
+
+  const villageSuggestions = useMemo(
+    () => collectUniqueVillages(members, paddyFarmerProfiles, paddyTokens, ['इळदा', lockedMember?.village]),
+    [members, paddyFarmerProfiles, paddyTokens, lockedMember?.village]
+  );
 
   if (!isOpen) return null;
 
@@ -511,8 +517,14 @@ const PaddyTokenModal: React.FC<PaddyTokenModalProps> = ({
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-bold text-slate-500 mb-1">गाव</label>
-              <input type="text" value={tkVillage} onChange={e => setTkVillage(e.target.value)} className="w-full p-2 border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-900 dark:text-white" />
+              <label className="block text-xs font-bold text-slate-500 mb-1">गाव (निवडा किंवा टाईप करा)</label>
+              <VillagePickerInput
+                value={tkVillage}
+                onChange={setTkVillage}
+                villages={villageSuggestions}
+                placeholder="गाव निवडा किंवा नवीन टाईप करा"
+                showQuickChips
+              />
             </div>
             <div>
               <label className="block text-xs font-bold text-purple-700 dark:text-purple-300 mb-1">शेतकरी प्रवर्ग (आदिवासी / गैर-आदिवासी)</label>

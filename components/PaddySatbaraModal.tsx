@@ -1,7 +1,9 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { MapPin, Plus, Save, Trash2, X } from 'lucide-react';
+import { useApp } from '../context/AppContext';
 import { PaddyFarmerProfile, PaddySatbaraEntry } from '../types';
-import { computeSatbaraTotals, formatHaRDisplay } from '../utils/paddySatbara';
+import { collectUniqueVillages, computeSatbaraTotals, formatHaRDisplay } from '../utils/paddySatbara';
+import VillagePickerInput from './VillagePickerInput';
 
 export interface PaddySatbaraModalTarget {
   profileId: string;
@@ -34,7 +36,13 @@ const PaddySatbaraModal: React.FC<PaddySatbaraModalProps> = ({
   onClose,
   onSave
 }) => {
+  const { members, paddyFarmerProfiles, paddyTokens } = useApp();
   const [drafts, setDrafts] = useState<PaddySatbaraEntry[]>([]);
+
+  const villageSuggestions = useMemo(
+    () => collectUniqueVillages(members, paddyFarmerProfiles, paddyTokens, ['इळदा', target?.village]),
+    [members, paddyFarmerProfiles, paddyTokens, target?.village]
+  );
 
   useEffect(() => {
     if (!target) return;
@@ -124,7 +132,7 @@ const PaddySatbaraModal: React.FC<PaddySatbaraModalProps> = ({
           <button type="button" onClick={onClose}><X size={20} /></button>
         </div>
 
-        <form onSubmit={handleSubmit} className="p-5 space-y-4 text-sm overflow-y-auto">
+        <form onSubmit={handleSubmit} className="p-5 pb-16 space-y-4 text-sm overflow-y-auto">
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
             <div className="p-3 rounded-xl bg-teal-50 dark:bg-teal-950/30 border border-teal-200 dark:border-teal-800">
               <div className="text-teal-700 dark:text-teal-400 font-bold">एकूण ७/१२ गट</div>
@@ -181,12 +189,12 @@ const PaddySatbaraModal: React.FC<PaddySatbaraModalProps> = ({
                 <div key={entry.id} className="grid grid-cols-12 gap-2 items-end p-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border dark:border-slate-700">
                   <div className="col-span-6 sm:col-span-3">
                     <label className="block text-[10px] font-bold text-slate-500 mb-0.5">गाव / शिवार</label>
-                    <input
-                      type="text"
+                    <VillagePickerInput
                       value={entry.village || ''}
-                      onChange={e => setDrafts(prev => prev.map((it, i) => i === idx ? { ...it, village: e.target.value } : it))}
-                      placeholder="गाव"
-                      className="w-full p-1.5 text-xs border dark:border-slate-600 rounded-lg bg-white dark:bg-slate-800 dark:text-white"
+                      onChange={val => setDrafts(prev => prev.map((it, i) => i === idx ? { ...it, village: val } : it))}
+                      villages={villageSuggestions}
+                      placeholder="गाव निवडा / टाईप करा"
+                      inputClassName="w-full p-1.5 pr-7 text-xs border dark:border-slate-600 rounded-lg bg-white dark:bg-slate-800 dark:text-white"
                     />
                   </div>
                   <div className="col-span-6 sm:col-span-2">
