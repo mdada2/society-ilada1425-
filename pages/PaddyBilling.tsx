@@ -2391,6 +2391,7 @@ const PaddyBilling: React.FC = () => {
         members={members}
         defaultSettingsMspCommon={settings.paddySettings?.mspCommonPerQtl}
         defaultSettingsMspGradeA={settings.paddySettings?.mspGradeAPerQtl}
+        defaultBagWeightQtl={settings.paddySettings?.bagWeightQtl}
         findMemberMatch={memberMatchLookup.findMatch}
         onSave={handleSaveToken}
       />

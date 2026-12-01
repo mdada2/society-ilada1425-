@@ -33,6 +33,7 @@ export interface PaddyTokenModalProps {
   members: Member[];
   defaultSettingsMspCommon?: number;
   defaultSettingsMspGradeA?: number;
+  defaultBagWeightQtl?: number;
   findMemberMatch?: (
     paddyFarmerId?: string,
     aadhar?: string,
@@ -69,9 +70,11 @@ const PaddyTokenModal: React.FC<PaddyTokenModalProps> = ({
   members,
   defaultSettingsMspCommon,
   defaultSettingsMspGradeA,
+  defaultBagWeightQtl,
   findMemberMatch,
   onSave
 }) => {
+  const activeBagWeight = defaultBagWeightQtl && defaultBagWeightQtl > 0 ? defaultBagWeightQtl : 0.40;
   const [tkSeason, setTkSeason] = useState(defaultSeasonCode);
   const [memberLookupSearch, setMemberLookupSearch] = useState('');
   const [tkMemberId, setTkMemberId] = useState('');
@@ -99,6 +102,7 @@ const PaddyTokenModal: React.FC<PaddyTokenModalProps> = ({
   const [tkRemarks, setTkRemarks] = useState('');
   const [syncPaddyIdToMember, setSyncPaddyIdToMember] = useState(true);
   const [overwriteGovtFarmerId, setOverwriteGovtFarmerId] = useState(false);
+  const [autoWeightFromBags, setAutoWeightFromBags] = useState(true);
 
   const getSeasonRates = (seasonCode: string) => {
     const cfg = paddyCommissionConfigs.find(c => c.season === seasonCode);
@@ -149,6 +153,8 @@ const PaddyTokenModal: React.FC<PaddyTokenModalProps> = ({
       setTkRemarks(editingToken.remarks || '');
       setSyncPaddyIdToMember(true);
       setOverwriteGovtFarmerId(false);
+      const expectedW = (editingToken.bags || 0) * activeBagWeight;
+      setAutoWeightFromBags(!editingToken.bags || !editingToken.weightQtl || Math.abs(editingToken.weightQtl - expectedW) < 0.02);
       return;
     }
 
@@ -168,6 +174,7 @@ const PaddyTokenModal: React.FC<PaddyTokenModalProps> = ({
     setTkRemarks('');
     setSyncPaddyIdToMember(true);
     setOverwriteGovtFarmerId(false);
+    setAutoWeightFromBags(true);
 
     if (lockedMember) {
       const matchedProfile = paddyFarmerProfiles.find(
@@ -274,7 +281,23 @@ const PaddyTokenModal: React.FC<PaddyTokenModalProps> = ({
     const r = parseNumericInput(nextRate);
     if (w > 0 && r > 0) {
       setTkGrossAmount(String(Math.round(w * r)));
+    } else if (nextWeight.trim() === '' || nextRate.trim() === '') {
+      setTkGrossAmount('');
+    } else {
+      setTkGrossAmount('0');
     }
+  };
+
+  const handleBagsChange = (val: string, forceAuto = autoWeightFromBags) => {
+    setTkBags(val);
+    if (!forceAuto) return;
+    if (val.trim() === '') {
+      updateWeightOrRate('', tkRatePerQtl);
+      return;
+    }
+    const bagsNum = Math.max(0, parseNumericInput(val));
+    const nextWeight = (bagsNum * activeBagWeight).toFixed(2);
+    updateWeightOrRate(nextWeight, tkRatePerQtl);
   };
 
   const handleSelectMember = (m: Member) => {
@@ -581,7 +604,7 @@ const PaddyTokenModal: React.FC<PaddyTokenModalProps> = ({
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
             <div>
               <label className="block text-xs font-bold text-slate-500 mb-1">पोती (Bags)</label>
-              <input type="number" value={tkBags} onChange={e => setTkBags(e.target.value)} min="0" required className="w-full p-2 border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-900 dark:text-white" />
+              <input type="number" value={tkBags} onChange={e => handleBagsChange(e.target.value)} min="0" required placeholder="उदा. 10" className="w-full p-2 border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-900 dark:text-white" />
             </div>
             <div>
               <label className="block text-xs font-bold text-slate-500 mb-1">वजन (Qtl)</label>
@@ -595,6 +618,27 @@ const PaddyTokenModal: React.FC<PaddyTokenModalProps> = ({
               <label className="block text-xs font-bold text-slate-500 mb-1">एकूण देय (₹)</label>
               <input type="number" value={tkGrossAmount} onChange={e => setTkGrossAmount(e.target.value)} min="0" required className="w-full p-2 border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-900 dark:text-white font-bold" />
             </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-700 text-[11px]">
+            <label className="inline-flex items-center gap-1.5 font-bold text-emerald-700 dark:text-emerald-400 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={autoWeightFromBags}
+                onChange={e => {
+                  const checked = e.target.checked;
+                  setAutoWeightFromBags(checked);
+                  if (checked && tkBags.trim() !== '') {
+                    handleBagsChange(tkBags, true);
+                  }
+                }}
+                className="accent-emerald-600"
+              />
+              पोती × {activeBagWeight.toFixed(2)} Qtl ({Math.round(activeBagWeight * 100)} Kg/पोते) नुसार वजन व एकूण देय आपोआप मोजा
+            </label>
+            <span className="text-slate-500 dark:text-slate-400">
+              चिल्लर वजन असल्यास वजन (Qtl) स्वतंत्रपणे बदलता येते
+            </span>
           </div>
 
           {activeTokenFarmerQuota.hasArea && (

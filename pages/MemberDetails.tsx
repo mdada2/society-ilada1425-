@@ -1380,6 +1380,7 @@ const MemberDetails = () => {
                 members={members}
                 defaultSettingsMspCommon={settings.paddySettings?.mspCommonPerQtl}
                 defaultSettingsMspGradeA={settings.paddySettings?.mspGradeAPerQtl}
+                defaultBagWeightQtl={settings.paddySettings?.bagWeightQtl}
                 onSave={handleSaveMemberToken}
             />
 
