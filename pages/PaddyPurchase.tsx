@@ -117,8 +117,7 @@ const PaddyPurchase = () => {
     const [showAllRecords, setShowAllRecords] = useState(false);
     const [isRecordsExpanded, setIsRecordsExpanded] = useState(false);
 
-    // Refs for Image Download
-    const recentRecordsRef = useRef<HTMLDivElement>(null);
+    // Ref for Single Card Image Download
     const singleCardRef = useRef<HTMLDivElement>(null);
 
     // Synced Paddy Settings
@@ -967,10 +966,6 @@ const PaddyPurchase = () => {
             toggleLock: () => setIsUsedOnceLocked(prev => !prev),
         },
     ];
-
-    const dynamicExportTitle = filteredPurchases[0]?.centerName
-        ? `खरेदी केंद्र ${filteredPurchases[0].centerName}`
-        : `खरेदी केंद्र ${defaultCenterName}`;
 
     return (
         <div className="p-4 md:p-6 pb-24 relative">
@@ -1897,20 +1892,6 @@ const PaddyPurchase = () => {
                         >
                             <FileSpreadsheet size={16} /> Excel
                         </button>
-                        <button
-                            onClick={() => captureElementAsImage(recentRecordsRef.current, 'Paddy_Purchase_Records', 'jpeg')}
-                            className="px-3 py-1.5 bg-blue-600 text-white rounded-lg hover:bg-blue-700 text-xs md:text-sm font-medium flex items-center gap-1 transition shadow-sm"
-                            title="Download Top 10 as JPG"
-                        >
-                            <Download size={16} /> JPG
-                        </button>
-                        <button
-                            onClick={() => captureElementAsImage(recentRecordsRef.current, 'Paddy_Purchase_Records', 'png')}
-                            className="px-3 py-1.5 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 text-xs md:text-sm font-medium flex items-center gap-1 transition shadow-sm"
-                            title="Download Top 10 as PNG"
-                        >
-                            <Download size={16} /> PNG
-                        </button>
 
                         {paddySeasons.length > 0 && (
                             <div className="flex items-center gap-1.5">
@@ -2480,69 +2461,6 @@ const PaddyPurchase = () => {
                     </div>
                 </div>
             )}
-
-            {/* Hidden Container for Batch Top-10 Image Export */}
-            <div style={{ position: 'fixed', top: '-10000px', left: '-10000px', width: '800px' }}>
-                <div ref={recentRecordsRef} className="bg-white p-4 space-y-4">
-                    <h2 className="text-4xl font-bold text-center text-blue-700 mb-4 border-b-4 border-blue-500 pb-3">{dynamicExportTitle}</h2>
-                    {filteredPurchases.slice(0, 10).map((record) => {
-                        const stats = computePaddyStats(record, paddyPurchases, 'cumulative');
-
-                        return (
-                            <div key={record.id} className="border-2 border-slate-300 rounded-lg p-4 bg-slate-50 shadow-md">
-                                <div className="bg-blue-600 px-4 py-3 rounded-md mb-4 flex justify-between items-center">
-                                    <p className="text-3xl font-bold text-white">दिनांक: {formatDateDisplay(record.date)}</p>
-                                    <p className="text-xl font-bold text-blue-100">{record.centerName}</p>
-                                </div>
-
-                                <div className="border-l-4 border-orange-500 pl-4 mb-4 bg-orange-50 py-2 rounded-r">
-                                    <p className="text-2xl font-bold text-orange-700">आदि सभासद :- {stats.tribalMembers}</p>
-                                    <p className="text-2xl font-bold text-orange-600">गैर आदि सभा :- {stats.nonTribalMembers}</p>
-                                    <p className="text-3xl font-bold text-orange-800">एकूण सभासद :- {stats.totalMembers}</p>
-                                </div>
-
-                                <div className="space-y-1 mb-4 bg-slate-100 p-3 rounded-lg">
-                                    <p className="text-2xl font-bold text-blue-700">• नविन पोते :- {stats.totalNew}</p>
-                                    <p className="text-2xl font-bold text-blue-600">• वजन :- {stats.totalNewW.toFixed(2)}</p>
-                                    <p className="text-2xl font-bold text-amber-700">• जुने पोते :- {stats.derivedOldBags}</p>
-                                    <p className="text-2xl font-bold text-amber-600">• वजन :- {stats.derivedOldWeight.toFixed(2)}</p>
-                                    <p className="text-2xl font-bold text-purple-700">• एकदा वापरलेला :- {stats.totalUsed}</p>
-                                    <p className="text-2xl font-bold text-purple-600">• वजन :- {stats.totalUsedW.toFixed(2)}</p>
-                                </div>
-
-                                <div className="border-l-4 border-green-600 pl-4 mb-4 bg-green-100 py-3 rounded-r">
-                                    <p className="text-3xl font-bold text-green-800">एकूण पोते:- {stats.totalRecBags}</p>
-                                    <p className="text-3xl font-bold text-green-700">एकूण वजन:- {stats.totalRecWeight.toFixed(2)}</p>
-                                </div>
-
-                                <div className="border-l-4 border-indigo-500 pl-4 space-y-3 bg-indigo-50 py-3 rounded-r">
-                                    <div>
-                                        <p className="font-bold text-2xl text-indigo-800">गोदामात खरेदी</p>
-                                        <p className="text-xl font-bold text-indigo-700">• पोते :- {stats.totalGodown}</p>
-                                        <p className="text-xl font-bold text-indigo-600">• वजन :- {stats.totalGodownW.toFixed(2)}</p>
-                                    </div>
-                                    <div>
-                                        <p className="font-bold text-2xl text-teal-800">शेडमध्ये खरेदी</p>
-                                        <p className="text-xl font-bold text-teal-700">• पोते :- {stats.totalShed}</p>
-                                        <p className="text-xl font-bold text-teal-600">• वजन :- {stats.totalShedW.toFixed(2)}</p>
-                                    </div>
-                                    <div>
-                                        <p className="font-bold text-2xl text-rose-800">उघड्यावर खरेदी</p>
-                                        <p className="text-xl font-bold text-rose-700">• पोते :- {stats.totalOpen}</p>
-                                        <p className="text-xl font-bold text-rose-600">• वजन :- {stats.totalOpenW.toFixed(2)}</p>
-                                    </div>
-                                </div>
-
-                                {record.remarks && (
-                                    <p className="text-xl font-bold text-amber-800 mt-3 bg-amber-50 p-2 rounded">टीप: {record.remarks}</p>
-                                )}
-
-                                <p className="text-right text-lg font-bold text-slate-600 mt-4">{format(new Date(record.timestamp), 'h:mm a')}</p>
-                            </div>
-                        );
-                    })}
-                </div>
-            </div>
         </div>
     );
 };
