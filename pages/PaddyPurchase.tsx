@@ -1867,7 +1867,7 @@ const PaddyPurchase = () => {
                         <h3 className="text-xl font-bold text-slate-800 dark:text-white">Recent Records (अलीकडील नोंदी)</h3>
                         <p className="text-xs text-slate-500">
                             एकूण नोंदी: {filteredPurchases.length}
-                            {!isRecordsExpanded && filteredPurchases.length > 2 && ' • आत स्क्रोल करून सर्व नोंदी पहा'}
+                            {!isRecordsExpanded && filteredPurchases.length > 1 && ' • आत स्क्रोल करून सर्व नोंदी पहा'}
                         </p>
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
@@ -2072,7 +2072,7 @@ const PaddyPurchase = () => {
                         className={
                             isRecordsExpanded
                                 ? 'space-y-4'
-                                : 'max-h-[640px] sm:max-h-[680px] overflow-y-auto overscroll-contain space-y-3 sm:space-y-4 pr-1 sm:pr-1.5 p-2 sm:p-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-900/40 shadow-inner'
+                                : 'max-h-[410px] md:max-h-[315px] overflow-y-auto overscroll-contain space-y-3 sm:space-y-4 pr-1 sm:pr-1.5 p-2 sm:p-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-900/40 shadow-inner'
                         }
                     >
                         {visibleRecords.map(record => {
