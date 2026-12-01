@@ -114,6 +114,7 @@ const PaddyPurchase = () => {
     const [filterStartDate, setFilterStartDate] = useState('');
     const [filterEndDate, setFilterEndDate] = useState('');
     const [showAllRecords, setShowAllRecords] = useState(false);
+    const [isRecordsExpanded, setIsRecordsExpanded] = useState(false);
 
     // Refs for Image Download
     const recentRecordsRef = useRef<HTMLDivElement>(null);
@@ -840,7 +841,26 @@ const PaddyPurchase = () => {
         });
     }, [seasonFilter, paddyPurchases, getPurchasesBySeason, searchQuery, filterStartDate, filterEndDate]);
 
-    const visibleRecords = showAllRecords ? filteredPurchases : filteredPurchases.slice(0, 50);
+    const visibleRecords = showAllRecords ? filteredPurchases : filteredPurchases.slice(0, 100);
+
+    const getLocalIsoOffset = (daysOffset = 0) => {
+        const d = new Date();
+        d.setDate(d.getDate() + daysOffset);
+        return format(d, 'yyyy-MM-dd');
+    };
+    const quickTodayIso = getLocalIsoOffset(0);
+    const quickYesterdayIso = getLocalIsoOffset(-1);
+    const quickLast7Iso = getLocalIsoOffset(-6);
+    const quickMonthStartIso = format(new Date(new Date().getFullYear(), new Date().getMonth(), 1), 'yyyy-MM-dd');
+    const applyQuickDatePreset = (startIso: string, endIso: string) => {
+        if (filterStartDate === startIso && filterEndDate === endIso) {
+            setFilterStartDate('');
+            setFilterEndDate('');
+            return;
+        }
+        setFilterStartDate(startIso);
+        setFilterEndDate(endIso);
+    };
 
     // Excel Export Handler
     const handleExportExcel = async () => {
@@ -1845,9 +1865,26 @@ const PaddyPurchase = () => {
                 <div className="flex flex-wrap justify-between items-center border-b dark:border-slate-700 pb-3 gap-2">
                     <div>
                         <h3 className="text-xl font-bold text-slate-800 dark:text-white">Recent Records (अलीकडील नोंदी)</h3>
-                        <p className="text-xs text-slate-500">एकूण नोंदी: {filteredPurchases.length}</p>
+                        <p className="text-xs text-slate-500">
+                            एकूण नोंदी: {filteredPurchases.length}
+                            {!isRecordsExpanded && filteredPurchases.length > 2 && ' • आत स्क्रोल करून सर्व नोंदी पहा'}
+                        </p>
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
+                        {filteredPurchases.length > 2 && (
+                            <button
+                                type="button"
+                                onClick={() => setIsRecordsExpanded(prev => !prev)}
+                                className={`px-3 py-1.5 rounded-lg text-xs md:text-sm font-bold flex items-center gap-1 border transition shadow-sm ${
+                                    isRecordsExpanded
+                                        ? 'bg-amber-50 dark:bg-amber-900/30 border-amber-300 dark:border-amber-700 text-amber-800 dark:text-amber-300'
+                                        : 'bg-slate-100 dark:bg-slate-700 border-slate-200 dark:border-slate-600 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-600'
+                                }`}
+                                title={isRecordsExpanded ? 'नोंदी कॉम्पॅक्ट स्क्रोल बॉक्समध्ये ठेवा' : 'सर्व नोंदी पूर्ण उंचीत पसरवून पहा'}
+                            >
+                                {isRecordsExpanded ? <><ChevronUp size={15} /> कॉम्पॅक्ट बॉक्स</> : <><ChevronDown size={15} /> यादी पसरवा</>}
+                            </button>
+                        )}
                         <button
                             onClick={handleExportExcel}
                             className="px-3 py-1.5 bg-emerald-600 text-white rounded-lg hover:bg-emerald-700 text-xs md:text-sm font-medium flex items-center gap-1 transition shadow-sm"
@@ -1891,42 +1928,89 @@ const PaddyPurchase = () => {
                 </div>
 
                 {/* Search & Date Range Filter Bar */}
-                <div className="grid grid-cols-1 sm:grid-cols-4 gap-2 bg-white dark:bg-slate-800 p-3 rounded-xl border dark:border-slate-700 shadow-sm">
-                    <div className="sm:col-span-2 relative">
-                        <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-                        <input
-                            type="text"
-                            value={searchQuery}
-                            onChange={e => setSearchQuery(e.target.value)}
-                            placeholder="केंद्राचे नाव, तारीख किंवा टीप शोधा..."
-                            className="w-full pl-9 pr-3 py-2 text-xs sm:text-sm border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-900 text-slate-800 dark:text-white outline-none focus:ring-2 focus:ring-blue-500"
-                        />
+                <div className="space-y-2.5 bg-white dark:bg-slate-800 p-3 rounded-xl border dark:border-slate-700 shadow-sm">
+                    <div className="grid grid-cols-1 sm:grid-cols-4 gap-2 items-end">
+                        <div className="sm:col-span-2 relative">
+                            <label className="block text-[10px] font-bold text-slate-500 mb-1">नोंद शोधा</label>
+                            <div className="relative">
+                                <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                                <input
+                                    type="text"
+                                    value={searchQuery}
+                                    onChange={e => setSearchQuery(e.target.value)}
+                                    placeholder="केंद्राचे नाव, तारीख किंवा टीप शोधा..."
+                                    className="w-full pl-9 pr-3 py-2 text-xs sm:text-sm border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-900 text-slate-800 dark:text-white outline-none focus:ring-2 focus:ring-blue-500"
+                                />
+                            </div>
+                        </div>
+                        <div>
+                            <label className="block text-[10px] font-bold text-slate-500 mb-1">सुरुवात दिनांक (किंवा विशिष्ट तारीख)</label>
+                            <input
+                                type="date"
+                                value={filterStartDate}
+                                onChange={e => setFilterStartDate(e.target.value)}
+                                title="सुरुवात दिनांक"
+                                className="w-full px-2.5 py-2 text-xs sm:text-sm border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-900 text-slate-800 dark:text-white outline-none [color-scheme:light] dark:[color-scheme:dark]"
+                            />
+                        </div>
+                        <div>
+                            <label className="block text-[10px] font-bold text-slate-500 mb-1">शेवट दिनांक</label>
+                            <div className="flex gap-1.5">
+                                <input
+                                    type="date"
+                                    value={filterEndDate}
+                                    onChange={e => setFilterEndDate(e.target.value)}
+                                    title="शेवट दिनांक"
+                                    className="flex-1 px-2.5 py-2 text-xs sm:text-sm border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-900 text-slate-800 dark:text-white outline-none [color-scheme:light] dark:[color-scheme:dark]"
+                                />
+                                {(searchQuery || filterStartDate || filterEndDate) && (
+                                    <button
+                                        type="button"
+                                        onClick={() => { setSearchQuery(''); setFilterStartDate(''); setFilterEndDate(''); }}
+                                        title="फिल्टर साफ करा"
+                                        className="px-2.5 py-2 bg-red-50 dark:bg-red-900/30 text-red-600 dark:text-red-300 border border-red-200 dark:border-red-800 rounded-lg hover:bg-red-100 text-xs font-bold shrink-0"
+                                    >
+                                        <X size={16} />
+                                    </button>
+                                )}
+                            </div>
+                        </div>
                     </div>
-                    <div>
-                        <input
-                            type="date"
-                            value={filterStartDate}
-                            onChange={e => setFilterStartDate(e.target.value)}
-                            title="सुरुवात दिनांक"
-                            className="w-full px-2.5 py-2 text-xs sm:text-sm border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-900 text-slate-800 dark:text-white outline-none [color-scheme:light] dark:[color-scheme:dark]"
-                        />
-                    </div>
-                    <div className="flex gap-1.5">
-                        <input
-                            type="date"
-                            value={filterEndDate}
-                            onChange={e => setFilterEndDate(e.target.value)}
-                            title="शेवट दिनांक"
-                            className="flex-1 px-2.5 py-2 text-xs sm:text-sm border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-900 text-slate-800 dark:text-white outline-none [color-scheme:light] dark:[color-scheme:dark]"
-                        />
-                        {(searchQuery || filterStartDate || filterEndDate) && (
+
+                    {/* Quick Date Filter Chips */}
+                    <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-slate-100 dark:border-slate-700/70">
+                        <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400 flex items-center gap-1 mr-1">
+                            <Calendar size={12} /> झटपट दिनांक:
+                        </span>
+                        {[
+                            { label: 'आज', start: quickTodayIso, end: quickTodayIso },
+                            { label: 'काल', start: quickYesterdayIso, end: quickYesterdayIso },
+                            { label: 'गेले ७ दिवस', start: quickLast7Iso, end: quickTodayIso },
+                            { label: 'हा महिना', start: quickMonthStartIso, end: quickTodayIso },
+                        ].map(preset => {
+                            const isActive = filterStartDate === preset.start && filterEndDate === preset.end;
+                            return (
+                                <button
+                                    key={preset.label}
+                                    type="button"
+                                    onClick={() => applyQuickDatePreset(preset.start, preset.end)}
+                                    className={`px-2.5 py-1 rounded-full text-[11px] font-bold border transition ${
+                                        isActive
+                                            ? 'bg-blue-600 text-white border-blue-600 shadow-sm'
+                                            : 'bg-slate-50 dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-600 hover:bg-blue-50 dark:hover:bg-slate-700'
+                                    }`}
+                                >
+                                    {preset.label}
+                                </button>
+                            );
+                        })}
+                        {(filterStartDate || filterEndDate) && (
                             <button
                                 type="button"
-                                onClick={() => { setSearchQuery(''); setFilterStartDate(''); setFilterEndDate(''); }}
-                                title="फिल्टर साफ करा"
-                                className="px-2.5 py-2 bg-red-50 text-red-600 border border-red-200 rounded-lg hover:bg-red-100 text-xs font-bold"
+                                onClick={() => { setFilterStartDate(''); setFilterEndDate(''); }}
+                                className="px-2.5 py-1 rounded-full text-[11px] font-bold border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-900/20 text-red-600 dark:text-red-300 hover:bg-red-100 transition"
                             >
-                                <X size={16} />
+                                सर्व तारखा
                             </button>
                         )}
                     </div>
@@ -1937,7 +2021,13 @@ const PaddyPurchase = () => {
                         कोणतीही नोंद आढळली नाही. (No records found.)
                     </p>
                 ) : (
-                    <>
+                    <div
+                        className={
+                            isRecordsExpanded
+                                ? 'space-y-4'
+                                : 'max-h-[640px] sm:max-h-[680px] overflow-y-auto overscroll-contain space-y-3 sm:space-y-4 pr-1 sm:pr-1.5 p-2 sm:p-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-900/40 shadow-inner'
+                        }
+                    >
                         {visibleRecords.map(record => {
                             const dailyStats = computePaddyStats(record, paddyPurchases, 'daily');
                             const stats = computePaddyStats(record, paddyPurchases, 'cumulative');
@@ -2121,7 +2211,7 @@ const PaddyPurchase = () => {
                             );
                         })}
 
-                        {!showAllRecords && filteredPurchases.length > 50 && (
+                        {!showAllRecords && filteredPurchases.length > 100 && (
                             <button
                                 onClick={() => setShowAllRecords(true)}
                                 className="w-full py-2.5 bg-slate-200 dark:bg-slate-700 hover:bg-slate-300 dark:hover:bg-slate-600 text-slate-800 dark:text-white rounded-xl font-bold text-sm transition"
@@ -2129,7 +2219,7 @@ const PaddyPurchase = () => {
                                 सर्व {filteredPurchases.length} नोंदी पहा (Show All Records)
                             </button>
                         )}
-                    </>
+                    </div>
                 )}
             </div>
 
