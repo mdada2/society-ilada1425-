@@ -1,7 +1,8 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import * as XLSX from 'xlsx';
 import XLSXStyle from 'xlsx-js-style';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useScrollRestoration } from '../utils/useScrollRestoration';
 import { format } from 'date-fns';
 import {
   Receipt,
@@ -176,9 +177,15 @@ const PaddyBilling: React.FC = () => {
   const defaultSeasonCode =
     activeSeasonObj?.code || settings.paddySettings?.currentSeason || paddySeasons[0]?.code || '25K';
   const farmerNameLang = settings.memberNameLanguage || 'mr';
+  const [searchParams, setSearchParams] = useSearchParams();
+  const tableScrollRef = useRef<HTMLDivElement>(null);
 
-  const [selectedSeason, setSelectedSeason] = useState<string>(defaultSeasonCode);
-  const [mainTab, setMainTab] = useState<BillingMainTab>('commission');
+  const [selectedSeason, setSelectedSeason] = useState<string>(
+    () => searchParams.get('season') || defaultSeasonCode
+  );
+  const [mainTab, setMainTab] = useState<BillingMainTab>(
+    () => (searchParams.get('tab') === 'tokens' ? 'tokens' : 'commission')
+  );
 
   // ---------- Phase 1: Commission, Hamali, Transport & Season MSP Billing State ----------
   const currentConfig: PaddyCommissionConfig = useMemo(() => {
@@ -510,10 +517,33 @@ const PaddyBilling: React.FC = () => {
   };
 
   // ---------- Phase 2: Farmer Token & Mahamandal Farmer ID Tracker State ----------
-  const [tokenView, setTokenView] = useState<TokenSubView>('tokens');
-  const [tokenSearch, setTokenSearch] = useState('');
-  const [tokenStatusFilter, setTokenStatusFilter] = useState<'ALL' | 'Pending' | 'Partial' | 'Paid'>('ALL');
-  const [tokenLinkFilter, setTokenLinkFilter] = useState<'ALL' | 'linked' | 'non_member'>('ALL');
+  const [tokenView, setTokenView] = useState<TokenSubView>(
+    () => (searchParams.get('view') === 'farmers' ? 'farmers' : 'tokens')
+  );
+  const [tokenSearch, setTokenSearch] = useState(() => searchParams.get('q') || '');
+  const [tokenStatusFilter, setTokenStatusFilter] = useState<'ALL' | 'Pending' | 'Partial' | 'Paid'>(() => {
+    const val = searchParams.get('status');
+    return val === 'Pending' || val === 'Partial' || val === 'Paid' ? val : 'ALL';
+  });
+  const [tokenLinkFilter, setTokenLinkFilter] = useState<'ALL' | 'linked' | 'non_member'>(() => {
+    const val = searchParams.get('link');
+    return val === 'linked' || val === 'non_member' ? val : 'ALL';
+  });
+
+  useEffect(() => {
+    const next = new URLSearchParams();
+    if (mainTab !== 'commission') next.set('tab', mainTab);
+    if (tokenView !== 'tokens') next.set('view', tokenView);
+    if (selectedSeason && selectedSeason !== defaultSeasonCode) next.set('season', selectedSeason);
+    if (tokenStatusFilter !== 'ALL') next.set('status', tokenStatusFilter);
+    if (tokenLinkFilter !== 'ALL') next.set('link', tokenLinkFilter);
+    if (tokenSearch.trim()) next.set('q', tokenSearch);
+    if (next.toString() !== searchParams.toString()) {
+      setSearchParams(next, { replace: true });
+    }
+  }, [mainTab, tokenView, selectedSeason, tokenStatusFilter, tokenLinkFilter, tokenSearch, defaultSeasonCode]);
+
+  useScrollRestoration(`paddyBilling_scroll_${mainTab}_${tokenView}`, tableScrollRef, `${mainTab}_${tokenView}`);
 
   const [showTokenModal, setShowTokenModal] = useState(false);
   const [editingTokenRecord, setEditingTokenRecord] = useState<PaddyTokenRecord | null>(null);
@@ -1935,7 +1965,7 @@ const PaddyBilling: React.FC = () => {
               </div>
             </div>
 
-            <div className="overflow-x-auto max-h-[65vh]">
+            <div ref={tableScrollRef} className="overflow-x-auto max-h-[65vh]">
               <table className="w-full text-sm text-left border-collapse">
                 <thead className="bg-slate-50 dark:bg-slate-900 sticky top-0 text-xs text-slate-500 uppercase">
                   <tr>
@@ -2164,7 +2194,7 @@ const PaddyBilling: React.FC = () => {
             </div>
 
             {tokenView === 'tokens' ? (
-              <div className="overflow-x-auto max-h-[65vh]">
+              <div ref={tableScrollRef} className="overflow-x-auto max-h-[65vh]">
                 <table className="w-full text-sm text-left border-collapse">
                   <thead className="bg-slate-50 dark:bg-slate-900 sticky top-0 text-xs text-slate-500 uppercase">
                     <tr>
@@ -2302,7 +2332,7 @@ const PaddyBilling: React.FC = () => {
                 </table>
               </div>
             ) : (
-              <div className="overflow-x-auto max-h-[65vh]">
+              <div ref={tableScrollRef} className="overflow-x-auto max-h-[65vh]">
                 <table className="w-full text-sm text-left border-collapse">
                   <thead className="bg-slate-50 dark:bg-slate-900 sticky top-0 text-xs text-slate-500 uppercase">
                     <tr>

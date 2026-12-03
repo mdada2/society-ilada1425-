@@ -1,5 +1,5 @@
 import React, { useMemo, useState, useEffect, useRef } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
+import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import { useApp } from '../context/AppContext';
 import { useDialog } from '../context/DialogContext';
 import { ArrowLeft, Edit, Save, X, Info, CreditCard, Plus, User, Camera, ChevronDown, ChevronUp, FileText, Minus, Wallet, TrendingUp, Sparkles, Loader2, Trash2, AlertCircle, Share2, Download, ShoppingBag } from 'lucide-react';
@@ -7,6 +7,7 @@ import { format } from 'date-fns';
 import { TransactionType, AccountType, Member, PaddyTokenRecord } from '../types';
 import { calculateLoanInterest } from '../utils/loanCalculator';
 import { buildUpdatedMemberFromPatch, computeSatbaraTotals, formatHaRDisplay } from '../utils/paddySatbara';
+import { useScrollRestoration } from '../utils/useScrollRestoration';
 import PaddyTokenModal, { PaddyTokenMemberPatch } from '../components/PaddyTokenModal';
 import PaddySatbaraModal, { PaddySatbaraModalTarget } from '../components/PaddySatbaraModal';
 import { jsPDF } from 'jspdf';
@@ -40,9 +41,23 @@ const MemberDetails = () => {
     const member = getMember(id || '');
 
     // Edit Mode State
+    const [searchParams, setSearchParams] = useSearchParams();
     const [isEditing, setIsEditing] = useState(false);
     const [formData, setFormData] = useState<Member | null>(null);
-    const [historySubTab, setHistorySubTab] = useState<'transactions' | 'paddy'>('transactions');
+    const [historySubTab, setHistorySubTab] = useState<'transactions' | 'paddy'>(
+        () => (searchParams.get('sub') === 'paddy' ? 'paddy' : 'transactions')
+    );
+
+    useEffect(() => {
+        const next = new URLSearchParams(searchParams);
+        if (historySubTab === 'paddy') next.set('sub', 'paddy');
+        else next.delete('sub');
+        if (next.toString() !== searchParams.toString()) {
+            setSearchParams(next, { replace: true });
+        }
+    }, [historySubTab]);
+
+    useScrollRestoration(`memberDetails_scroll_${id || 'default'}`);
     const [showPaddyTokenModal, setShowPaddyTokenModal] = useState(false);
     const [editingPaddyToken, setEditingPaddyToken] = useState<PaddyTokenRecord | null>(null);
     const [satbaraTarget, setSatbaraTarget] = useState<PaddySatbaraModalTarget | null>(null);
@@ -440,7 +455,7 @@ const MemberDetails = () => {
         <div className="p-4 md:p-6 max-w-6xl mx-auto w-full pb-40"> {/* Increased bottom padding */}
             {/* Header & Actions */}
             <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center mb-2 gap-3 no-print">
-                <button onClick={() => navigate(-1)} className="flex items-center gap-2 text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-white transition-colors">
+                <button onClick={() => (window.history.length > 1 ? navigate(-1) : navigate('/members'))} className="flex items-center gap-2 text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-white transition-colors">
                     <ArrowLeft size={20} /> Back to List
                 </button>
 

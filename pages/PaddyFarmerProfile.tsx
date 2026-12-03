@@ -24,6 +24,7 @@ import {
   formatHaRDisplay,
   getLocalizedText
 } from '../utils/paddySatbara';
+import { useScrollRestoration } from '../utils/useScrollRestoration';
 import PaddyTokenModal, { PaddyTokenMemberPatch } from '../components/PaddyTokenModal';
 import PaddySatbaraModal, { PaddySatbaraModalTarget } from '../components/PaddySatbaraModal';
 import PaddyFarmerProfileModal, { PaddyFarmerEditTarget } from '../components/PaddyFarmerProfileModal';
@@ -64,6 +65,8 @@ const PaddyFarmerProfile: React.FC = () => {
   const decodedSeason = rawSeason ? decodeURIComponent(rawSeason) : '';
   const decodedKey = rawKey ? decodeURIComponent(rawKey) : '';
   const lang = settings.memberNameLanguage || 'mr';
+
+  useScrollRestoration(`paddyFarmer_scroll_${decodedSeason}_${decodedKey}`);
 
   const [showTokenModal, setShowTokenModal] = useState(false);
   const [editingToken, setEditingToken] = useState<PaddyTokenRecord | null>(null);
@@ -329,7 +332,11 @@ const PaddyFarmerProfile: React.FC = () => {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <button
           type="button"
-          onClick={() => navigate(-1)}
+          onClick={() =>
+            window.history.length > 1
+              ? navigate(-1)
+              : navigate('/paddy-billing?tab=tokens&view=farmers')
+          }
           className="flex items-center gap-2 text-sm font-bold text-slate-600 dark:text-slate-300 hover:text-indigo-600 transition"
         >
           <ArrowLeft size={18} /> परत जा (Back)

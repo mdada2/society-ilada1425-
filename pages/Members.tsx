@@ -1,8 +1,9 @@
 
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { useApp } from '../context/AppContext';
 import { useDialog } from '../context/DialogContext';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { useScrollRestoration } from '../utils/useScrollRestoration';
 import { Plus, Search, User, Trash2, X, AlertTriangle, Download, Upload, Image as ImageIcon, FileSpreadsheet, Edit3, RotateCcw, ScanLine, Loader2, Camera, Share2, Filter, ChevronLeft, ChevronRight, ArrowLeft, FileText } from 'lucide-react';
 import { Member, AccountType, TransactionType } from '../types';
 import { calculateLoanInterest } from '../utils/loanCalculator';
@@ -17,18 +18,25 @@ const Members = () => {
   const { members, addMember, deleteMember, settings, importMembers, updateMembers, addTransaction, transactions, nclRecords, societyBanks, setSocietyBanks } = useApp();
   const { showConfirm } = useDialog();
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const listScrollRef = useRef<HTMLDivElement>(null);
+  const skipFirstSearchEffectRef = useRef(true);
   const [showAddModal, setShowAddModal] = useState(false);
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [memberToDelete, setMemberToDelete] = useState<string | null>(null);
   const [deletePin, setDeletePin] = useState('');
   const [deleteError, setDeleteError] = useState('');
 
-  // Search with debouncing
-  const [searchInput, setSearchInput] = useState('');
-  const [search, setSearch] = useState('');
+  // Search with debouncing (hydrated from URL for Back navigation)
+  const initialQuery = searchParams.get('q') || '';
+  const [searchInput, setSearchInput] = useState(initialQuery);
+  const [search, setSearch] = useState(initialQuery);
 
   // Pagination State - Responsive items per page
-  const [currentPage, setCurrentPage] = useState(1);
+  const [currentPage, setCurrentPage] = useState(() => {
+    const p = parseInt(searchParams.get('page') || '1', 10);
+    return !isNaN(p) && p > 0 ? p : 1;
+  });
   const [itemsPerPage] = useState(() => {
     // Mobile: 25 items, Desktop: 50 items
     return typeof window !== 'undefined' && window.innerWidth < 768 ? 25 : 50;
@@ -36,16 +44,20 @@ const Members = () => {
 
   // Filter State
   const [showFilterModal, setShowFilterModal] = useState(false);
-  const [filterVillage, setFilterVillage] = useState('');
-  const [filterCategory, setFilterCategory] = useState('');
-  const [filterStatus, setFilterStatus] = useState('All');
-  const [filterFarmerType, setFilterFarmerType] = useState('');
+  const [filterVillage, setFilterVillage] = useState(() => searchParams.get('village') || '');
+  const [filterCategory, setFilterCategory] = useState(() => searchParams.get('cat') || '');
+  const [filterStatus, setFilterStatus] = useState(() => searchParams.get('status') || 'All');
+  const [filterFarmerType, setFilterFarmerType] = useState(() => searchParams.get('ftype') || '');
 
   // OCR State
   const [isScanning, setIsScanning] = useState(false);
 
-  // Search debouncing - 300ms delay
+  // Search debouncing - 300ms delay (skip initial hydration so restored page number isn't wiped)
   useEffect(() => {
+    if (skipFirstSearchEffectRef.current) {
+      skipFirstSearchEffectRef.current = false;
+      return;
+    }
     const timer = setTimeout(() => {
       setSearch(searchInput);
       setCurrentPage(1); // Reset to first page on search
@@ -77,7 +89,26 @@ const Members = () => {
   }, [newMember.memberNo, members]);
 
   // -- New Loan Tab State --
-  const [activeTab, setActiveTab] = useState<'list' | 'new_loan' | 'history'>('list');
+  const [activeTab, setActiveTab] = useState<'list' | 'new_loan' | 'history'>(() => {
+    const t = searchParams.get('tab');
+    return t === 'new_loan' || t === 'history' ? t : 'list';
+  });
+
+  useEffect(() => {
+    const next = new URLSearchParams();
+    if (activeTab !== 'list') next.set('tab', activeTab);
+    if (search.trim()) next.set('q', search);
+    if (currentPage > 1) next.set('page', String(currentPage));
+    if (filterVillage) next.set('village', filterVillage);
+    if (filterCategory) next.set('cat', filterCategory);
+    if (filterStatus !== 'All') next.set('status', filterStatus);
+    if (filterFarmerType) next.set('ftype', filterFarmerType);
+    if (next.toString() !== searchParams.toString()) {
+      setSearchParams(next, { replace: true });
+    }
+  }, [activeTab, search, currentPage, filterVillage, filterCategory, filterStatus, filterFarmerType]);
+
+  useScrollRestoration(`members_scroll_${activeTab}`, listScrollRef, `${activeTab}_${currentPage}`);
   const [selectedMemberIds, setSelectedMemberIds] = useState<string[]>([]);
   const [disbursementData, setDisbursementData] = useState<Record<string, { shareAmount: number, loanAmount: number, date: string, loanType: string }>>({});
   const [disbursedLog, setDisbursedLog] = useState<Set<string>>(new Set());
@@ -1950,7 +1981,7 @@ const Members = () => {
       {/* Tabs Content */}
       {activeTab === 'list' && (
         <div className="bg-white dark:bg-slate-800 rounded-xl shadow-sm border dark:border-slate-700 overflow-hidden">
-          <div className="overflow-x-auto overflow-y-auto max-h-[70vh] md:max-h-[70vh] max-h-[60vh] will-change-scroll">
+          <div ref={listScrollRef} className="overflow-x-auto overflow-y-auto max-h-[60vh] md:max-h-[70vh] will-change-scroll">
             <table className="w-full text-left border-collapse">
               <thead className="sticky top-0 z-10 shadow-sm">
                 <tr>
