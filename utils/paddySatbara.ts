@@ -53,7 +53,11 @@ export const buildUpdatedMemberFromPatch = (
     farmerId?: string;
     nameEn?: string;
     villageEn?: string;
+    mobile?: string;
+    aadhar?: string;
+    bankAccountNo?: string;
     overwriteFarmerId?: boolean;
+    overwriteKycFields?: boolean;
   }
 ): Member | null => {
   if (!patch) return null;
@@ -76,6 +80,27 @@ export const buildUpdatedMemberFromPatch = (
   }
   if (patch.villageEn && !member.villageEn) {
     next.villageEn = patch.villageEn;
+    changed = true;
+  }
+  if (
+    patch.mobile &&
+    (!member.mobile || (patch.overwriteKycFields && patch.mobile !== member.mobile))
+  ) {
+    next.mobile = patch.mobile;
+    changed = true;
+  }
+  if (
+    patch.aadhar &&
+    (!member.aadhar || (patch.overwriteKycFields && patch.aadhar !== member.aadhar))
+  ) {
+    next.aadhar = patch.aadhar;
+    changed = true;
+  }
+  if (
+    patch.bankAccountNo &&
+    (!member.bankAccountNo || (patch.overwriteKycFields && patch.bankAccountNo !== member.bankAccountNo))
+  ) {
+    next.bankAccountNo = patch.bankAccountNo;
     changed = true;
   }
   return changed ? next : null;

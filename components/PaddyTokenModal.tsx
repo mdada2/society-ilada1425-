@@ -18,7 +18,11 @@ export interface PaddyTokenMemberPatch {
   farmerId?: string;
   nameEn?: string;
   villageEn?: string;
+  mobile?: string;
+  aadhar?: string;
+  bankAccountNo?: string;
   overwriteFarmerId?: boolean;
+  overwriteKycFields?: boolean;
 }
 
 export interface PaddyTokenModalProps {
@@ -103,6 +107,7 @@ const PaddyTokenModal: React.FC<PaddyTokenModalProps> = ({
   const [tkRemarks, setTkRemarks] = useState('');
   const [syncPaddyIdToMember, setSyncPaddyIdToMember] = useState(true);
   const [overwriteGovtFarmerId, setOverwriteGovtFarmerId] = useState(false);
+  const [overwriteContactKyc, setOverwriteContactKyc] = useState(false);
   const [autoWeightFromBags, setAutoWeightFromBags] = useState(true);
 
   const getSeasonRates = (seasonCode: string) => {
@@ -117,30 +122,32 @@ const PaddyTokenModal: React.FC<PaddyTokenModalProps> = ({
     if (!isOpen) return;
 
     if (editingToken) {
+      const editMatchedMember =
+        lockedMember || (editingToken.memberId ? members.find(m => m.id === editingToken.memberId) : undefined);
       setTkSeason(editingToken.season || defaultSeasonCode);
       setMemberLookupSearch('');
-      setTkMemberId(editingToken.memberId || lockedMember?.id || '');
-      setTkMemberNo(editingToken.memberNo || lockedMember?.memberNo || '');
-      setTkPaddyFarmerId(editingToken.paddyFarmerId || '');
-      setTkGovtFarmerId(editingToken.govtFarmerId || lockedMember?.farmerId || '');
-      setTkFarmerName(editingToken.farmerName || lockedMember?.name || '');
-      setTkFarmerNameEn(editingToken.farmerNameEn || lockedMember?.nameEn || '');
-      setTkVillage(editingToken.village || lockedMember?.village || 'इळदा');
-      setTkVillageEn(lockedMember?.villageEn || '');
+      setTkMemberId(editingToken.memberId || editMatchedMember?.id || '');
+      setTkMemberNo(editingToken.memberNo || editMatchedMember?.memberNo || '');
+      setTkPaddyFarmerId(editingToken.paddyFarmerId || editMatchedMember?.paddyFarmerId || '');
+      setTkGovtFarmerId(editingToken.govtFarmerId || editMatchedMember?.farmerId || '');
+      setTkFarmerName(editingToken.farmerName || editMatchedMember?.name || '');
+      setTkFarmerNameEn(editingToken.farmerNameEn || editMatchedMember?.nameEn || '');
+      setTkVillage(editingToken.village || editMatchedMember?.village || 'इळदा');
+      setTkVillageEn(editMatchedMember?.villageEn || '');
       setTkTribalStatus(
         editingToken.isTribal === true
           ? 'tribal'
           : editingToken.isTribal === false
           ? 'non_tribal'
-          : lockedMember
-          ? lockedMember.category === 'ST'
+          : editMatchedMember
+          ? editMatchedMember.category === 'ST'
             ? 'tribal'
             : 'non_tribal'
           : ''
       );
-      setTkMobile(editingToken.mobile || lockedMember?.mobile || '');
-      setTkAadhar(editingToken.aadhar || lockedMember?.aadhar || '');
-      setTkBankAcc(editingToken.bankAccountNo || lockedMember?.bankAccountNo || '');
+      setTkMobile(editingToken.mobile || editMatchedMember?.mobile || '');
+      setTkAadhar(editingToken.aadhar || editMatchedMember?.aadhar || '');
+      setTkBankAcc(editingToken.bankAccountNo || editMatchedMember?.bankAccountNo || '');
       setTkTokenNo(editingToken.tokenNumber || '');
       setTkPurchaseDate(editingToken.purchaseDate || format(new Date(), 'yyyy-MM-dd'));
       setTkVariety(editingToken.paddyVariety || 'सामान्य (Common)');
@@ -154,6 +161,7 @@ const PaddyTokenModal: React.FC<PaddyTokenModalProps> = ({
       setTkRemarks(editingToken.remarks || '');
       setSyncPaddyIdToMember(true);
       setOverwriteGovtFarmerId(false);
+      setOverwriteContactKyc(false);
       const expectedW = (editingToken.bags || 0) * activeBagWeight;
       setAutoWeightFromBags(!editingToken.bags || !editingToken.weightQtl || Math.abs(editingToken.weightQtl - expectedW) < 0.02);
       return;
@@ -175,6 +183,7 @@ const PaddyTokenModal: React.FC<PaddyTokenModalProps> = ({
     setTkRemarks('');
     setSyncPaddyIdToMember(true);
     setOverwriteGovtFarmerId(false);
+    setOverwriteContactKyc(false);
     setAutoWeightFromBags(true);
 
     if (lockedMember) {
@@ -433,6 +442,19 @@ const PaddyTokenModal: React.FC<PaddyTokenModalProps> = ({
         patch.villageEn = tkVillageEn.trim();
         hasChange = true;
       }
+      const kycPairs = [
+        ['mobile', tkMobile.trim(), matched.mobile],
+        ['aadhar', tkAadhar.trim(), matched.aadhar],
+        ['bankAccountNo', tkBankAcc.trim(), matched.bankAccountNo]
+      ] as const;
+      kycPairs.forEach(([field, val, existingVal]) => {
+        if (!val) return;
+        if (!existingVal || (overwriteContactKyc && val !== existingVal)) {
+          patch[field] = val;
+          if (existingVal) patch.overwriteKycFields = true;
+          hasChange = true;
+        }
+      });
       if (hasChange) memberPatch = patch;
     }
 
@@ -569,6 +591,43 @@ const PaddyTokenModal: React.FC<PaddyTokenModalProps> = ({
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
+              <label className="block text-xs font-bold text-slate-500 mb-1">मोबाईल नंबर (Mobile)</label>
+              <input
+                type="tel"
+                inputMode="numeric"
+                maxLength={15}
+                value={tkMobile}
+                onChange={e => setTkMobile(e.target.value)}
+                placeholder="उदा. 9876543210"
+                className="w-full p-2 border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-900 dark:text-white font-mono"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-slate-500 mb-1">आधार नंबर (Aadhar)</label>
+              <input
+                type="text"
+                inputMode="numeric"
+                maxLength={14}
+                value={tkAadhar}
+                onChange={e => setTkAadhar(e.target.value)}
+                placeholder="१२ अंकी आधार क्र."
+                className="w-full p-2 border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-900 dark:text-white font-mono"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-slate-500 mb-1">बँक खाते क्र. (Bank A/c)</label>
+              <input
+                type="text"
+                value={tkBankAcc}
+                onChange={e => setTkBankAcc(e.target.value)}
+                placeholder="बँक खाते क्रमांक"
+                className="w-full p-2 border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-900 dark:text-white font-mono"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div>
               <label className="block text-xs font-bold text-slate-500 mb-1">टोकन क्रमांक *</label>
               <input type="text" value={tkTokenNo} onChange={e => setTkTokenNo(e.target.value)} required placeholder="उदा. TK-2501" className="w-full p-2 border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-900 dark:text-white font-mono" />
               {duplicateTokenMatch && (
@@ -689,23 +748,52 @@ const PaddyTokenModal: React.FC<PaddyTokenModalProps> = ({
             </div>
           </div>
 
-          {(tkMemberId || lockedMember) && (tkGovtFarmerId.trim() || tkPaddyFarmerId.trim() || tkFarmerNameEn.trim()) && (() => {
+          <div>
+            <label className="block text-xs font-bold text-slate-500 mb-1">शेरा / टीप (Remarks - ऐच्छिक)</label>
+            <input
+              type="text"
+              value={tkRemarks}
+              onChange={e => setTkRemarks(e.target.value)}
+              placeholder="उदा. विशेष शेरा किंवा पेमेंट संदर्भ टीप..."
+              className="w-full p-2 border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-900 dark:text-white"
+            />
+          </div>
+
+          {(tkMemberId || lockedMember) &&
+            (tkGovtFarmerId.trim() ||
+              tkPaddyFarmerId.trim() ||
+              tkFarmerNameEn.trim() ||
+              tkMobile.trim() ||
+              tkAadhar.trim() ||
+              tkBankAcc.trim()) && (() => {
             const activeM = lockedMember || members.find(m => m.id === tkMemberId);
             const showOverwriteGovtOption =
               Boolean(activeM?.farmerId) &&
               Boolean(tkGovtFarmerId.trim()) &&
               tkGovtFarmerId.trim() !== activeM?.farmerId &&
               activeM?.farmerId !== activeM?.paddyFarmerId;
+            const showOverwriteKycOption = Boolean(
+              activeM &&
+                ((tkMobile.trim() && activeM.mobile && tkMobile.trim() !== activeM.mobile) ||
+                  (tkAadhar.trim() && activeM.aadhar && tkAadhar.trim() !== activeM.aadhar) ||
+                  (tkBankAcc.trim() && activeM.bankAccountNo && tkBankAcc.trim() !== activeM.bankAccountNo))
+            );
             return (
               <div className="space-y-1.5 pt-1">
                 <label className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300 cursor-pointer">
                   <input type="checkbox" checked={syncPaddyIdToMember} onChange={e => setSyncPaddyIdToMember(e.target.checked)} className="accent-blue-600" />
-                  हा AgriStack (Govt ID), महामंडळ Farmer ID व इंग्रजी नाव सभासदाच्या प्रोफाईलवर (`Govt Farmer ID` / `NameEn`) आपोआप जतन करा
+                  ही माहिती (AgriStack ID, महामंडळ ID, इंग्रजी नाव, मोबाईल, आधार, बँक क्र.) सभासद प्रोफाईलवर रिकामा रकाना असल्यास आपोआप जतन करा
                 </label>
                 {syncPaddyIdToMember && showOverwriteGovtOption && (
                   <label className="flex items-center gap-2 text-xs text-amber-700 dark:text-amber-300 pl-5 cursor-pointer font-bold">
                     <input type="checkbox" checked={overwriteGovtFarmerId} onChange={e => setOverwriteGovtFarmerId(e.target.checked)} className="accent-amber-600" />
                     आधीचा Govt Farmer ID ({activeM?.farmerId}) बदलून नवीन AgriStack ID अपडेट करा
+                  </label>
+                )}
+                {syncPaddyIdToMember && showOverwriteKycOption && (
+                  <label className="flex items-center gap-2 text-xs text-amber-700 dark:text-amber-300 pl-5 cursor-pointer font-bold">
+                    <input type="checkbox" checked={overwriteContactKyc} onChange={e => setOverwriteContactKyc(e.target.checked)} className="accent-amber-600" />
+                    आधीची प्रोफाईल माहिती (मोबाईल / आधार / बँक क्र.) नवीन माहितीसह अपडेट करा
                   </label>
                 )}
               </div>

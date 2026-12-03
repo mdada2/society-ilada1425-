@@ -777,6 +777,15 @@ const PaddyBilling: React.FC = () => {
         if (!existing.nameEn && (t.farmerNameEn || linkedM?.nameEn)) {
           existing.nameEn = t.farmerNameEn || linkedM?.nameEn;
         }
+        if (!existing.mobile && (t.mobile || linkedM?.mobile)) {
+          existing.mobile = t.mobile || linkedM?.mobile;
+        }
+        if (!existing.bankAccountNo && (t.bankAccountNo || linkedM?.bankAccountNo)) {
+          existing.bankAccountNo = t.bankAccountNo || linkedM?.bankAccountNo;
+        }
+        if (!existing.govtFarmerId && (t.govtFarmerId || linkedM?.farmerId)) {
+          existing.govtFarmerId = t.govtFarmerId || linkedM?.farmerId;
+        }
         if (existing.isTribal === undefined && tokTribal !== undefined) {
           existing.isTribal = tokTribal;
           existing.farmerCategory = t.farmerCategory || (tokTribal ? 'आदिवासी (ST)' : 'गैर-आदिवासी');
@@ -2236,7 +2245,7 @@ const PaddyBilling: React.FC = () => {
                             {f.nameEn && (
                               <div className="text-[11px] text-slate-400 font-medium">{f.nameEn}</div>
                             )}
-                            <div className="text-[11px] text-slate-500">{f.village}</div>
+                            <div className="text-[11px] text-slate-500">{f.village}{f.mobile ? ` • ${f.mobile}` : ''}</div>
                           </td>
                           <td className="px-3 py-2.5 whitespace-nowrap">
                             {f.memberId ? (
