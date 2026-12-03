@@ -37,7 +37,7 @@ const MemberDetails = () => {
         deletePaddyToken,
         savePaddyFarmerProfile
     } = useApp();
-    const { showConfirm } = useDialog();
+    const { showConfirm, showToast } = useDialog();
     const member = getMember(id || '');
 
     // Edit Mode State
@@ -276,9 +276,14 @@ const MemberDetails = () => {
             icon: '🗑️',
             confirmText: 'Delete',
             confirmTextMr: 'काढून टाका',
-            confirmColor: 'red'
+            confirmColor: 'red',
+            requirePin: settings.securityPin || '1234',
+            pinLabelMr: 'टोकन नोंद काढण्यासाठी Security PIN टाका'
         });
-        if (ok) deletePaddyToken(t.id);
+        if (ok) {
+            deletePaddyToken(t.id);
+            showToast('टोकन नोंद काढून टाकली!', 'success', 'डिलीट पूर्ण');
+        }
     };
 
     const handleOpenMemberSatbara = () => {

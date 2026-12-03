@@ -1,6 +1,6 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import { X, AlertTriangle } from 'lucide-react';
+import { X, ShieldCheck, KeyRound } from 'lucide-react';
 
 export interface ConfirmDialogOptions {
     title: string;
@@ -13,6 +13,10 @@ export interface ConfirmDialogOptions {
     cancelText?: string;
     cancelTextMr?: string;
     confirmColor?: 'red' | 'blue' | 'green' | 'amber';
+    /** When provided, user must enter matching Security PIN before confirming */
+    requirePin?: string;
+    pinLabelMr?: string;
+    pinLabel?: string;
 }
 
 interface ConfirmDialogProps {
@@ -24,14 +28,29 @@ interface ConfirmDialogProps {
 
 export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({ isOpen, options, onConfirm, onCancel }) => {
     const [show, setShow] = useState(false);
+    const [pinInput, setPinInput] = useState('');
+    const [pinError, setPinError] = useState('');
+    const pinInputRef = useRef<HTMLInputElement>(null);
+
+    const expectedPin = typeof options.requirePin === 'string' ? options.requirePin.trim() : '';
+    const needsPin = expectedPin.length > 0;
 
     useEffect(() => {
         if (isOpen) {
-            setTimeout(() => setShow(true), 10);
+            setPinInput('');
+            setPinError('');
+            setTimeout(() => {
+                setShow(true);
+                if (needsPin) {
+                    pinInputRef.current?.focus();
+                }
+            }, 15);
         } else {
             setShow(false);
+            setPinInput('');
+            setPinError('');
         }
-    }, [isOpen]);
+    }, [isOpen, options, needsPin]);
 
     if (!isOpen || typeof document === 'undefined') return null;
 
@@ -45,8 +64,29 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({ isOpen, options, o
         confirmTextMr = 'होय',
         cancelText = 'Cancel',
         cancelTextMr = 'रद्द करा',
-        confirmColor = 'blue'
+        confirmColor = 'blue',
+        pinLabelMr = 'पुष्टी करण्यासाठी Security PIN टाका',
+        pinLabel = 'Enter Security PIN (configured in Settings)'
     } = options;
+
+    const handleConfirmAction = (e?: React.FormEvent) => {
+        if (e) e.preventDefault();
+        if (needsPin) {
+            const entered = pinInput.trim();
+            if (!entered) {
+                setPinError('कृपया Security PIN टाका! (PIN Required)');
+                pinInputRef.current?.focus();
+                return;
+            }
+            if (entered !== expectedPin) {
+                setPinError('चुकीचा Security PIN! कृपया योग्य PIN टाका. (Incorrect PIN)');
+                setPinInput('');
+                pinInputRef.current?.focus();
+                return;
+            }
+        }
+        onConfirm();
+    };
 
     const colorClasses = {
         red: 'bg-red-600 hover:bg-red-700 dark:bg-red-700 dark:hover:bg-red-800',
@@ -79,10 +119,16 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({ isOpen, options, o
                 </button>
 
                 {/* Content */}
-                <div className="p-6">
+                <form onSubmit={handleConfirmAction} className="p-6">
                     {/* Icon */}
                     <div className="flex justify-center mb-4">
-                        <span className="text-5xl">{icon}</span>
+                        {needsPin ? (
+                            <div className="w-14 h-14 rounded-2xl bg-red-100 dark:bg-red-900/40 border border-red-200 dark:border-red-800/70 flex items-center justify-center text-red-600 dark:text-red-400 shadow-sm">
+                                <ShieldCheck size={30} />
+                            </div>
+                        ) : (
+                            <span className="text-5xl">{icon}</span>
+                        )}
                     </div>
 
                     {/* Title */}
@@ -98,7 +144,7 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({ isOpen, options, o
                     </div>
 
                     {/* Message */}
-                    <div className="text-center mb-6">
+                    <div className={`text-center ${needsPin ? 'mb-4' : 'mb-6'}`}>
                         {messageMr && (
                             <p className="text-slate-700 dark:text-slate-300 mb-1 whitespace-pre-line">
                                 {messageMr}
@@ -109,9 +155,43 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({ isOpen, options, o
                         </p>
                     </div>
 
+                    {/* Security PIN Gate (when requirePin is provided) */}
+                    {needsPin && (
+                        <div className="mb-5 p-3.5 rounded-xl bg-red-50/75 dark:bg-red-950/30 border border-red-200/80 dark:border-red-900/60">
+                            <div className="flex items-center justify-center gap-1.5 text-xs font-bold text-red-700 dark:text-red-300 mb-2">
+                                <KeyRound size={14} />
+                                <span>{pinLabelMr}</span>
+                            </div>
+                            <input
+                                ref={pinInputRef}
+                                type="password"
+                                inputMode="numeric"
+                                autoComplete="off"
+                                maxLength={Math.max(4, expectedPin.length)}
+                                value={pinInput}
+                                onChange={(e) => {
+                                    setPinInput(e.target.value);
+                                    if (pinError) setPinError('');
+                                }}
+                                placeholder="••••"
+                                aria-label="Security PIN"
+                                className="w-full text-center text-2xl tracking-[0.55em] font-bold py-2 px-3 bg-white dark:bg-slate-900 border-2 border-red-200 dark:border-red-800 rounded-xl focus:border-red-500 outline-none text-slate-800 dark:text-white placeholder-slate-300 dark:placeholder-slate-600 transition-colors"
+                            />
+                            <p className="text-[11px] text-center text-slate-500 dark:text-slate-400 mt-1.5">
+                                {pinLabel}
+                            </p>
+                            {pinError && (
+                                <p className="text-xs text-center font-bold text-red-600 dark:text-red-400 mt-2">
+                                    {pinError}
+                                </p>
+                            )}
+                        </div>
+                    )}
+
                     {/* Buttons */}
                     <div className="flex gap-3">
                         <button
+                            type="button"
                             onClick={onCancel}
                             className="flex-1 px-4 py-3 rounded-lg font-semibold bg-slate-200 hover:bg-slate-300 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-800 dark:text-white transition-colors"
                         >
@@ -119,14 +199,14 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({ isOpen, options, o
                             <div className="text-xs text-slate-600 dark:text-slate-400">{cancelText}</div>
                         </button>
                         <button
-                            onClick={onConfirm}
+                            type="submit"
                             className={`flex-1 px-4 py-3 rounded-lg font-semibold text-white transition-colors ${colorClasses[confirmColor]}`}
                         >
                             <div className="text-sm">{confirmTextMr}</div>
                             <div className="text-xs opacity-90">{confirmText}</div>
                         </button>
                     </div>
-                </div>
+                </form>
             </div>
         </div>,
         document.body

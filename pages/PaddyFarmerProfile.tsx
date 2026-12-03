@@ -314,6 +314,8 @@ const PaddyFarmerProfile: React.FC = () => {
       cancelText: 'Cancel',
       cancelTextMr: 'रद्द करा',
       confirmColor: 'red',
+      requirePin: settings.securityPin || '1234',
+      pinLabelMr: 'शेतकरी प्रोफाईल काढण्यासाठी Security PIN टाका',
     });
     if (!confirmed) {
       return;
@@ -740,6 +742,8 @@ const PaddyFarmerProfile: React.FC = () => {
                               cancelText: 'Cancel',
                               cancelTextMr: 'रद्द करा',
                               confirmColor: 'red',
+                              requirePin: settings.securityPin || '1234',
+                              pinLabelMr: 'टोकन नोंद काढण्यासाठी Security PIN टाका',
                             });
                             if (!confirmed) return;
                             deletePaddyToken(t.id);

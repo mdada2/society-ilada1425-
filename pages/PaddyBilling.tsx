@@ -942,6 +942,8 @@ const PaddyBilling: React.FC = () => {
       cancelText: 'Cancel',
       cancelTextMr: 'रद्द करा',
       confirmColor: 'red',
+      requirePin: settings.securityPin || '1234',
+      pinLabelMr: 'शेतकरी प्रोफाईल काढण्यासाठी Security PIN टाका',
     });
     if (!confirmed) {
       return;
@@ -2064,6 +2066,8 @@ const PaddyBilling: React.FC = () => {
                                   cancelText: 'Cancel',
                                   cancelTextMr: 'रद्द करा',
                                   confirmColor: 'red',
+                                  requirePin: settings.securityPin || '1234',
+                                  pinLabelMr: 'संस्था बिल काढण्यासाठी Security PIN टाका',
                                 });
                                 if (!confirmed) return;
                                 deletePaddySocietyBill(b.id);
@@ -2367,6 +2371,8 @@ const PaddyBilling: React.FC = () => {
                                     cancelText: 'Cancel',
                                     cancelTextMr: 'रद्द करा',
                                     confirmColor: 'red',
+                                    requirePin: settings.securityPin || '1234',
+                                    pinLabelMr: 'टोकन नोंद काढण्यासाठी Security PIN टाका',
                                   });
                                   if (!confirmed) return;
                                   deletePaddyToken(t.id);
