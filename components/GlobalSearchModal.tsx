@@ -1,14 +1,15 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useApp } from '../context/AppContext';
-import { Member, TransactionType, AccountType } from '../types';
+import { Member, PaddySatbaraEntry, TransactionType, AccountType } from '../types';
 import { calculateLoanInterest } from '../utils/loanCalculator';
+import { computeSatbaraTotals, formatHaRDisplay, getLocalizedText } from '../utils/paddySatbara';
 import { format } from 'date-fns';
 import {
-  Search, X, Users, ArrowRight, IndianRupee, Calculator, FileText,
+  Search, X, Users, UserCheck, ArrowRight, IndianRupee, Calculator, FileText,
   ShoppingBag, Truck, Package, Landmark, Handshake, Receipt, Wrench,
   Settings, LayoutDashboard, Phone, MessageCircle, History, Trash2,
-  PlusCircle, ArrowDownLeft, Sparkles, Command
+  PlusCircle, ArrowDownLeft, Sparkles, Command, Sprout
 } from 'lucide-react';
 
 interface GlobalSearchModalProps {
@@ -44,6 +45,15 @@ const QUICK_NAV_ITEMS: QuickNavItem[] = [
     path: '/members',
     keywords: 'members sabhasad list new loan सभासद यादी नवीन कर्ज',
     icon: <Users size={18} className="text-emerald-500" />
+  },
+  {
+    id: 'nav-paddy-farmers',
+    title: 'धान शेतकरी यादी व प्रोफाईल (Paddy Farmers)',
+    subtitle: 'बिगर-सभासद व सभासद शेतकरीनिहाय गोषवारा, ७/१२ व टोकन',
+    path: '/paddy-billing?tab=tokens&view=farmers',
+    keywords: 'paddy farmer shetkari list profile non member बिगर सभासद शेतकरी यादी प्रोफाईल गोषवारा',
+    icon: <UserCheck size={18} className="text-amber-500" />,
+    badge: 'Farmers'
   },
   {
     id: 'nav-transactions',
@@ -217,12 +227,36 @@ const QUICK_NAV_ITEMS: QuickNavItem[] = [
   }
 ];
 
+interface SearchPaddyFarmerItem {
+  key: string;
+  season: string;
+  paddyFarmerId: string;
+  govtFarmerId?: string;
+  memberId?: string;
+  memberNo?: string;
+  name: string;
+  nameEn?: string;
+  displayName: string;
+  secondaryName: string;
+  village: string;
+  villageEn?: string;
+  displayVillage: string;
+  mobile: string;
+  aadhar?: string;
+  satbaraList: PaddySatbaraEntry[];
+  totalAreaHa: number;
+  isTribal?: boolean;
+  tokenCount: number;
+  totalWeightQtl: number;
+  pendingAmount: number;
+}
+
 const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({ isOpen, onClose }) => {
-  const { members, settings } = useApp();
+  const { members, settings, paddyFarmerProfiles, paddyTokens, paddySeasons } = useApp();
   const navigate = useNavigate();
 
   const [query, setQuery] = useState('');
-  const [scope, setScope] = useState<'all' | 'members' | 'loans' | 'pages'>('all');
+  const [scope, setScope] = useState<'all' | 'members' | 'paddy' | 'loans' | 'pages'>('all');
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [recentIds, setRecentIds] = useState<string[]>(() => {
     try {
@@ -291,10 +325,103 @@ const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({ isOpen, onClose }
     };
   };
 
+  // Build unified index of Paddy Farmers (both profile records and token-only farmers)
+  const allPaddyFarmers = useMemo(() => {
+    const lang = settings.memberNameLanguage || 'mr';
+    const memberById = new Map<string, Member>();
+    members.forEach(m => memberById.set(m.id, m));
+    const fallbackSeason = settings.paddySettings?.currentSeason || paddySeasons[0]?.code || '25K';
+    const grouped = new Map<string, SearchPaddyFarmerItem>();
+
+    const ensureEntry = (rawSeason: string, rawPid: string, rawName: string): SearchPaddyFarmerItem => {
+      const season = rawSeason || fallbackSeason;
+      const pid = (rawPid || rawName || '').trim();
+      const mapKey = `${season}__${pid.toLowerCase()}`;
+      let existing = grouped.get(mapKey);
+      if (!existing) {
+        existing = {
+          key: mapKey,
+          season,
+          paddyFarmerId: pid,
+          name: rawName || pid,
+          displayName: rawName || pid,
+          secondaryName: '',
+          village: '',
+          displayVillage: '',
+          mobile: '',
+          satbaraList: [],
+          totalAreaHa: 0,
+          tokenCount: 0,
+          totalWeightQtl: 0,
+          pendingAmount: 0
+        };
+        grouped.set(mapKey, existing);
+      }
+      return existing;
+    };
+
+    paddyFarmerProfiles.forEach(p => {
+      const linked = p.memberId ? memberById.get(p.memberId) : undefined;
+      const item = ensureEntry(p.season, p.paddyFarmerId, p.name);
+      item.govtFarmerId = p.govtFarmerId || linked?.farmerId || item.govtFarmerId;
+      item.memberId = p.memberId || item.memberId;
+      item.memberNo = p.memberNo || linked?.memberNo || item.memberNo;
+      item.name = p.name || linked?.name || item.name;
+      item.nameEn = p.nameEn || linked?.nameEn || item.nameEn;
+      item.village = p.village || linked?.village || item.village;
+      item.villageEn = p.villageEn || linked?.villageEn || item.villageEn;
+      item.mobile = p.mobile || linked?.mobile || item.mobile;
+      item.aadhar = p.aadhar || linked?.aadhar || item.aadhar;
+      item.isTribal = p.isTribal !== undefined ? p.isTribal : (linked ? linked.category === 'ST' : item.isTribal);
+      if (p.satbaraList && p.satbaraList.length > 0) {
+        item.satbaraList = p.satbaraList;
+      }
+    });
+
+    paddyTokens.forEach(t => {
+      const linked = t.memberId ? memberById.get(t.memberId) : undefined;
+      const item = ensureEntry(t.season, t.paddyFarmerId || t.farmerName, t.farmerName);
+      item.govtFarmerId = item.govtFarmerId || linked?.farmerId;
+      item.memberId = item.memberId || t.memberId;
+      item.memberNo = item.memberNo || t.memberNo || linked?.memberNo;
+      if (!item.name || item.name === item.paddyFarmerId) item.name = t.farmerName || linked?.name || item.name;
+      item.nameEn = item.nameEn || t.farmerNameEn || linked?.nameEn;
+      item.village = item.village || t.village || linked?.village || '';
+      item.villageEn = item.villageEn || t.villageEn || linked?.villageEn;
+      item.mobile = item.mobile || t.mobile || linked?.mobile || '';
+      item.aadhar = item.aadhar || t.aadhar || linked?.aadhar;
+      if (item.isTribal === undefined) {
+        item.isTribal = t.isTribal !== undefined ? t.isTribal : (linked ? linked.category === 'ST' : undefined);
+      }
+      item.tokenCount += 1;
+      item.totalWeightQtl += Number(t.weightQtl) || 0;
+      item.pendingAmount += Math.max(0, (Number(t.grossAmount) || 0) - (Number(t.paidAmount) || 0));
+    });
+
+    return Array.from(grouped.values())
+      .map(item => {
+        const totals = computeSatbaraTotals(item.satbaraList);
+        const totalAreaHa = totals.totalPaddyAreaHa > 0 ? totals.totalPaddyAreaHa : totals.totalLandAreaHa;
+        const displayName = getLocalizedText(lang, item.name, item.nameEn);
+        const secondaryName =
+          lang === 'en'
+            ? item.name && item.name !== displayName ? item.name : ''
+            : item.nameEn && item.nameEn !== displayName ? item.nameEn : '';
+        const displayVillage = getLocalizedText(lang, item.village, item.villageEn);
+        return { ...item, totalAreaHa, displayName, secondaryName, displayVillage };
+      })
+      .sort((a, b) => {
+        // Non-member or active token weight first, then alphabetical
+        const memberDiff = Number(Boolean(a.memberId)) - Number(Boolean(b.memberId));
+        if (memberDiff !== 0) return memberDiff;
+        return b.totalWeightQtl - a.totalWeightQtl || a.displayName.localeCompare(b.displayName);
+      });
+  }, [paddyFarmerProfiles, paddyTokens, members, settings.memberNameLanguage, settings.paddySettings?.currentSeason, paddySeasons]);
+
   // Filter & Rank Members
   const { matchedMembers, totalMatchedMembers } = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q || scope === 'pages') {
+    if (!q || scope === 'pages' || scope === 'paddy') {
       return { matchedMembers: [] as Member[], totalMatchedMembers: 0 };
     }
 
@@ -338,9 +465,59 @@ const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({ isOpen, onClose }
     };
   }, [query, scope, members]);
 
+  // Filter & Rank Paddy Farmers
+  const { matchedPaddyFarmers, totalMatchedPaddyFarmers } = useMemo(() => {
+    if (scope === 'members' || scope === 'loans' || scope === 'pages') {
+      return { matchedPaddyFarmers: [] as SearchPaddyFarmerItem[], totalMatchedPaddyFarmers: 0 };
+    }
+    const q = query.trim().toLowerCase();
+    if (!q) {
+      if (scope === 'paddy') {
+        return {
+          matchedPaddyFarmers: allPaddyFarmers.slice(0, 12),
+          totalMatchedPaddyFarmers: allPaddyFarmers.length
+        };
+      }
+      return { matchedPaddyFarmers: [] as SearchPaddyFarmerItem[], totalMatchedPaddyFarmers: 0 };
+    }
+
+    const scored: { farmer: SearchPaddyFarmerItem; score: number }[] = [];
+    for (const f of allPaddyFarmers) {
+      const pid = (f.paddyFarmerId || '').toLowerCase();
+      const gid = (f.govtFarmerId || '').toLowerCase();
+      const name = (f.name || '').toLowerCase();
+      const nameEn = (f.nameEn || '').toLowerCase();
+      const village = (f.village || '').toLowerCase();
+      const villageEn = (f.villageEn || '').toLowerCase();
+      const mobile = (f.mobile || '').toLowerCase();
+      const memberNo = (f.memberNo || '').toLowerCase();
+      const gutMatch = f.satbaraList.some(s => (s.gutNo || '').toLowerCase().includes(q));
+
+      let score = 0;
+      if (pid === q || gid === q || mobile === q) score = 100;
+      else if (pid.endsWith(q) || name.startsWith(q) || nameEn.startsWith(q)) score = 80;
+      else if (name.includes(q) || nameEn.includes(q)) score = 60;
+      else if (pid.includes(q) || gid.includes(q)) score = 50;
+      else if (mobile.includes(q) || memberNo.includes(q)) score = 40;
+      else if (village.includes(q) || villageEn.includes(q) || gutMatch) score = 30;
+      else if ((f.aadhar || '').toLowerCase().includes(q) || f.season.toLowerCase() === q) score = 20;
+
+      if (score > 0) {
+        if (!f.memberId) score += 3; // Slight boost for direct non-member farmer profile access
+        scored.push({ farmer: f, score });
+      }
+    }
+
+    scored.sort((a, b) => b.score - a.score || b.farmer.totalWeightQtl - a.farmer.totalWeightQtl);
+    return {
+      matchedPaddyFarmers: scored.slice(0, 15).map(s => s.farmer),
+      totalMatchedPaddyFarmers: scored.length
+    };
+  }, [query, scope, allPaddyFarmers]);
+
   // Filter Pages & Reports
   const matchedPages = useMemo(() => {
-    if (scope === 'members' || scope === 'loans') return [];
+    if (scope === 'members' || scope === 'loans' || scope === 'paddy') return [];
     const q = query.trim().toLowerCase();
     if (!q) {
       return QUICK_NAV_ITEMS.slice(0, 6);
@@ -363,20 +540,29 @@ const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({ isOpen, onClose }
 
   // Flat navigable list for keyboard arrow + Enter navigation
   const selectableItems = useMemo(() => {
-    const items: Array<{ type: 'member'; member: Member } | { type: 'page'; page: QuickNavItem }> = [];
+    const items: Array<
+      | { type: 'member'; member: Member }
+      | { type: 'paddy'; farmer: SearchPaddyFarmerItem }
+      | { type: 'page'; page: QuickNavItem }
+    > = [];
     if (query.trim() === '') {
-      if (scope !== 'pages') {
-        recentMembers.forEach(member => items.push({ type: 'member', member }));
-      }
-      if (scope !== 'members' && scope !== 'loans') {
-        matchedPages.forEach(page => items.push({ type: 'page', page }));
+      if (scope === 'paddy') {
+        matchedPaddyFarmers.forEach(farmer => items.push({ type: 'paddy', farmer }));
+      } else {
+        if (scope !== 'pages') {
+          recentMembers.forEach(member => items.push({ type: 'member', member }));
+        }
+        if (scope !== 'members' && scope !== 'loans') {
+          matchedPages.forEach(page => items.push({ type: 'page', page }));
+        }
       }
     } else {
       matchedMembers.forEach(member => items.push({ type: 'member', member }));
+      matchedPaddyFarmers.forEach(farmer => items.push({ type: 'paddy', farmer }));
       matchedPages.forEach(page => items.push({ type: 'page', page }));
     }
     return items;
-  }, [query, scope, recentMembers, matchedMembers, matchedPages]);
+  }, [query, scope, recentMembers, matchedMembers, matchedPaddyFarmers, matchedPages]);
 
   useEffect(() => {
     setSelectedIndex(0);
@@ -386,6 +572,15 @@ const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({ isOpen, onClose }
     saveRecentMember(m.id);
     onClose();
     navigate(`/members/${m.id}`);
+  };
+
+  const openPaddyFarmerProfile = (f: SearchPaddyFarmerItem) => {
+    onClose();
+    if (f.memberId) {
+      navigate(`/members/${f.memberId}?sub=paddy`);
+      return;
+    }
+    navigate(`/paddy-farmer/${encodeURIComponent(f.season)}/${encodeURIComponent(f.paddyFarmerId)}`);
   };
 
   const openMemberTransaction = (
@@ -423,6 +618,7 @@ const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({ isOpen, onClose }
       e.preventDefault();
       const target = selectableItems[selectedIndex];
       if (target.type === 'member') openMemberProfile(target.member);
+      else if (target.type === 'paddy') openPaddyFarmerProfile(target.farmer);
       else openPage(target.page);
     }
   };
@@ -569,6 +765,121 @@ const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({ isOpen, onClose }
     );
   };
 
+  const renderPaddyFarmerRow = (f: SearchPaddyFarmerItem, idx: number) => {
+    const isSelected = selectedIndex === idx;
+    const cleanPhone = (f.mobile || '').replace(/\D/g, '');
+    const hasValidPhone = cleanPhone.length >= 10;
+
+    return (
+      <div
+        key={f.key}
+        data-search-idx={idx}
+        onClick={() => openPaddyFarmerProfile(f)}
+        onMouseEnter={() => setSelectedIndex(idx)}
+        className={`p-3 rounded-xl border transition-all cursor-pointer flex flex-col gap-2 ${
+          isSelected
+            ? 'bg-amber-50 dark:bg-amber-900/25 border-amber-400 dark:border-amber-600 shadow-sm'
+            : 'bg-white dark:bg-slate-800/80 border-slate-200 dark:border-slate-700 hover:border-amber-300 dark:hover:border-amber-600'
+        }`}
+      >
+        <div className="flex items-start justify-between gap-2">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div
+              className={`w-10 h-10 rounded-full flex items-center justify-center font-bold text-xs shrink-0 ${
+                f.memberId
+                  ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/50 dark:text-emerald-300'
+                  : 'bg-amber-100 text-amber-700 dark:bg-amber-900/50 dark:text-amber-300'
+              }`}
+            >
+              {f.memberId ? `#${f.memberNo || 'स'}` : <Sprout size={18} />}
+            </div>
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <span className="font-bold text-sm sm:text-base text-slate-800 dark:text-white truncate">
+                  {f.displayName}
+                </span>
+                {f.memberId ? (
+                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300 font-bold">
+                    सभासद #{f.memberNo}
+                  </span>
+                ) : (
+                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300 font-bold">
+                    बिगर-सभासद
+                  </span>
+                )}
+                <span className="text-[10px] px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-700 dark:bg-indigo-900/40 dark:text-indigo-300 font-bold">
+                  {f.season}
+                </span>
+              </div>
+              <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                <span className="font-mono font-semibold text-indigo-600 dark:text-indigo-400">{f.paddyFarmerId}</span>
+                {f.displayVillage && <> • गाव: <strong className="text-slate-700 dark:text-slate-300">{f.displayVillage}</strong></>}
+                {f.mobile && <> • 📞 {f.mobile}</>}
+                {f.secondaryName && <> • {f.secondaryName}</>}
+              </p>
+            </div>
+          </div>
+
+          <div className="text-right shrink-0">
+            <span className="text-xs font-black text-slate-800 dark:text-white block">
+              {f.tokenCount} टोकन • {f.totalWeightQtl.toFixed(2)} Qtl
+            </span>
+            {f.pendingAmount > 0 ? (
+              <span className="text-[10px] font-bold text-amber-600 dark:text-amber-400 block">
+                बाकी: ₹{f.pendingAmount.toLocaleString('en-IN')}
+              </span>
+            ) : (
+              <span className="text-[10px] font-bold text-emerald-600 dark:text-emerald-400 block">
+                {f.satbaraList.length > 0 ? `७/१२: ${formatHaRDisplay(f.totalAreaHa)} Ha` : 'प्रोफाईल नोंद'}
+              </span>
+            )}
+          </div>
+        </div>
+
+        <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-slate-100 dark:border-slate-700/70">
+          <div className="flex items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400">
+            {f.satbaraList.length > 0 && (
+              <span className="px-2 py-0.5 rounded bg-teal-50 text-teal-700 dark:bg-teal-900/30 dark:text-teal-300 font-bold">
+                {f.satbaraList.length} ७/१२ • {formatHaRDisplay(f.totalAreaHa)} Ha
+              </span>
+            )}
+            {f.govtFarmerId && f.govtFarmerId !== f.paddyFarmerId && (
+              <span className="font-mono">Govt ID: {f.govtFarmerId}</span>
+            )}
+          </div>
+
+          <div className="flex items-center gap-1.5 ml-auto">
+            {hasValidPhone && (
+              <>
+                <a
+                  href={`tel:${cleanPhone.slice(-10)}`}
+                  onClick={(e) => e.stopPropagation()}
+                  className="p-1.5 rounded-md bg-slate-100 hover:bg-blue-100 text-slate-600 hover:text-blue-700 dark:bg-slate-700 dark:text-slate-300 transition"
+                  title="कॉल करा"
+                >
+                  <Phone size={12} />
+                </a>
+                <a
+                  href={`https://wa.me/91${cleanPhone.slice(-10)}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={(e) => e.stopPropagation()}
+                  className="p-1.5 rounded-md bg-green-50 hover:bg-green-100 text-green-600 dark:bg-green-900/30 dark:text-green-400 transition"
+                  title="WhatsApp मेसेज"
+                >
+                  <MessageCircle size={12} />
+                </a>
+              </>
+            )}
+            <span className="text-[11px] font-bold text-amber-700 dark:text-amber-300 flex items-center gap-0.5 pl-1">
+              प्रोफाईल <ArrowRight size={12} />
+            </span>
+          </div>
+        </div>
+      </div>
+    );
+  };
+
   let runningIdx = 0;
 
   return (
@@ -590,7 +901,7 @@ const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({ isOpen, onClose }
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="सभासद नाव, क्र., मोबाईल, गाव, आधार किंवा पान शोधा..."
+              placeholder="सभासद, धान शेतकरी नाव, Farmer ID, गाव, मोबाईल किंवा पान शोधा..."
               className="flex-1 bg-transparent text-slate-900 dark:text-white placeholder-slate-400 text-sm sm:text-base font-medium outline-none"
             />
             {query && (
@@ -617,6 +928,7 @@ const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({ isOpen, onClose }
             {[
               { id: 'all', label: 'सर्व (All)' },
               { id: 'members', label: `सभासद (${members.length})` },
+              { id: 'paddy', label: `धान शेतकरी (${allPaddyFarmers.length})` },
               { id: 'loans', label: `कर्जदार (${members.filter(m => m.loanPrincipal > 0).length})` },
               { id: 'pages', label: 'पाने व अहवाल' },
             ].map(tab => (
@@ -639,6 +951,34 @@ const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({ isOpen, onClose }
         {/* Results Body */}
         <div ref={listRef} className="flex-1 overflow-y-auto p-3 sm:p-4 space-y-4 bg-slate-50 dark:bg-slate-950/60">
           {query.trim() === '' ? (
+            scope === 'paddy' ? (
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between px-1">
+                  <h4 className="text-xs font-bold uppercase tracking-wider text-amber-700 dark:text-amber-400 flex items-center gap-1.5">
+                    <UserCheck size={13} /> धान शेतकरी ({allPaddyFarmers.length})
+                  </h4>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      navigate('/paddy-billing?tab=tokens&view=farmers');
+                    }}
+                    className="text-xs font-bold text-amber-700 dark:text-amber-300 hover:underline flex items-center gap-1"
+                  >
+                    पूर्ण शेतकरी गोषवारा पहा <ArrowRight size={12} />
+                  </button>
+                </div>
+                {matchedPaddyFarmers.length > 0 ? (
+                  <div className="space-y-2">
+                    {matchedPaddyFarmers.map(f => renderPaddyFarmerRow(f, runningIdx++))}
+                  </div>
+                ) : (
+                  <div className="text-center py-8 text-slate-400 text-sm">
+                    अद्याप धान शेतकरी नोंदी आढळल्या नाहीत.
+                  </div>
+                )}
+              </div>
+            ) : (
             <>
               {/* Recent Searches */}
               {scope !== 'pages' && recentMembers.length > 0 && (
@@ -713,6 +1053,7 @@ const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({ isOpen, onClose }
                 </div>
               )}
             </>
+            )
           ) : (
             <>
               {/* Matched Members Section */}
@@ -730,6 +1071,25 @@ const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({ isOpen, onClose }
                   </div>
                   <div className="space-y-2">
                     {matchedMembers.map(m => renderMemberRow(m, runningIdx++))}
+                  </div>
+                </div>
+              )}
+
+              {/* Matched Paddy Farmers Section */}
+              {matchedPaddyFarmers.length > 0 && (
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between px-1">
+                    <h4 className="text-xs font-bold uppercase tracking-wider text-amber-700 dark:text-amber-400 flex items-center gap-1.5">
+                      <UserCheck size={13} className="text-amber-500" /> जुळणारे धान शेतकरी ({totalMatchedPaddyFarmers})
+                    </h4>
+                    {totalMatchedPaddyFarmers > 15 && (
+                      <span className="text-[11px] text-amber-600 dark:text-amber-400 font-semibold">
+                        पहिले १५ दाखवले आहेत
+                      </span>
+                    )}
+                  </div>
+                  <div className="space-y-2">
+                    {matchedPaddyFarmers.map(f => renderPaddyFarmerRow(f, runningIdx++))}
                   </div>
                 </div>
               )}
@@ -782,14 +1142,14 @@ const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({ isOpen, onClose }
               )}
 
               {/* Empty Search Result */}
-              {matchedMembers.length === 0 && matchedPages.length === 0 && (
+              {matchedMembers.length === 0 && matchedPaddyFarmers.length === 0 && matchedPages.length === 0 && (
                 <div className="text-center py-10 space-y-2">
                   <Search size={32} className="mx-auto text-slate-300 dark:text-slate-600" />
                   <p className="text-sm font-bold text-slate-600 dark:text-slate-300">
                     "{query}" साठी कोणताही निकाल आढळला नाही
                   </p>
                   <p className="text-xs text-slate-400">
-                    सभासदाचे नाव, क्रमांक, मोबाईल, गाव किंवा अहवालाचे नाव तपासून पहा.
+                    सभासद किंवा धान शेतकऱ्याचे नाव, Farmer ID, मोबाईल, गाव तपासून पहा.
                   </p>
                 </div>
               )}

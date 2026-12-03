@@ -181,6 +181,7 @@ const PaddyBilling: React.FC = () => {
   const { showConfirm, showToast } = useDialog();
   const [searchParams, setSearchParams] = useSearchParams();
   const tableScrollRef = useRef<HTMLDivElement>(null);
+  const lastWrittenParamsRef = useRef<string | null>(null);
 
   const [selectedSeason, setSelectedSeason] = useState<string>(
     () => searchParams.get('season') || defaultSeasonCode
@@ -536,6 +537,19 @@ const PaddyBilling: React.FC = () => {
     return val === 'linked' || val === 'non_member' ? val : 'ALL';
   });
 
+  // Sync state if URL query params change externally (e.g., clicking Sidebar / Dashboard / Members shortcut while mounted)
+  useEffect(() => {
+    const currentRaw = searchParams.toString();
+    if (lastWrittenParamsRef.current !== null && currentRaw === lastWrittenParamsRef.current) {
+      return;
+    }
+    lastWrittenParamsRef.current = currentRaw;
+    const urlTab: BillingMainTab = searchParams.get('tab') === 'tokens' ? 'tokens' : 'commission';
+    const urlView: TokenSubView = searchParams.get('view') === 'farmers' ? 'farmers' : 'tokens';
+    setMainTab(prev => (prev !== urlTab ? urlTab : prev));
+    setTokenView(prev => (prev !== urlView ? urlView : prev));
+  }, [searchParams]);
+
   useEffect(() => {
     const next = new URLSearchParams();
     if (mainTab !== 'commission') next.set('tab', mainTab);
@@ -544,7 +558,9 @@ const PaddyBilling: React.FC = () => {
     if (tokenStatusFilter !== 'ALL') next.set('status', tokenStatusFilter);
     if (tokenLinkFilter !== 'ALL') next.set('link', tokenLinkFilter);
     if (tokenSearch.trim()) next.set('q', tokenSearch);
-    if (next.toString() !== searchParams.toString()) {
+    const nextRaw = next.toString();
+    lastWrittenParamsRef.current = nextRaw;
+    if (nextRaw !== searchParams.toString()) {
       setSearchParams(next, { replace: true });
     }
   }, [mainTab, tokenView, selectedSeason, tokenStatusFilter, tokenLinkFilter, tokenSearch, defaultSeasonCode]);

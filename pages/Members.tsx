@@ -4,7 +4,7 @@ import { useApp } from '../context/AppContext';
 import { useDialog } from '../context/DialogContext';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useScrollRestoration } from '../utils/useScrollRestoration';
-import { Plus, Search, User, Trash2, X, AlertTriangle, Download, Upload, Image as ImageIcon, FileSpreadsheet, Edit3, RotateCcw, ScanLine, Loader2, Camera, Share2, Filter, ChevronLeft, ChevronRight, ArrowLeft, FileText } from 'lucide-react';
+import { Plus, Search, User, UserCheck, Trash2, X, AlertTriangle, Download, Upload, Image as ImageIcon, FileSpreadsheet, Edit3, RotateCcw, ScanLine, Loader2, Camera, Share2, Filter, ChevronLeft, ChevronRight, ArrowLeft, FileText } from 'lucide-react';
 import { Member, AccountType, TransactionType } from '../types';
 import { calculateLoanInterest } from '../utils/loanCalculator';
 import { format } from 'date-fns';
@@ -15,7 +15,13 @@ import * as XLSX from 'xlsx';
 import XLSXStyle from 'xlsx-js-style';
 
 const Members = () => {
-  const { members, addMember, deleteMember, settings, importMembers, updateMembers, addTransaction, transactions, nclRecords, societyBanks, setSocietyBanks } = useApp();
+  const { members, addMember, deleteMember, settings, importMembers, updateMembers, addTransaction, transactions, nclRecords, societyBanks, setSocietyBanks, paddyFarmerProfiles, paddyTokens } = useApp();
+  const paddyFarmerCount = useMemo(() => {
+    const keys = new Set<string>();
+    paddyFarmerProfiles.forEach(p => keys.add(`${p.season}__${(p.paddyFarmerId || p.name).trim().toLowerCase()}`));
+    paddyTokens.forEach(t => keys.add(`${t.season}__${(t.paddyFarmerId || t.farmerName).trim().toLowerCase()}`));
+    return keys.size;
+  }, [paddyFarmerProfiles, paddyTokens]);
   const { showConfirm } = useDialog();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -1957,25 +1963,35 @@ const Members = () => {
       )}
 
       {/* Tab Navigation */}
-      <div className="flex gap-4 mb-2 border-b dark:border-slate-700">
+      <div className="flex flex-wrap items-center gap-2 sm:gap-4 mb-2 border-b dark:border-slate-700">
         <button
           onClick={() => setActiveTab('list')}
-          className={`pb-3 px-4 font-bold text-lg transition border-b-2 ${activeTab === 'list' ? 'border-blue-600 text-blue-600 dark:text-blue-400' : 'border-transparent text-slate-500 hover:text-slate-700 dark:text-slate-400'}`}
+          className={`pb-3 px-3 sm:px-4 font-bold text-base sm:text-lg transition border-b-2 ${activeTab === 'list' ? 'border-blue-600 text-blue-600 dark:text-blue-400' : 'border-transparent text-slate-500 hover:text-slate-700 dark:text-slate-400'}`}
         >
           All Members
         </button>
         <button
           onClick={() => setActiveTab('new_loan')}
-          className={`pb-3 px-4 font-bold text-lg transition border-b-2 ${activeTab === 'new_loan' ? 'border-yellow-500 text-yellow-600 dark:text-yellow-400' : 'border-transparent text-slate-500 hover:text-slate-700 dark:text-slate-400'}`}
+          className={`pb-3 px-3 sm:px-4 font-bold text-base sm:text-lg transition border-b-2 ${activeTab === 'new_loan' ? 'border-yellow-500 text-yellow-600 dark:text-yellow-400' : 'border-transparent text-slate-500 hover:text-slate-700 dark:text-slate-400'}`}
         >
           नवीन कर्ज / New Loan
         </button>
         <button
           onClick={() => setActiveTab('history')}
-          className={`pb-3 px-4 font-bold text-lg transition border-b-2 ${activeTab === 'history' ? 'border-emerald-500 text-emerald-600 dark:text-emerald-400' : 'border-transparent text-slate-500 hover:text-slate-700 dark:text-slate-400'}`}
+          className={`pb-3 px-3 sm:px-4 font-bold text-base sm:text-lg transition border-b-2 ${activeTab === 'history' ? 'border-emerald-500 text-emerald-600 dark:text-emerald-400' : 'border-transparent text-slate-500 hover:text-slate-700 dark:text-slate-400'}`}
         >
           कर्ज वाटप इतिहास / History
         </button>
+        <Link
+          to="/paddy-billing?tab=tokens&view=farmers"
+          className="ml-auto mb-2 px-3 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 dark:bg-amber-900/30 dark:hover:bg-amber-900/50 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-700 text-xs sm:text-sm font-bold flex items-center gap-1.5 shadow-sm transition"
+        >
+          <UserCheck size={15} />
+          <span>धान शेतकरी यादी</span>
+          <span className="px-1.5 py-0.5 rounded-full bg-amber-200/80 dark:bg-amber-800 text-[11px] font-black">
+            {paddyFarmerCount}
+          </span>
+        </Link>
       </div>
 
       {/* Tabs Content */}

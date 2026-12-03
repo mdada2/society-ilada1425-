@@ -1,7 +1,7 @@
 
 import React from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { LayoutDashboard, Users, IndianRupee, FileText, Settings, LogOut, X, Calculator, Handshake, Receipt, ShoppingBag, Cloud, CloudOff, AlertTriangle, RefreshCw, Loader2, Landmark, Truck, Package, Wrench, Search } from 'lucide-react';
+import { LayoutDashboard, Users, UserCheck, IndianRupee, FileText, Settings, LogOut, X, Calculator, Handshake, Receipt, ShoppingBag, Cloud, CloudOff, AlertTriangle, RefreshCw, Loader2, Landmark, Truck, Package, Wrench, Search } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 
 interface SidebarProps {
@@ -31,6 +31,7 @@ const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose, onOpenSearch }) => {
     { path: '/bank-audit', label: 'Bank & Audit', icon: <Landmark size={20} /> },
     { path: '/meetings', label: 'Meetings & Resolutions', icon: <Handshake size={20} /> },
     { path: '/paddy-purchase', label: 'Paddy Purchase', icon: <ShoppingBag size={20} /> },
+    { path: '/paddy-billing?tab=tokens&view=farmers', label: 'धान शेतकरी (Farmers)', icon: <UserCheck size={20} /> },
     { path: '/paddy-billing', label: 'Paddy Billing & Tokens', icon: <Receipt size={20} /> },
     { path: '/dispatch', label: 'Dispatch', icon: <Truck size={20} /> },
     { path: '/inventory-entry', label: 'Inventory Entry', icon: <Package size={20} /> },
@@ -105,7 +106,17 @@ const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose, onOpenSearch }) => {
 
         <nav className="flex-1 p-3 space-y-1 overflow-y-auto">
           {allNavItems.map((item) => {
-            const isActive = location.pathname === item.path;
+            const isFarmersNav = item.path.includes('view=farmers');
+            const isOnFarmersView =
+              (location.pathname === '/paddy-billing' &&
+                location.search.includes('tab=tokens') &&
+                location.search.includes('view=farmers')) ||
+              location.pathname.startsWith('/paddy-farmer/');
+            const isActive = isFarmersNav
+              ? isOnFarmersView
+              : item.path === '/paddy-billing'
+              ? location.pathname === '/paddy-billing' && !isOnFarmersView
+              : location.pathname === item.path;
             return (
               <Link
                 key={item.path}
