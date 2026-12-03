@@ -146,3 +146,14 @@ export const collectUniqueVillages = (
     .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'mr'))
     .map(([name]) => name);
 };
+
+export const getLocalizedText = (
+  lang: 'mr' | 'en' | undefined,
+  mrVal?: string,
+  enVal?: string
+): string => {
+  const mr = String(mrVal || '').trim();
+  const en = String(enVal || '').trim();
+  if (lang === 'en') return en || mr;
+  return mr || en;
+};
