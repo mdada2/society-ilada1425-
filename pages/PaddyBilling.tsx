@@ -24,7 +24,8 @@ import {
   FileSpreadsheet,
   ArrowLeft,
   Settings2,
-  BadgeCheck
+  BadgeCheck,
+  Link2
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import {
@@ -44,8 +45,9 @@ import {
   parseNumericInput as parseNum,
   sumHectareR
 } from '../utils/paddySatbara';
-import PaddyTokenModal, { PaddyTokenMemberPatch } from '../components/PaddyTokenModal';
+import PaddyTokenModal, { PaddyTokenMemberPatch, PaddyTokenPrefillFarmer } from '../components/PaddyTokenModal';
 import PaddySatbaraModal, { PaddySatbaraModalTarget } from '../components/PaddySatbaraModal';
+import PaddyFarmerProfileModal, { PaddyFarmerEditTarget } from '../components/PaddyFarmerProfileModal';
 
 type BillingMainTab = 'commission' | 'tokens';
 type TokenSubView = 'tokens' | 'farmers';
@@ -160,6 +162,8 @@ const PaddyBilling: React.FC = () => {
     paddyFarmerProfiles,
     upsertPaddyFarmerProfiles,
     savePaddyFarmerProfile,
+    updateFarmerProfileAndTokens,
+    deletePaddyFarmerProfile,
     paddyTokens,
     addPaddyToken,
     updatePaddyToken,
@@ -514,14 +518,16 @@ const PaddyBilling: React.FC = () => {
 
   const [showTokenModal, setShowTokenModal] = useState(false);
   const [editingTokenRecord, setEditingTokenRecord] = useState<PaddyTokenRecord | null>(null);
+  const [tokenPrefillFarmer, setTokenPrefillFarmer] = useState<PaddyTokenPrefillFarmer | null>(null);
 
   const [showImportModal, setShowImportModal] = useState(false);
   const [saveMatchedPaddyIdToMembers, setSaveMatchedPaddyIdToMembers] = useState(true);
   const [overwriteExistingFarmerIds, setOverwriteExistingFarmerIds] = useState(false);
   const [importSummary, setImportSummary] = useState<string | null>(null);
 
-  // Multi-7/12 Management Modal State
+  // Multi-7/12 & Farmer Profile Edit Modal States
   const [satbaraTarget, setSatbaraTarget] = useState<PaddySatbaraModalTarget | null>(null);
+  const [farmerEditTarget, setFarmerEditTarget] = useState<PaddyFarmerEditTarget | null>(null);
 
   const memberMatchLookup = useMemo(() => {
     const byMemberNo = new Map<string, Member>();
@@ -685,7 +691,9 @@ const PaddyBilling: React.FC = () => {
       name: string;
       nameEn?: string;
       village: string;
+      villageEn?: string;
       mobile?: string;
+      aadhar?: string;
       bankAccountNo?: string;
       govtFarmerId?: string;
       isTribal?: boolean;
@@ -723,8 +731,10 @@ const PaddyBilling: React.FC = () => {
             name: p.name,
             nameEn: p.nameEn || linkedM?.nameEn,
             village: p.village,
-            mobile: p.mobile,
-            bankAccountNo: p.bankAccountNo,
+            villageEn: p.villageEn || linkedM?.villageEn,
+            mobile: p.mobile || linkedM?.mobile,
+            aadhar: p.aadhar || linkedM?.aadhar,
+            bankAccountNo: p.bankAccountNo || linkedM?.bankAccountNo,
             govtFarmerId: p.govtFarmerId || linkedM?.farmerId,
             isTribal: resolvedTribal,
             farmerCategory: p.farmerCategory || (resolvedTribal === true ? 'आदिवासी (ST)' : resolvedTribal === false ? 'गैर-आदिवासी' : undefined),
@@ -755,8 +765,10 @@ const PaddyBilling: React.FC = () => {
           name: t.farmerName,
           nameEn: t.farmerNameEn || linkedM?.nameEn,
           village: t.village,
-          mobile: t.mobile,
-          bankAccountNo: t.bankAccountNo,
+          villageEn: linkedM?.villageEn,
+          mobile: t.mobile || linkedM?.mobile,
+          aadhar: t.aadhar || linkedM?.aadhar,
+          bankAccountNo: t.bankAccountNo || linkedM?.bankAccountNo,
           govtFarmerId: t.govtFarmerId || linkedM?.farmerId,
           isTribal: tokTribal,
           farmerCategory: t.farmerCategory || (tokTribal === true ? 'आदिवासी (ST)' : tokTribal === false ? 'गैर-आदिवासी' : undefined),
@@ -777,8 +789,14 @@ const PaddyBilling: React.FC = () => {
         if (!existing.nameEn && (t.farmerNameEn || linkedM?.nameEn)) {
           existing.nameEn = t.farmerNameEn || linkedM?.nameEn;
         }
+        if (!existing.villageEn && linkedM?.villageEn) {
+          existing.villageEn = linkedM.villageEn;
+        }
         if (!existing.mobile && (t.mobile || linkedM?.mobile)) {
           existing.mobile = t.mobile || linkedM?.mobile;
+        }
+        if (!existing.aadhar && (t.aadhar || linkedM?.aadhar)) {
+          existing.aadhar = t.aadhar || linkedM?.aadhar;
         }
         if (!existing.bankAccountNo && (t.bankAccountNo || linkedM?.bankAccountNo)) {
           existing.bankAccountNo = t.bankAccountNo || linkedM?.bankAccountNo;
@@ -817,6 +835,8 @@ const PaddyBilling: React.FC = () => {
           f.name.toLowerCase().includes(q) ||
           (f.nameEn || '').toLowerCase().includes(q) ||
           (f.paddyFarmerId || '').toLowerCase().includes(q) ||
+          (f.govtFarmerId || '').toLowerCase().includes(q) ||
+          (f.mobile || '').toLowerCase().includes(q) ||
           (f.village || '').toLowerCase().includes(q) ||
           (f.memberNo || '').toLowerCase().includes(q) ||
           f.satbaraList.some(s => (s.gutNo || '').toLowerCase().includes(q))
@@ -843,6 +863,76 @@ const PaddyBilling: React.FC = () => {
       soldQtl: f.totalWeightQtl,
       satbaraList: f.satbaraList
     });
+  };
+
+  const openFarmerEditModal = (f: (typeof farmerAggregates)[number]) => {
+    setFarmerEditTarget({
+      profileId: f.profileId || `pprof_${f.season}_${f.paddyFarmerId}`,
+      season: f.season,
+      paddyFarmerId: f.paddyFarmerId,
+      govtFarmerId: f.govtFarmerId,
+      memberId: f.memberId,
+      memberNo: f.memberNo,
+      name: f.name,
+      nameEn: f.nameEn,
+      village: f.village,
+      villageEn: f.villageEn,
+      mobile: f.mobile,
+      aadhar: f.aadhar,
+      bankAccountNo: f.bankAccountNo,
+      isTribal: f.isTribal,
+      farmerCategory: f.farmerCategory,
+      satbaraList: f.satbaraList,
+      tokenCount: f.tokenCount
+    });
+  };
+
+  const handleSaveFarmerEdit = (
+    updatedProfile: PaddyFarmerProfile,
+    options: { previousPaddyFarmerId: string; memberPatch?: PaddyTokenMemberPatch }
+  ) => {
+    updateFarmerProfileAndTokens(updatedProfile, options.previousPaddyFarmerId);
+    if (options.memberPatch) {
+      const targetMember = members.find(m => m.id === options.memberPatch!.memberId);
+      if (targetMember) {
+        const updatedMember = buildUpdatedMemberFromPatch(targetMember, options.memberPatch);
+        if (updatedMember) updateMember(updatedMember);
+      }
+    }
+    setFarmerEditTarget(null);
+  };
+
+  const handleDeleteFarmerProfile = (targetToDelete: PaddyFarmerEditTarget) => {
+    if (targetToDelete.tokenCount > 0) {
+      alert('या शेतकऱ्याच्या नावावर टोकन नोंदी आहेत. प्रथम टोकन काढा किंवा फक्त माहिती Edit करा.');
+      return;
+    }
+    if (!targetToDelete.profileId) return;
+    if (!confirm(`शेतकरी "${targetToDelete.name}" (${targetToDelete.paddyFarmerId}) यांची प्रोफाईल नोंद काढून टाकायची का?`)) {
+      return;
+    }
+    deletePaddyFarmerProfile(targetToDelete.profileId);
+    setFarmerEditTarget(null);
+  };
+
+  const openNewTokenForFarmer = (f: (typeof farmerAggregates)[number]) => {
+    setEditingTokenRecord(null);
+    setTokenPrefillFarmer({
+      season: f.season,
+      paddyFarmerId: f.paddyFarmerId,
+      govtFarmerId: f.govtFarmerId,
+      memberId: f.memberId,
+      memberNo: f.memberNo,
+      farmerName: f.name,
+      farmerNameEn: f.nameEn,
+      village: f.village,
+      villageEn: f.villageEn,
+      mobile: f.mobile,
+      aadhar: f.aadhar,
+      bankAccountNo: f.bankAccountNo,
+      isTribal: f.isTribal
+    });
+    setShowTokenModal(true);
   };
 
   const tokenSummaryKPI = useMemo(() => {
@@ -899,10 +989,12 @@ const PaddyBilling: React.FC = () => {
 
   const openNewTokenModal = () => {
     setEditingTokenRecord(null);
+    setTokenPrefillFarmer(null);
     setShowTokenModal(true);
   };
 
   const openEditTokenModal = (t: PaddyTokenRecord) => {
+    setTokenPrefillFarmer(null);
     setEditingTokenRecord(t);
     setShowTokenModal(true);
   };
@@ -921,6 +1013,7 @@ const PaddyBilling: React.FC = () => {
 
     setShowTokenModal(false);
     setEditingTokenRecord(null);
+    setTokenPrefillFarmer(null);
   };
 
   const handleMarkTokenPaid = (t: PaddyTokenRecord) => {
@@ -2217,6 +2310,7 @@ const PaddyBilling: React.FC = () => {
                       <th className="px-3 py-2.5 text-right">एकूण देय (₹)</th>
                       <th className="px-3 py-2.5 text-right">जमा (₹)</th>
                       <th className="px-3 py-2.5 text-right">बाकी (₹)</th>
+                      <th className="px-3 py-2.5 text-right">कृती</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 dark:divide-slate-700">
@@ -2245,18 +2339,32 @@ const PaddyBilling: React.FC = () => {
                             {f.nameEn && (
                               <div className="text-[11px] text-slate-400 font-medium">{f.nameEn}</div>
                             )}
-                            <div className="text-[11px] text-slate-500">{f.village}{f.mobile ? ` • ${f.mobile}` : ''}</div>
+                            <div className="text-[11px] text-slate-500">
+                              {f.village}
+                              {f.mobile ? ` • ${f.mobile}` : ''}
+                            </div>
+                            {f.bankAccountNo && (
+                              <div className="text-[10px] text-slate-400 font-mono">खाते: {f.bankAccountNo}</div>
+                            )}
                           </td>
                           <td className="px-3 py-2.5 whitespace-nowrap">
                             {f.memberId ? (
                               <button
                                 onClick={() => navigate(`/members/${f.memberId}`)}
                                 className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300 hover:underline"
+                                title="सभासद प्रोफाईल उघडा"
                               >
                                 <BadgeCheck size={12} /> सभासद #{f.memberNo}
                               </button>
                             ) : (
-                              <span className="text-xs text-slate-500">बिगर-सभासद</span>
+                              <button
+                                type="button"
+                                onClick={() => openFarmerEditModal(f)}
+                                className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold border border-dashed border-indigo-300 dark:border-indigo-700 text-indigo-700 dark:text-indigo-300 bg-indigo-50/70 dark:bg-indigo-950/30 hover:bg-indigo-100 dark:hover:bg-indigo-900/40 transition"
+                                title="बिगर-सभासद माहिती सुधारा किंवा संस्थेच्या सभासदाशी लिंक करा"
+                              >
+                                <Link2 size={11} /> बिगर-सभासद • लिंक करा
+                              </button>
                             )}
                           </td>
                           <td className="px-3 py-2.5 min-w-[200px]">
@@ -2301,12 +2409,50 @@ const PaddyBilling: React.FC = () => {
                           <td className="px-3 py-2.5 text-right font-mono font-bold">₹{f.totalGross.toLocaleString()}</td>
                           <td className="px-3 py-2.5 text-right font-mono text-emerald-600 font-bold">₹{f.totalPaid.toLocaleString()}</td>
                           <td className="px-3 py-2.5 text-right font-mono text-amber-600 font-bold">₹{pending.toLocaleString()}</td>
+                          <td className="px-3 py-2.5 text-right whitespace-nowrap">
+                            <div className="flex items-center justify-end gap-1">
+                              <button
+                                type="button"
+                                onClick={() => openNewTokenForFarmer(f)}
+                                className="px-2 py-1 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300 rounded text-[11px] font-bold flex items-center gap-0.5"
+                                title="या शेतकऱ्याची नवीन टोकन नोंद करा"
+                              >
+                                <Plus size={12} /> टोकन
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => openFarmerEditModal(f)}
+                                className="p-1.5 text-indigo-600 hover:bg-indigo-50 dark:text-indigo-400 dark:hover:bg-indigo-900/30 rounded"
+                                title="शेतकरी माहिती Edit / सभासद लिंक करा"
+                              >
+                                <Edit size={15} />
+                              </button>
+                              {f.tokenCount === 0 && f.profileId && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteFarmerProfile({
+                                    profileId: f.profileId,
+                                    season: f.season,
+                                    paddyFarmerId: f.paddyFarmerId,
+                                    name: f.name,
+                                    village: f.village,
+                                    satbaraList: f.satbaraList,
+                                    tokenCount: f.tokenCount
+                                  })}
+                                  className="p-1.5 text-red-500 hover:bg-red-50 dark:hover:bg-red-900/30 rounded"
+                                  title="ही ०-टोकन शेतकरी नोंद काढून टाका"
+                                >
+                                  <Trash2 size={15} />
+                                </button>
+                              )}
+                            </div>
+                          </td>
                         </tr>
                       );
                     })}
                     {farmerAggregates.length === 0 && (
                       <tr>
-                        <td colSpan={10} className="p-8 text-center text-slate-400">
+                        <td colSpan={11} className="p-8 text-center text-slate-400">
                           शेतकरी माहिती आढळली नाही.
                         </td>
                       </tr>
@@ -2393,8 +2539,9 @@ const PaddyBilling: React.FC = () => {
       {/* ===================== MODAL: ADD/EDIT FARMER TOKEN ===================== */}
       <PaddyTokenModal
         isOpen={showTokenModal}
-        onClose={() => { setShowTokenModal(false); setEditingTokenRecord(null); }}
+        onClose={() => { setShowTokenModal(false); setEditingTokenRecord(null); setTokenPrefillFarmer(null); }}
         editingToken={editingTokenRecord}
+        prefillFarmer={tokenPrefillFarmer}
         defaultSeasonCode={selectedSeason === 'ALL' ? defaultSeasonCode : selectedSeason}
         paddySeasons={paddySeasons}
         paddyCommissionConfigs={paddyCommissionConfigs}
@@ -2487,6 +2634,17 @@ const PaddyBilling: React.FC = () => {
         limitPerHa={seasonLimitPerHa}
         onClose={() => setSatbaraTarget(null)}
         onSave={savePaddyFarmerProfile}
+      />
+
+      {/* ===================== MODAL: EDIT FARMER PROFILE & LINK MEMBER ===================== */}
+      <PaddyFarmerProfileModal
+        target={farmerEditTarget}
+        members={members}
+        paddyFarmerProfiles={paddyFarmerProfiles}
+        paddyTokens={paddyTokens}
+        onClose={() => setFarmerEditTarget(null)}
+        onSave={handleSaveFarmerEdit}
+        onDelete={handleDeleteFarmerProfile}
       />
     </>
   );

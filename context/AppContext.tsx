@@ -77,6 +77,8 @@ interface AppContextType {
   deletePaddySocietyBill: (id: string) => void;
   upsertPaddyFarmerProfiles: (profiles: PaddyFarmerProfile[]) => void;
   savePaddyFarmerProfile: (profile: PaddyFarmerProfile) => void;
+  updateFarmerProfileAndTokens: (profile: PaddyFarmerProfile, previousPaddyFarmerId?: string) => void;
+  deletePaddyFarmerProfile: (profileId: string) => void;
   addPaddyToken: (token: PaddyTokenRecord) => void;
   updatePaddyToken: (token: PaddyTokenRecord) => void;
   deletePaddyToken: (id: string) => void;
@@ -1016,10 +1018,10 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     });
   };
 
-  const savePaddyFarmerProfile = (profile: PaddyFarmerProfile) => {
+  const normalizeFarmerProfile = (profile: PaddyFarmerProfile): PaddyFarmerProfile => {
     const satbaraList = profile.satbaraList || [];
     const totals = computeSatbaraTotals(satbaraList);
-    const normalized: PaddyFarmerProfile = {
+    return {
       ...profile,
       satbaraList,
       totalPaddyAreaHa: satbaraList.length > 0 ? totals.totalPaddyAreaHa : 0,
@@ -1027,6 +1029,10 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       registeredAcres: satbaraList.length > 0 ? totals.registeredAcres : undefined,
       timestamp: Date.now()
     };
+  };
+
+  const savePaddyFarmerProfile = (profile: PaddyFarmerProfile) => {
+    const normalized = normalizeFarmerProfile(profile);
     setPaddyFarmerProfiles(prev => {
       const targetKey = `${sanitizeSeasonCode(normalized.season)}_${normalized.paddyFarmerId.trim().toLowerCase()}`;
       const idx = prev.findIndex(
@@ -1036,6 +1042,51 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       return [normalized, ...prev];
     });
   };
+
+  const updateFarmerProfileAndTokens = (profile: PaddyFarmerProfile, previousPaddyFarmerId?: string) => {
+    const normalized = normalizeFarmerProfile(profile);
+    const seasonKey = sanitizeSeasonCode(normalized.season);
+    const prevIdKey = (previousPaddyFarmerId || normalized.paddyFarmerId).trim().toLowerCase();
+    const newIdKey = normalized.paddyFarmerId.trim().toLowerCase();
+
+    setPaddyFarmerProfiles(prev => {
+      const idx = prev.findIndex(p => {
+        if (p.id === normalized.id) return true;
+        if (sanitizeSeasonCode(p.season) !== seasonKey) return false;
+        const pKey = p.paddyFarmerId.trim().toLowerCase();
+        return pKey === prevIdKey || pKey === newIdKey;
+      });
+      if (idx >= 0) return prev.map((p, i) => (i === idx ? normalized : p));
+      return [normalized, ...prev];
+    });
+
+    setPaddyTokens(prev =>
+      prev.map(t => {
+        if (sanitizeSeasonCode(t.season) !== seasonKey) return t;
+        const tKey = (t.paddyFarmerId || t.farmerName || '').trim().toLowerCase();
+        if (tKey !== prevIdKey) return t;
+        return {
+          ...t,
+          paddyFarmerId: normalized.paddyFarmerId,
+          govtFarmerId: normalized.govtFarmerId,
+          memberId: normalized.memberId,
+          memberNo: normalized.memberNo,
+          farmerName: normalized.name,
+          farmerNameEn: normalized.nameEn,
+          village: normalized.village,
+          mobile: normalized.mobile,
+          aadhar: normalized.aadhar,
+          bankAccountNo: normalized.bankAccountNo,
+          isTribal: normalized.isTribal,
+          farmerCategory: normalized.farmerCategory,
+          timestamp: Date.now()
+        };
+      })
+    );
+  };
+
+  const deletePaddyFarmerProfile = (profileId: string) =>
+    setPaddyFarmerProfiles(prev => prev.filter(p => p.id !== profileId));
 
   const addPaddyToken = (token: PaddyTokenRecord) => setPaddyTokens(prev => [token, ...prev]);
   const updatePaddyToken = (token: PaddyTokenRecord) => setPaddyTokens(prev => prev.map(t => t.id === token.id ? token : t));
@@ -1234,7 +1285,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       addDispatch, updateDispatch, deleteDispatch,
       addInventoryAdjustment, updateInventoryAdjustment, deleteInventoryAdjustment,
       upsertPaddyCommissionConfig, addPaddySocietyBill, updatePaddySocietyBill, deletePaddySocietyBill,
-      upsertPaddyFarmerProfiles, savePaddyFarmerProfile, addPaddyToken, updatePaddyToken, deletePaddyToken, importPaddyTokensAndProfiles,
+      upsertPaddyFarmerProfiles, savePaddyFarmerProfile, updateFarmerProfileAndTokens, deletePaddyFarmerProfile, addPaddyToken, updatePaddyToken, deletePaddyToken, importPaddyTokensAndProfiles,
       addSocietyBank, updateSocietyBank, deleteSocietyBank,
       addAuditNote, updateAuditNote, deleteAuditNote,
       addStaffSalary, updateStaffSalary, deleteStaffSalary, getStaffSalariesByMonth,

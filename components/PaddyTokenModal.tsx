@@ -25,11 +25,28 @@ export interface PaddyTokenMemberPatch {
   overwriteKycFields?: boolean;
 }
 
+export interface PaddyTokenPrefillFarmer {
+  season?: string;
+  paddyFarmerId?: string;
+  govtFarmerId?: string;
+  memberId?: string;
+  memberNo?: string;
+  farmerName?: string;
+  farmerNameEn?: string;
+  village?: string;
+  villageEn?: string;
+  mobile?: string;
+  aadhar?: string;
+  bankAccountNo?: string;
+  isTribal?: boolean;
+}
+
 export interface PaddyTokenModalProps {
   isOpen: boolean;
   onClose: () => void;
   editingToken?: PaddyTokenRecord | null;
   lockedMember?: Member | null;
+  prefillFarmer?: PaddyTokenPrefillFarmer | null;
   defaultSeasonCode: string;
   paddySeasons: PaddySeason[];
   paddyCommissionConfigs: PaddyCommissionConfig[];
@@ -67,6 +84,7 @@ const PaddyTokenModal: React.FC<PaddyTokenModalProps> = ({
   onClose,
   editingToken,
   lockedMember,
+  prefillFarmer,
   defaultSeasonCode,
   paddySeasons,
   paddyCommissionConfigs,
@@ -167,8 +185,9 @@ const PaddyTokenModal: React.FC<PaddyTokenModalProps> = ({
       return;
     }
 
-    const { commonMsp } = getSeasonRates(defaultSeasonCode);
-    setTkSeason(defaultSeasonCode);
+    const targetSeason = prefillFarmer?.season || defaultSeasonCode;
+    const { commonMsp } = getSeasonRates(targetSeason);
+    setTkSeason(targetSeason);
     setMemberLookupSearch('');
     setTkTokenNo('');
     setTkPurchaseDate(format(new Date(), 'yyyy-MM-dd'));
@@ -188,7 +207,7 @@ const PaddyTokenModal: React.FC<PaddyTokenModalProps> = ({
 
     if (lockedMember) {
       const matchedProfile = paddyFarmerProfiles.find(
-        p => p.season === defaultSeasonCode && p.memberId === lockedMember.id
+        p => p.season === targetSeason && p.memberId === lockedMember.id
       );
       setTkMemberId(lockedMember.id);
       setTkMemberNo(lockedMember.memberNo);
@@ -202,6 +221,30 @@ const PaddyTokenModal: React.FC<PaddyTokenModalProps> = ({
       setTkMobile(lockedMember.mobile || '');
       setTkAadhar(lockedMember.aadhar || '');
       setTkBankAcc(lockedMember.bankAccountNo || '');
+    } else if (prefillFarmer) {
+      const preLinkedM = prefillFarmer.memberId
+        ? members.find(m => m.id === prefillFarmer.memberId)
+        : undefined;
+      setTkMemberId(preLinkedM?.id || prefillFarmer.memberId || '');
+      setTkMemberNo(preLinkedM?.memberNo || prefillFarmer.memberNo || '');
+      setTkPaddyFarmerId(prefillFarmer.paddyFarmerId || preLinkedM?.paddyFarmerId || '');
+      setTkGovtFarmerId(prefillFarmer.govtFarmerId || preLinkedM?.farmerId || '');
+      setTkFarmerName(prefillFarmer.farmerName || preLinkedM?.name || '');
+      setTkFarmerNameEn(prefillFarmer.farmerNameEn || preLinkedM?.nameEn || '');
+      setTkVillage(prefillFarmer.village || preLinkedM?.village || 'इळदा');
+      setTkVillageEn(prefillFarmer.villageEn || preLinkedM?.villageEn || '');
+      const resolvedPrefillTribal =
+        prefillFarmer.isTribal !== undefined
+          ? prefillFarmer.isTribal
+          : preLinkedM
+          ? preLinkedM.category === 'ST'
+          : undefined;
+      setTkTribalStatus(
+        resolvedPrefillTribal === true ? 'tribal' : resolvedPrefillTribal === false ? 'non_tribal' : ''
+      );
+      setTkMobile(prefillFarmer.mobile || preLinkedM?.mobile || '');
+      setTkAadhar(prefillFarmer.aadhar || preLinkedM?.aadhar || '');
+      setTkBankAcc(prefillFarmer.bankAccountNo || preLinkedM?.bankAccountNo || '');
     } else {
       setTkMemberId('');
       setTkMemberNo('');
@@ -216,7 +259,7 @@ const PaddyTokenModal: React.FC<PaddyTokenModalProps> = ({
       setTkAadhar('');
       setTkBankAcc('');
     }
-  }, [isOpen, editingToken, lockedMember, defaultSeasonCode]);
+  }, [isOpen, editingToken, lockedMember, prefillFarmer, defaultSeasonCode]);
 
   const { commonMsp, gradeAMsp, limitPerHa } = useMemo(
     () => getSeasonRates(tkSeason),
