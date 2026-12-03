@@ -1,5 +1,6 @@
 import React, { useState, useRef, useCallback } from 'react';
 import { useApp } from '../context/AppContext';
+import { useDialog } from '../context/DialogContext';
 import * as XLSX from 'xlsx';
 import { differenceInDays } from 'date-fns';
 import {
@@ -59,6 +60,7 @@ const fmtNum = (n: number) =>
 
 const Tools: React.FC = () => {
   const { transactions, setTransactions, societyBanks, setSocietyBanks } = useApp();
+  const { showConfirm, showToast } = useDialog();
   const [selectedTargetBankId, setSelectedTargetBankId] = useState('');
   const [isLinking, setIsLinking] = useState(false);
 
@@ -163,9 +165,9 @@ const Tools: React.FC = () => {
   };
 
   // --- Bulk Cleanup Handler ---
-  const handleRunCleanup = () => {
+  const handleRunCleanup = async () => {
     if (cleanupAction === 'date' && !cleanupDate) {
-      alert("कृपया तारीख निवडा!");
+      showToast("कृपया तारीख निवडा!", 'warning');
       return;
     }
 
@@ -175,7 +177,19 @@ const Tools: React.FC = () => {
       ? `तुम्हाला खात्री आहे का की तुम्ही ${cleanupDate.split('-').reverse().join('-')} पूर्वीचे सर्व व्यवहार हटवू इच्छिता?`
       : "तुम्हाला खात्री आहे का की तुम्ही दुबार व्यवहार शोधून (Duplicate transactions) ते एकत्र करू इच्छिता?";
 
-    if (!window.confirm(confirmMsg)) return;
+    const confirmed = await showConfirm({
+      title: 'Confirm Bulk Data Cleanup',
+      titleMr: 'बल्क डेटा स्वच्छता खात्री करा',
+      message: 'This action updates or deletes matching transactions.',
+      messageMr: confirmMsg,
+      icon: '🧹',
+      confirmText: 'Proceed Cleanup',
+      confirmTextMr: 'होय, स्वच्छ करा',
+      cancelText: 'Cancel',
+      cancelTextMr: 'रद्द करा',
+      confirmColor: 'red',
+    });
+    if (!confirmed) return;
 
     setIsCleaning(true);
     setCleanupLog([]);
@@ -253,19 +267,31 @@ const Tools: React.FC = () => {
 
       setCleanupLog(logs);
       setIsCleaning(false);
-      alert("स्वच्छता मोहीम यशस्वीरित्या पूर्ण झाली!");
+      showToast("स्वच्छता मोहीम यशस्वीरित्या पूर्ण झाली!", 'success', 'स्वच्छता पूर्ण');
     }, 1000);
   };
 
-  const handleLinkLoansToBank = () => {
+  const handleLinkLoansToBank = async () => {
     if (!selectedTargetBankId) {
-      alert("कृपया बँक खाते निवडा!");
+      showToast("कृपया बँक खाते निवडा!", 'warning');
       return;
     }
     const bank = societyBanks.find(b => b.id === selectedTargetBankId);
     if (!bank) return;
 
-    if (!window.confirm(`तुम्हाला खात्री आहे का की तुम्ही सर्व बँक खात्याशी न जोडलेले कर्ज वाटप व्यवहार (Loan Disbursements) "${bank.bankName} - A/c ${bank.accountNo}" या बँक खात्याशी जोडू इच्छिता? यामुळे रोख शिल्लक (Cash In Hand) पूर्ववत होईल.`)) {
+    const confirmed = await showConfirm({
+      title: 'Link Loans to Bank Account',
+      titleMr: 'कर्ज व्यवहार बँक खात्याशी जोडा',
+      message: 'Unlinked loan disbursements will be mapped to this bank account.',
+      messageMr: `तुम्हाला खात्री आहे का की तुम्ही सर्व बँक खात्याशी न जोडलेले कर्ज वाटप व्यवहार (Loan Disbursements) "${bank.bankName} - A/c ${bank.accountNo}" या बँक खात्याशी जोडू इच्छिता? यामुळे रोख शिल्लक (Cash In Hand) पूर्ववत होईल.`,
+      icon: '🏦',
+      confirmText: 'Link Loans',
+      confirmTextMr: 'होय, लिंक करा',
+      cancelText: 'Cancel',
+      cancelTextMr: 'रद्द करा',
+      confirmColor: 'blue',
+    });
+    if (!confirmed) {
       return;
     }
 

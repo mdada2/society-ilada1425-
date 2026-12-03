@@ -410,11 +410,9 @@ const MemberDetails = () => {
 
                 pdf.addImage(imgData, 'JPEG', 0, 0, pdfWidth, imgComponentHeight);
 
-                // Use blob + downloadUtils for consistent behavior
+                // Use blob + downloadUtils for consistent behavior (toast shown by downloadBlob)
                 const pdfBlob = pdf.output('blob');
                 downloadBlob(pdfBlob, `${member.name}_Statement.pdf`);
-
-                setTimeout(() => alert("Download complete"), 500);
             } catch (error) {
                 console.error("PDF Generation Error:", error);
                 alert("Failed to generate PDF. Please try again.");

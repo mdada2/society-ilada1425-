@@ -9,7 +9,7 @@ import { useGoogleDrive } from '../utils/googleDrive';
 
 const Settings = () => {
     const { settings, localSettings, updateSettings, updateLocalSettings, restoreFromCloud, cloudPermissionError, getStorageMetrics, transactions, archivedTransactions, archivePastTransactions } = useApp();
-    const { showConfirm } = useDialog();
+    const { showConfirm, showToast } = useDialog();
     const [newPin, setNewPin] = useState('');
     const [isLoading, setIsLoading] = useState(false);
     const [isRestoringCloud, setIsRestoringCloud] = useState(false);
@@ -155,8 +155,8 @@ const Settings = () => {
                     setIsLoading(true);
                     applyBackupToLocalStorage(data);
 
-                    alert("Data restored successfully! The app will reload.");
-                    window.location.reload();
+                    showToast('डेटा यशस्वीरित्या रिस्टोअर झाला! अ‍ॅप पुन्हा सुरू होत आहे...', 'success', 'रिस्टोअर पूर्ण', 1200);
+                    setTimeout(() => window.location.reload(), 900);
                 }
             } catch (err) {
                 alert("Failed to parse backup file: Make sure it is a valid JSON backup file.");
@@ -182,7 +182,10 @@ const Settings = () => {
         if (confirmed) {
             setIsRestoringCloud(true); setIsLoading(true);
             const success = await restoreFromCloud();
-            if (success) { alert("Restore Successful!"); window.location.reload(); }
+            if (success) {
+                showToast('क्लाउड डेटा रिस्टोअर पूर्ण झाले! अ‍ॅप पुन्हा सुरू होत आहे...', 'success', 'रिस्टोअर पूर्ण', 1200);
+                setTimeout(() => window.location.reload(), 900);
+            }
             else { setIsRestoringCloud(false); setIsLoading(false); }
         }
     };
@@ -287,8 +290,8 @@ const Settings = () => {
                 setDriveStatus("Restoring Data...");
                 applyBackupToLocalStorage(data);
 
-                alert("Data restored successfully! The app will reload.");
-                window.location.reload();
+                showToast('Google Drive डेटा रिस्टोअर झाला! अ‍ॅप पुन्हा सुरू होत आहे...', 'success', 'रिस्टोअर पूर्ण', 1200);
+                setTimeout(() => window.location.reload(), 900);
             } else {
                 setDriveStatus("Download Failed");
                 setTimeout(() => setDriveStatus(null), 8000);

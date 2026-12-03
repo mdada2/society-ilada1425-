@@ -17,6 +17,7 @@ import {
   Users
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
+import { useDialog } from '../context/DialogContext';
 import { PaddyFarmerProfile as PaddyFarmerProfileType, PaddyTokenRecord } from '../types';
 import {
   buildUpdatedMemberFromPatch,
@@ -65,6 +66,7 @@ const PaddyFarmerProfile: React.FC = () => {
   const decodedSeason = rawSeason ? decodeURIComponent(rawSeason) : '';
   const decodedKey = rawKey ? decodeURIComponent(rawKey) : '';
   const lang = settings.memberNameLanguage || 'mr';
+  const { showConfirm, showToast } = useDialog();
 
   useScrollRestoration(`paddyFarmer_scroll_${decodedSeason}_${decodedKey}`);
 
@@ -280,6 +282,7 @@ const PaddyFarmerProfile: React.FC = () => {
       }
     }
     setEditTarget(null);
+    showToast(`शेतकरी माहिती जतन झाली (${updatedProfile.name})`, 'success', 'प्रोफाईल अपडेट');
     if (normKey(updatedProfile.paddyFarmerId) !== normKey(decodedKey)) {
       navigate(
         `/paddy-farmer/${encodeURIComponent(updatedProfile.season)}/${encodeURIComponent(updatedProfile.paddyFarmerId)}`,
@@ -288,21 +291,41 @@ const PaddyFarmerProfile: React.FC = () => {
     }
   };
 
-  const handleDeleteProfile = () => {
+  const handleSaveSatbara = (updatedProfile: PaddyFarmerProfileType) => {
+    savePaddyFarmerProfile(updatedProfile);
+    setSatbaraTarget(null);
+    showToast('७/१२ गट व आराजी नोंद जतन झाली!', 'success', '७/१२ जतन');
+  };
+
+  const handleDeleteProfile = async () => {
     if (farmerTokens.length > 0) {
-      alert('या शेतकऱ्याच्या नावावर टोकन नोंदी आहेत. प्रथम टोकन काढा.');
+      showToast('या शेतकऱ्याच्या नावावर टोकन नोंदी आहेत. प्रथम टोकन काढा.', 'warning');
       return;
     }
     if (!resolvedFarmer.hasStoredProfile) return;
-    if (!confirm(`शेतकरी "${resolvedFarmer.name}" (${resolvedFarmer.paddyFarmerId}) यांची प्रोफाईल नोंद काढायची का?`)) {
+    const confirmed = await showConfirm({
+      title: 'Delete Farmer Profile',
+      titleMr: 'शेतकरी प्रोफाईल काढून टाका',
+      message: 'Remove this non-member farmer profile permanently?',
+      messageMr: `शेतकरी "${resolvedFarmer.name}" (${resolvedFarmer.paddyFarmerId}) यांची प्रोफाईल नोंद काढायची का?`,
+      icon: '🗑️',
+      confirmText: 'Delete',
+      confirmTextMr: 'होय, काढा',
+      cancelText: 'Cancel',
+      cancelTextMr: 'रद्द करा',
+      confirmColor: 'red',
+    });
+    if (!confirmed) {
       return;
     }
     deletePaddyFarmerProfile(resolvedFarmer.profileId);
+    showToast('शेतकरी प्रोफाईल काढून टाकले!', 'success', 'डिलीट पूर्ण');
     navigate('/paddy-billing');
   };
 
   const handleSaveToken = (payload: PaddyTokenRecord, memberPatch?: PaddyTokenMemberPatch) => {
-    if (editingToken) updatePaddyToken(payload);
+    const isEdit = Boolean(editingToken);
+    if (isEdit) updatePaddyToken(payload);
     else addPaddyToken(payload);
 
     if (memberPatch) {
@@ -314,6 +337,7 @@ const PaddyFarmerProfile: React.FC = () => {
     }
     setShowTokenModal(false);
     setEditingToken(null);
+    showToast(isEdit ? 'टोकन नोंद अपडेट झाली!' : 'नवीन टोकन नोंद जतन झाली!', 'success', 'टोकन नोंद');
   };
 
   const handleMarkTokenPaid = (t: PaddyTokenRecord) => {
@@ -324,6 +348,7 @@ const PaddyFarmerProfile: React.FC = () => {
       paymentStatus: 'Paid',
       timestamp: Date.now()
     });
+    showToast(`टोकन #${t.tokenNumber} चे पेमेंट जमा झाले!`, 'success', 'पेमेंट जमा');
   };
 
   return (
@@ -703,8 +728,22 @@ const PaddyFarmerProfile: React.FC = () => {
                         </button>
                         <button
                           type="button"
-                          onClick={() => {
-                            if (confirm('ही टोकन नोंद काढायची का?')) deletePaddyToken(t.id);
+                          onClick={async () => {
+                            const confirmed = await showConfirm({
+                              title: 'Delete Token Entry',
+                              titleMr: 'टोकन नोंद काढून टाका',
+                              message: 'Are you sure you want to delete this token entry?',
+                              messageMr: `टोकन क्र. ${t.tokenNumber} (${t.bags} पोती) ही नोंद काढायची का?`,
+                              icon: '🗑️',
+                              confirmText: 'Delete',
+                              confirmTextMr: 'होय, काढा',
+                              cancelText: 'Cancel',
+                              cancelTextMr: 'रद्द करा',
+                              confirmColor: 'red',
+                            });
+                            if (!confirmed) return;
+                            deletePaddyToken(t.id);
+                            showToast('टोकन नोंद काढून टाकली!', 'success', 'डिलीट पूर्ण');
                           }}
                           className="p-1.5 text-red-500 hover:bg-red-50 dark:hover:bg-red-900/30 rounded"
                           title="टोकन काढा"
@@ -767,7 +806,7 @@ const PaddyFarmerProfile: React.FC = () => {
         target={satbaraTarget}
         limitPerHa={resolvedFarmer.limitPerHa}
         onClose={() => setSatbaraTarget(null)}
-        onSave={savePaddyFarmerProfile}
+        onSave={handleSaveSatbara}
       />
 
       <PaddyFarmerProfileModal

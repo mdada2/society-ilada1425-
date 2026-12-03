@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { Link } from 'react-router-dom';
 import { useApp } from '../context/AppContext';
+import { useDialog } from '../context/DialogContext';
 import { format } from 'date-fns';
 import {
     ShoppingBag, Save, Copy, Share2, Trash2, Edit, Plus, Settings, X,
@@ -102,6 +103,7 @@ const PaddyPurchase = () => {
         paddyCommissionConfigs, upsertPaddyCommissionConfig,
         settings, updateSettings
     } = useApp();
+    const { showToast } = useDialog();
 
     // Settings & Calculator UI State
     const [showSettings, setShowSettings] = useState(false);
@@ -370,6 +372,7 @@ const PaddyPurchase = () => {
         updatePaddyPurchase({ ...record, customShareText: textToSave });
         setSavedTextFeedbackId(record.id);
         setTimeout(() => setSavedTextFeedbackId(null), 2000);
+        showToast('कस्टम शेअर मॅसेज सेव्ह झाला!', 'success', 'जतन झाले');
     };
 
     const handleResetEditedText = (record: PaddyPurchaseRecord) => {
@@ -379,12 +382,13 @@ const PaddyPurchase = () => {
         if (record.customShareText) {
             updatePaddyPurchase({ ...record, customShareText: '' });
         }
+        showToast('मॅसेज मूळ स्वरूपात रिसेट केला!', 'info', 'रिसेट');
     };
 
     const handleCopy = (r: PaddyPurchaseRecord) => {
         const text = getEffectiveText(r);
         navigator.clipboard.writeText(text);
-        alert("माहिती कॉपी झाली! (Copied to clipboard)");
+        showToast('माहिती क्लिपबोर्डवर कॉपी झाली!', 'success', 'कॉपी पूर्ण');
     };
 
     const handleShare = async (r: PaddyPurchaseRecord) => {
@@ -398,7 +402,7 @@ const PaddyPurchase = () => {
         } catch (error) {
             console.error('Error sharing:', error);
             navigator.clipboard.writeText(shareText);
-            alert('📋 Copied to clipboard!');
+            showToast('माहिती क्लिपबोर्डवर कॉपी झाली!', 'success', 'कॉपी पूर्ण');
         }
     };
 
@@ -504,6 +508,7 @@ const PaddyPurchase = () => {
             setCenterName(tempDefaultCenter.trim());
         }
         setIsEditingCapacities(false);
+        showToast('क्षमता व दर सेटिंग्ज सेव्ह झाल्या!', 'success', 'सेटिंग्ज सेव्ह');
     };
 
     const openMspQuickModal = () => {
@@ -531,6 +536,7 @@ const PaddyPurchase = () => {
         });
         setCalcPrice(String(nextCommon));
         setShowMspModal(false);
+        showToast(`MSP दर सेव्ह झाले (सामान्य ₹${nextCommon} / ग्रेड-A ₹${nextGradeA})`, 'success', 'MSP अपडेट');
     };
 
     // Calculate stocks excluding current editing record
@@ -668,6 +674,7 @@ const PaddyPurchase = () => {
             deletePaddyPurchase(recordToDelete);
             setShowDeleteModal(false);
             setRecordToDelete(null);
+            showToast('खरेदी नोंद काढून टाकली!', 'success', 'डिलीट पूर्ण');
         } else {
             setDeleteError("चुकीचा पिन! (Incorrect PIN)");
         }

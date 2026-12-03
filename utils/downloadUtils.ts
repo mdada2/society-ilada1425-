@@ -1,6 +1,7 @@
 import { Capacitor } from '@capacitor/core';
 import { Filesystem, Directory } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
+import { showAppToast } from './toastBus';
 
 /**
  * Downloads a blob as a file with proper Unicode filename support
@@ -37,6 +38,7 @@ export const downloadBlob = async (blob: Blob, filename: string) => {
                             dialogTitle: 'Save or Share File'
                         });
 
+                        showAppToast(`फाईल शेअर / सेव्हसाठी तयार: ${filename}`, 'success', 'एक्सपोर्ट पूर्ण');
                         resolve(result);
                     } catch (error) {
                         console.error('Error saving file:', error);
@@ -47,17 +49,23 @@ export const downloadBlob = async (blob: Blob, filename: string) => {
             });
         } catch (error) {
             console.error('Native download failed:', error);
-            alert('Export failed. Please check app permissions.');
+            showAppToast('Export अयशस्वी झाले. कृपया परवानगी (Permissions) तपासा.', 'error', 'एक्सपोर्ट त्रुटी');
         }
     } else {
-        // Web browser - use standard download
-        const url = URL.createObjectURL(blob);
-        const link = document.createElement('a');
-        link.href = url;
-        link.download = filename;
-        document.body.appendChild(link);
-        link.click();
-        document.body.removeChild(link);
-        URL.revokeObjectURL(url);
+        try {
+            // Web browser - use standard download
+            const url = URL.createObjectURL(blob);
+            const link = document.createElement('a');
+            link.href = url;
+            link.download = filename;
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+            URL.revokeObjectURL(url);
+            showAppToast(`फाईल डाउनलोड झाली: ${filename}`, 'success', 'डाउनलोड पूर्ण');
+        } catch (error) {
+            console.error('Web download failed:', error);
+            showAppToast('डाउनलोड अयशस्वी झाले.', 'error', 'डाउनलोड त्रुटी');
+        }
     }
 };

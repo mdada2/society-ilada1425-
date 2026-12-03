@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { X, AlertTriangle } from 'lucide-react';
 
 export interface ConfirmDialogOptions {
@@ -32,7 +33,7 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({ isOpen, options, o
         }
     }, [isOpen]);
 
-    if (!isOpen) return null;
+    if (!isOpen || typeof document === 'undefined') return null;
 
     const {
         title,
@@ -54,18 +55,18 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({ isOpen, options, o
         amber: 'bg-amber-600 hover:bg-amber-700 dark:bg-amber-700 dark:hover:bg-amber-800'
     };
 
-    return (
+    return createPortal(
         <div
-            className={`fixed inset-0 z-50 flex items-center justify-center p-4 transition-all duration-200 ${show ? 'opacity-100' : 'opacity-0'
+            className={`fixed inset-0 z-[210] !mt-0 overflow-y-auto flex items-center justify-center p-4 transition-all duration-200 ${show ? 'opacity-100' : 'opacity-0'
                 }`}
             onClick={onCancel}
         >
             {/* Backdrop */}
-            <div className="absolute inset-0 bg-black/50 dark:bg-black/70 backdrop-blur-sm" />
+            <div className="fixed inset-0 bg-black/55 dark:bg-black/75 backdrop-blur-sm" />
 
             {/* Dialog */}
             <div
-                className={`relative bg-white dark:bg-slate-800 rounded-2xl shadow-2xl max-w-md w-full transform transition-all duration-200 ${show ? 'scale-100 translate-y-0' : 'scale-95 translate-y-4'
+                className={`relative my-auto bg-white dark:bg-slate-800 border border-slate-200/80 dark:border-slate-700 rounded-2xl shadow-2xl max-w-md w-full transform transition-all duration-200 ${show ? 'scale-100 translate-y-0' : 'scale-95 translate-y-4'
                     }`}
                 onClick={(e) => e.stopPropagation()}
             >
@@ -99,11 +100,11 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({ isOpen, options, o
                     {/* Message */}
                     <div className="text-center mb-6">
                         {messageMr && (
-                            <p className="text-slate-700 dark:text-slate-300 mb-1">
+                            <p className="text-slate-700 dark:text-slate-300 mb-1 whitespace-pre-line">
                                 {messageMr}
                             </p>
                         )}
-                        <p className={`${messageMr ? 'text-sm' : ''} text-slate-600 dark:text-slate-400`}>
+                        <p className={`${messageMr ? 'text-sm' : ''} text-slate-600 dark:text-slate-400 whitespace-pre-line`}>
                             {message}
                         </p>
                     </div>
@@ -127,6 +128,7 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({ isOpen, options, o
                     </div>
                 </div>
             </div>
-        </div>
+        </div>,
+        document.body
     );
 };

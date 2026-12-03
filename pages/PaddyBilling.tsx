@@ -28,6 +28,7 @@ import {
   BadgeCheck
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
+import { useDialog } from '../context/DialogContext';
 import {
   Member,
   PaddyCommissionConfig,
@@ -177,6 +178,7 @@ const PaddyBilling: React.FC = () => {
   const defaultSeasonCode =
     activeSeasonObj?.code || settings.paddySettings?.currentSeason || paddySeasons[0]?.code || '25K';
   const farmerNameLang = settings.memberNameLanguage || 'mr';
+  const { showConfirm, showToast } = useDialog();
   const [searchParams, setSearchParams] = useSearchParams();
   const tableScrollRef = useRef<HTMLDivElement>(null);
 
@@ -283,6 +285,7 @@ const PaddyBilling: React.FC = () => {
       });
     }
     setEditingRates(false);
+    showToast('हंगामाचे दर व मर्यादा जतन झाल्या!', 'success', 'दर अपडेट');
   };
 
   const [showBillModal, setShowBillModal] = useState(false);
@@ -418,10 +421,11 @@ const PaddyBilling: React.FC = () => {
     const received = Math.max(0, parseNum(receivedAmount));
     const tds = Math.max(0, parseNum(tdsOrDeduction));
     if (claimed <= 0) {
-      alert('कृपया बिलाची रक्कम भरा.');
+      showToast('कृपया बिलाची रक्कम भरा.', 'warning');
       return;
     }
     const targetSeason = selectedSeason === 'ALL' ? defaultSeasonCode : selectedSeason;
+    const isEdit = Boolean(editingBillId);
     const payload: PaddySocietyBill = {
       id: editingBillId || `pbill_${Date.now()}`,
       season: targetSeason,
@@ -437,9 +441,10 @@ const PaddyBilling: React.FC = () => {
       remarks: billRemarks.trim() || undefined,
       timestamp: Date.now()
     };
-    if (editingBillId) updatePaddySocietyBill(payload);
+    if (isEdit) updatePaddySocietyBill(payload);
     else addPaddySocietyBill(payload);
     setShowBillModal(false);
+    showToast(isEdit ? 'संस्था बिल अपडेट झाले!' : 'नवीन संस्था बिल नोंद जतन झाली!', 'success', 'बिल नोंद');
   };
 
   const handleMarkBillReceived = (b: PaddySocietyBill) => {
@@ -451,6 +456,7 @@ const PaddyBilling: React.FC = () => {
       status: 'Received',
       timestamp: Date.now()
     });
+    showToast(`बिल ${b.billNumber ? `#${b.billNumber} ` : ''}ची रक्कम जमा झाली!`, 'success', 'बिल जमा');
   };
 
   const handleExportCommissionExcel = async () => {
@@ -916,19 +922,33 @@ const PaddyBilling: React.FC = () => {
       }
     }
     setFarmerEditTarget(null);
+    showToast(`शेतकरी माहिती जतन झाली (${updatedProfile.name})`, 'success', 'शेतकरी प्रोफाईल');
   };
 
-  const handleDeleteFarmerProfile = (targetToDelete: PaddyFarmerEditTarget) => {
+  const handleDeleteFarmerProfile = async (targetToDelete: PaddyFarmerEditTarget) => {
     if (targetToDelete.tokenCount > 0) {
-      alert('या शेतकऱ्याच्या नावावर टोकन नोंदी आहेत. प्रथम टोकन काढा किंवा फक्त माहिती Edit करा.');
+      showToast('या शेतकऱ्याच्या नावावर टोकन नोंदी आहेत. प्रथम टोकन काढा किंवा फक्त माहिती Edit करा.', 'warning');
       return;
     }
     if (!targetToDelete.profileId) return;
-    if (!confirm(`शेतकरी "${targetToDelete.name}" (${targetToDelete.paddyFarmerId}) यांची प्रोफाईल नोंद काढून टाकायची का?`)) {
+    const confirmed = await showConfirm({
+      title: 'Delete Farmer Profile',
+      titleMr: 'शेतकरी प्रोफाईल काढून टाका',
+      message: 'Remove this farmer profile record?',
+      messageMr: `शेतकरी "${targetToDelete.name}" (${targetToDelete.paddyFarmerId}) यांची प्रोफाईल नोंद काढून टाकायची का?`,
+      icon: '🗑️',
+      confirmText: 'Delete',
+      confirmTextMr: 'होय, काढा',
+      cancelText: 'Cancel',
+      cancelTextMr: 'रद्द करा',
+      confirmColor: 'red',
+    });
+    if (!confirmed) {
       return;
     }
     deletePaddyFarmerProfile(targetToDelete.profileId);
     setFarmerEditTarget(null);
+    showToast('शेतकरी प्रोफाईल नोंद काढून टाकली!', 'success', 'डिलीट पूर्ण');
   };
 
   const openNewTokenForFarmer = (f: (typeof farmerAggregates)[number]) => {
@@ -1016,7 +1036,8 @@ const PaddyBilling: React.FC = () => {
   };
 
   const handleSaveToken = (payload: PaddyTokenRecord, memberPatch?: PaddyTokenMemberPatch) => {
-    if (editingTokenRecord) updatePaddyToken(payload);
+    const isEdit = Boolean(editingTokenRecord);
+    if (isEdit) updatePaddyToken(payload);
     else addPaddyToken(payload);
 
     if (memberPatch) {
@@ -1030,6 +1051,7 @@ const PaddyBilling: React.FC = () => {
     setShowTokenModal(false);
     setEditingTokenRecord(null);
     setTokenPrefillFarmer(null);
+    showToast(isEdit ? 'टोकन नोंद अपडेट झाली!' : 'नवीन टोकन नोंद जतन झाली!', 'success', 'टोकन नोंद');
   };
 
   const handleMarkTokenPaid = (t: PaddyTokenRecord) => {
@@ -1040,6 +1062,7 @@ const PaddyBilling: React.FC = () => {
       paymentStatus: 'Paid',
       timestamp: Date.now()
     });
+    showToast(`टोकन #${t.tokenNumber} चे पेमेंट जमा झाले!`, 'success', 'पेमेंट जमा');
   };
 
   const handleDownloadTokenTemplate = () => {
@@ -1499,9 +1522,14 @@ const PaddyBilling: React.FC = () => {
       setImportSummary(
         `हंगाम ${targetSeason}: एकूण ${newProfiles.length} अद्वितीय शेतकरी प्रोफाईल्स (${satbaraRowCount} ७/१२ नोंदी) व ${newTokens.length} टोकन नोंदी इम्पोर्ट झाल्या (${linkedCount} ओळी सभासद लिंक, ${nonMemberCount} बिगर-सभासद | आदिवासी: ${tribalRowCount}, गैर-आदिवासी: ${nonTribalRowCount} | ${farmerIdFilledCount} सभासदांचे Farmer ID ${overwriteExistingFarmerIds ? 'अपडेट' : 'जतन'} व ${nameEnFilledCount} इंग्रजी नाव जतन).`
       );
+      showToast(
+        `इम्पोर्ट पूर्ण: ${newProfiles.length} शेतकरी व ${newTokens.length} टोकन नोंदी!`,
+        'success',
+        'Excel Import पूर्ण'
+      );
     } catch (err) {
       console.error('Import failed:', err);
-      alert('Excel फाईल वाचताना त्रुटी आली. कृपया फॉरमॅट तपासा.');
+      showToast('Excel फाईल वाचताना त्रुटी आली. कृपया फॉरमॅट तपासा.', 'error', 'Import त्रुटी');
     } finally {
       e.target.value = '';
     }
@@ -2024,7 +2052,23 @@ const PaddyBilling: React.FC = () => {
                               <Edit size={15} />
                             </button>
                             <button
-                              onClick={() => { if (confirm('हे बिल काढून टाकायचे का?')) deletePaddySocietyBill(b.id); }}
+                              onClick={async () => {
+                                const confirmed = await showConfirm({
+                                  title: 'Delete Society Bill',
+                                  titleMr: 'बिल नोंद काढून टाका',
+                                  message: 'Are you sure you want to delete this bill record?',
+                                  messageMr: `हे बिल ${b.billNumber ? `(#${b.billNumber}) ` : ''}काढून टाकायचे का?`,
+                                  icon: '🗑️',
+                                  confirmText: 'Delete',
+                                  confirmTextMr: 'होय, काढा',
+                                  cancelText: 'Cancel',
+                                  cancelTextMr: 'रद्द करा',
+                                  confirmColor: 'red',
+                                });
+                                if (!confirmed) return;
+                                deletePaddySocietyBill(b.id);
+                                showToast('संस्था बिल नोंद काढून टाकली!', 'success', 'डिलीट पूर्ण');
+                              }}
                               className="p-1.5 text-red-500 hover:bg-red-50 dark:hover:bg-red-900/30 rounded"
                               title="Delete"
                             >
@@ -2311,7 +2355,23 @@ const PaddyBilling: React.FC = () => {
                                 <Edit size={15} />
                               </button>
                               <button
-                                onClick={() => { if (confirm('ही टोकन नोंद काढायची का?')) deletePaddyToken(t.id); }}
+                                onClick={async () => {
+                                  const confirmed = await showConfirm({
+                                    title: 'Delete Token Entry',
+                                    titleMr: 'टोकन नोंद काढून टाका',
+                                    message: 'Remove this farmer token record permanently?',
+                                    messageMr: `टोकन क्र. ${t.tokenNumber} (${t.farmerName}) ही नोंद काढायची का?`,
+                                    icon: '🗑️',
+                                    confirmText: 'Delete',
+                                    confirmTextMr: 'होय, काढा',
+                                    cancelText: 'Cancel',
+                                    cancelTextMr: 'रद्द करा',
+                                    confirmColor: 'red',
+                                  });
+                                  if (!confirmed) return;
+                                  deletePaddyToken(t.id);
+                                  showToast('टोकन नोंद काढून टाकली!', 'success', 'डिलीट पूर्ण');
+                                }}
                                 className="p-1.5 text-red-500 hover:bg-red-50 dark:hover:bg-red-900/30 rounded"
                               >
                                 <Trash2 size={15} />
