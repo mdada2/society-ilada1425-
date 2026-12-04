@@ -25,6 +25,7 @@ export const askSocietyAI = async (
     paddySocietyBills?: PaddySocietyBill[];
     paddyCommissionConfigs?: PaddyCommissionConfig[];
     activeSeasonCode?: string;
+    history?: Array<{ role: 'user' | 'ai'; text: string }>;
   },
   apiKey?: string
 ) => {
@@ -210,6 +211,16 @@ export const askSocietyAI = async (
   };
 
   try {
+    // Include last few conversation turns for multi-turn follow-up understanding
+    const recentHistory = (contextData.history || [])
+      .slice(-8)
+      .filter(m => m.text && m.text.trim().length > 0)
+      .map(m => `${m.role === 'user' ? 'User' : 'Society Mitra'}: ${m.text.slice(0, 350)}`)
+      .join('\n');
+    const promptWithHistory = recentHistory
+      ? `Recent Conversation History (resolve follow-up pronouns like "त्यांचा/त्यांचे/his/her/their" from this context):\n${recentHistory}\n\nCurrent User Question:\n${query}`
+      : query;
+
     // Add timeout handling to prevent infinite loading
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), 15000); // 15 second timeout
@@ -218,7 +229,7 @@ export const askSocietyAI = async (
       const response = await ai.models.generateContent({
         // Use standard model for basic text tasks
         model: 'gemini-3-flash-preview',
-        contents: query,
+        contents: promptWithHistory,
         config: {
           systemInstruction: systemPrompt,
           temperature: 0.1,

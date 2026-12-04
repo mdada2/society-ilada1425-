@@ -19,6 +19,16 @@ export interface LocalMitraActionLink {
   path: string;
 }
 
+export interface LocalConversationEntity {
+  kind: 'paddy_farmer' | 'member';
+  name: string;
+  shortName: string;
+  season?: string;
+  paddyFarmerId?: string;
+  memberId?: string;
+  memberNo?: string;
+}
+
 export interface LocalMitraResponse {
   handled: boolean;
   text: string;
@@ -27,6 +37,7 @@ export interface LocalMitraResponse {
   themeUpdate?: 'dark' | 'light';
   badge?: string;
   summaryContext?: string;
+  focusedEntity?: LocalConversationEntity | null;
 }
 
 export interface LocalMitraContext {
@@ -288,11 +299,23 @@ function findMatchingFarmerOrMember(rawQuery: string, ctx: LocalMitraContext): L
   const links: LocalMitraActionLink[] = [];
   const parts: string[] = [];
 
+  let focusedEntity: LocalConversationEntity | null = null;
+
   if (farmerMatches.length > 0) {
     const top = farmerMatches[0];
     const displayName = getLocalizedText(lang, top.name, top.nameEn);
     const displayVillage = getLocalizedText(lang, top.village, top.villageEn);
     const pending = Math.max(0, top.gross - top.paid);
+
+    focusedEntity = {
+      kind: 'paddy_farmer',
+      name: displayName,
+      shortName: displayName.split(' ')[0] || displayName,
+      season: top.season,
+      paddyFarmerId: top.paddyFarmerId,
+      memberId: top.memberId,
+      memberNo: top.memberNo
+    };
 
     parts.push(
       `🌾 **धान शेतकरी तपशील (${top.season})**\n` +
@@ -322,6 +345,15 @@ function findMatchingFarmerOrMember(rawQuery: string, ctx: LocalMitraContext): L
   if (memberMatches.length > 0 && (farmerMatches.length === 0 || memberMatches[0].id !== farmerMatches[0].memberId)) {
     const m = memberMatches[0];
     const mName = getLocalizedText(lang, m.name, m.nameEn);
+    if (!focusedEntity) {
+      focusedEntity = {
+        kind: 'member',
+        name: mName,
+        shortName: mName.split(' ')[0] || mName,
+        memberId: m.id,
+        memberNo: m.memberNo
+      };
+    }
     parts.push(
       `👤 **संस्था सभासद #${m.memberNo}**\n` +
       `• नाव: **${mName}** | गाव: ${getLocalizedText(lang, m.village, m.villageEn) || '-'}\n` +
@@ -334,13 +366,153 @@ function findMatchingFarmerOrMember(rawQuery: string, ctx: LocalMitraContext): L
     handled: true,
     text: parts.join('\n\n'),
     links,
-    badge: 'स्थानिक शोध'
+    badge: 'स्थानिक शोध',
+    focusedEntity
+  };
+}
+
+function resolveFollowUpForEntity(
+  rawQuery: string,
+  ctx: LocalMitraContext,
+  entity: LocalConversationEntity
+): LocalMitraResponse | null {
+  const q = norm(rawQuery);
+  const looksLikeFollowUp = hasAny(q, [
+    'त्यांचा', 'त्यांची', 'त्यांचे', 'त्यांना', 'त्याच्या', 'तिचा', 'तिचे', 'तिला',
+    'यांचा', 'यांची', 'यांचे', 'यांना', 'ह्यांचा', 'ह्यांचे',
+    'मोबाईल', 'फोन', 'नंबर', '7/12', '७/१२', 'सातबारा', 'आराजी', 'गट', 'मर्यादा',
+    'टोकन', 'पेमेंट', 'बाकी', 'जमा', 'गाव', 'कर्ज', 'व्याज', 'बचत', 'शेअर्स',
+    'बँक', 'आधार', 'प्रोफाईल', 'खाते', 'id',
+    'mobile', 'phone', 'satbara', 'token', 'payment', 'village', 'loan', 'savings', 'bank', 'profile', 'their', 'his', 'her'
+  ]);
+  if (!looksLikeFollowUp) return null;
+
+  const lang = ctx.settings.memberNameLanguage || 'mr';
+  const member = entity.memberId ? ctx.members.find(m => m.id === entity.memberId) : undefined;
+  const profile =
+    entity.paddyFarmerId
+      ? ctx.paddyFarmerProfiles.find(
+          p =>
+            (!entity.season || p.season === entity.season) &&
+            norm(p.paddyFarmerId) === norm(entity.paddyFarmerId)
+        )
+      : undefined;
+  const tokens = ctx.paddyTokens.filter(
+    t =>
+      (!entity.season || t.season === entity.season) &&
+      ((entity.paddyFarmerId && norm(t.paddyFarmerId) === norm(entity.paddyFarmerId)) ||
+        (entity.memberId && t.memberId === entity.memberId))
+  );
+
+  const profilePath = entity.memberId
+    ? `/members/${entity.memberId}?sub=paddy`
+    : entity.paddyFarmerId
+    ? `/paddy-farmer/${encodeURIComponent(entity.season || ctx.activeSeasonCode)}/${encodeURIComponent(entity.paddyFarmerId)}`
+    : '/paddy-farmers';
+
+  const displayName = getLocalizedText(lang, profile?.name || member?.name || entity.name, profile?.nameEn || member?.nameEn);
+  const displayVillage = getLocalizedText(
+    lang,
+    profile?.village || member?.village || tokens[0]?.village || '',
+    profile?.villageEn || member?.villageEn
+  );
+  const mobile = profile?.mobile || member?.mobile || tokens[0]?.mobile || '';
+  const farmerId = profile?.paddyFarmerId || entity.paddyFarmerId || member?.paddyFarmerId || '-';
+  const govtId = profile?.govtFarmerId || member?.farmerId || tokens[0]?.govtFarmerId || '-';
+  const bankAcc = profile?.bankAccountNo || member?.bankAccountNo || tokens[0]?.bankAccountNo || '-';
+  const aadhar = profile?.aadhar || member?.aadhar || tokens[0]?.aadhar || '-';
+
+  // 1. Direct open profile request
+  if (hasAny(q, ['प्रोफाईल उघड', 'खाते उघड', 'open profile', 'open account', 'प्रोफाईल वर जा', 'प्रोफाईल दाखव'])) {
+    return {
+      handled: true,
+      badge: 'फॉलो-अप स्मृती',
+      text: `👤 **${displayName}** यांचे प्रोफाईल उघडत आहे...`,
+      navigateTo: profilePath,
+      focusedEntity: entity
+    };
+  }
+
+  const lines: string[] = [`📌 **${displayName}** ${entity.memberNo ? `(सभासद #${entity.memberNo})` : '(बिगर-सभासद)'}`];
+
+  // 2. Contact / Village / ID / Bank
+  if (hasAny(q, ['मोबाईल', 'फोन', 'नंबर', 'mobile', 'phone', 'contact'])) {
+    lines.push(`• मोबाईल क्र.: ${mobile ? `\`${mobile}\`` : 'नोंद नाही'}`);
+    lines.push(`• गाव: ${displayVillage || '-'}`);
+  }
+  if (hasAny(q, ['गाव', 'पत्ता', 'village'])) {
+    lines.push(`• गाव: **${displayVillage || '-'}**`);
+  }
+  if (hasAny(q, ['बँक', 'आधार', 'id', 'farmer id', 'bank', 'aadhar'])) {
+    lines.push(`• महामंडळ Farmer ID: \`${farmerId}\``);
+    lines.push(`• शासकीय ७/१२ ID: \`${govtId}\``);
+    lines.push(`• बँक खाते: \`${bankAcc}\` | आधार: \`${aadhar}\``);
+  }
+
+  // 3. 7/12 & Tokens
+  const satbaraList = profile?.satbaraList || [];
+  const tot = computeSatbaraTotals(satbaraList);
+  const cfg = ctx.paddyCommissionConfigs.find(c => c.season === (entity.season || ctx.activeSeasonCode));
+  const limitPerHa = cfg?.paddyLimitQtlPerHa ?? 40;
+  const maxQtl = limitPerHa > 0 && tot.totalPaddyAreaHa > 0 ? Number((tot.totalPaddyAreaHa * limitPerHa).toFixed(2)) : 0;
+  const soldQtl = tokens.reduce((s, t) => s + (Number(t.weightQtl) || 0), 0);
+
+  if (hasAny(q, ['7/12', '७/१२', 'सातबारा', 'आराजी', 'गट', 'मर्यादा', 'satbara', 'land', 'area'])) {
+    if (satbaraList.length > 0) {
+      lines.push(`• एकूण ७/१२ गट (${satbaraList.length}): एकूण ${formatHaRDisplay(tot.totalLandAreaHa)} Ha | **धान आराजी: ${formatHaRDisplay(tot.totalPaddyAreaHa)} Ha**`);
+      satbaraList.slice(0, 5).forEach((s, i) => {
+        lines.push(`  ${i + 1}) गट क्र. ${s.gutNo} (${s.village || displayVillage || '-'}) — ${s.paddyAreaHa.toFixed(2)} Ha`);
+      });
+      if (maxQtl > 0) {
+        lines.push(`• कमाल मर्यादा (${limitPerHa} Qtl/Ha): **${maxQtl.toFixed(2)} Qtl** | विक्री: **${soldQtl.toFixed(2)} Qtl** | शिल्लक: **${(maxQtl - soldQtl).toFixed(2)} Qtl**`);
+      }
+    } else {
+      lines.push(`• अद्याप ७/१२ गट नोंदवलेले नाहीत. प्रोफाईलमधून \`+ ७/१२ जोडा\` वापरून जोडता येतील.`);
+    }
+  }
+
+  if (hasAny(q, ['टोकन', 'पेमेंट', 'बाकी', 'जमा', 'token', 'payment', 'pending'])) {
+    const bags = tokens.reduce((s, t) => s + (Number(t.bags) || 0), 0);
+    const gross = tokens.reduce((s, t) => s + (Number(t.grossAmount) || 0), 0);
+    const paid = tokens.reduce((s, t) => s + (Number(t.paidAmount) || 0), 0);
+    const pending = Math.max(0, gross - paid);
+    lines.push(`• एकूण टोकन: **${tokens.length}** | ${bags} पोती | ${soldQtl.toFixed(2)} Qtl`);
+    lines.push(`• देय: ₹${gross.toLocaleString('en-IN')} | जमा: ₹${paid.toLocaleString('en-IN')} | **बाकी: ₹${pending.toLocaleString('en-IN')}**`);
+    tokens.slice(0, 4).forEach(t => {
+      lines.push(`  - टोकन \`${t.tokenNumber}\` (${t.purchaseDate}): ${t.weightQtl.toFixed(2)} Qtl • ${t.paymentStatus}`);
+    });
+  }
+
+  // 4. Member Loan / Savings / Shares
+  if (hasAny(q, ['कर्ज', 'व्याज', 'बचत', 'शेअर्स', 'loan', 'savings', 'share'])) {
+    if (member) {
+      lines.push(
+        `• कर्ज मुद्दल: **₹${(member.loanPrincipal || 0).toLocaleString('en-IN')}** | व्याज बाकी: ₹${(member.loanInterestDue || 0).toLocaleString('en-IN')}\n` +
+        `• बचत: ₹${(member.savingsBalance || 0).toLocaleString('en-IN')} | शेअर्स: ₹${(member.shareBalance || 0).toLocaleString('en-IN')}`
+      );
+    } else {
+      lines.push(`• हे बिगर-सभासद शेतकरी आहेत (संस्थेचे कर्ज/बचत खाते लिंक नाही).`);
+    }
+  }
+
+  if (lines.length === 1) {
+    lines.push(`• महामंडळ ID: \`${farmerId}\` | गाव: ${displayVillage || '-'}${mobile ? ` | 📞 ${mobile}` : ''}`);
+    lines.push(`• टोकन: ${tokens.length} (${soldQtl.toFixed(2)} Qtl) | ७/१२ गट: ${satbaraList.length}`);
+  }
+
+  return {
+    handled: true,
+    badge: 'फॉलो-अप स्मृती',
+    text: lines.join('\n'),
+    links: [{ label: `${entity.shortName} प्रोफाईल पहा`, path: profilePath }],
+    focusedEntity: entity
   };
 }
 
 export function resolveLocalMitraQuery(
   rawQuery: string,
-  ctx: LocalMitraContext
+  ctx: LocalMitraContext,
+  lastEntity?: LocalConversationEntity | null
 ): LocalMitraResponse {
   const q = norm(rawQuery);
   if (!q) return { handled: false, text: '' };
@@ -364,10 +536,15 @@ export function resolveLocalMitraQuery(
     };
   }
 
-  // 2. App-Level Feature Guides (new features!)
+  // 2. App-Level Feature Guides (new features — prefer follow-up entity when user asks about a remembered person!)
+  const isAskingHowToGuide = hasAny(q, ['कसा', 'कसे', 'कुठे', 'नियम', 'कोणता', 'how', 'where', 'rule', 'explain', 'माहिती दे']);
+  const isPronounRef = hasAny(q, ['त्यांचा', 'त्यांची', 'त्यांचे', 'त्यांना', 'तिचा', 'तिचे', 'तिला', 'यांचा', 'यांची', 'यांचे', 'their', 'his', 'her']);
+
   if (
     hasAny(q, ['7/12', '७/१२', 'सातबारा', 'आराजी', 'हेक्टर', 'गुंठे', 'गट क्र', 'satbara', 'ha.r', 'मर्यादा']) &&
-    !hasAny(q, ['दर किती', 'सध्याचा दर', 'limit किती'])
+    (isAskingHowToGuide || !lastEntity) &&
+    !hasAny(q, ['दर किती', 'सध्याचा दर', 'limit किती']) &&
+    !(lastEntity && isPronounRef)
   ) {
     return {
       handled: true,
@@ -585,6 +762,14 @@ export function resolveLocalMitraQuery(
   const matchedPerson = findMatchingFarmerOrMember(rawQuery, ctx);
   if (matchedPerson) {
     return matchedPerson;
+  }
+
+  // 8. Follow-up Context Memory on last remembered farmer/member (pronouns or field queries)
+  if (lastEntity && !hasAny(q, ['एकूण', 'सर्व', 'total', 'all members'])) {
+    const followUp = resolveFollowUpForEntity(rawQuery, ctx, lastEntity);
+    if (followUp) {
+      return followUp;
+    }
   }
 
   return { handled: false, text: '' };

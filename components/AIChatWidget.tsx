@@ -22,6 +22,7 @@ import {
 } from '../services/ai';
 import {
     buildPaddySummaryText,
+    LocalConversationEntity,
     LocalMitraActionLink,
     LocalMitraContext,
     resolveLocalMitraQuery
@@ -93,6 +94,15 @@ import { Member, ReportHeaders, ThemeMode } from '../types';
 
 const INITIAL_GREETING =
     'नमस्कार! मी Society Mitra आहे. सभासद, धान शेतकरी, टोकन, ७/१२, कमिशन बिले किंवा App च्या नवीन फीचर्सबद्दल विचारा (इंटरनेटशिवायही स्थानिक माहिती मिळते!).';
+
+const QUICK_PROMPT_CHIPS: Array<{ label: string; prompt: string }> = [
+    { label: '📊 धान व टोकन सारांश', prompt: 'एकूण धान व टोकन सारांश दाखव' },
+    { label: '⏳ बाकी पेमेंट यादी', prompt: 'कोणाचे धान टोकन पेमेंट बाकी आहे?' },
+    { label: '🧾 कमिशन व MSP दर', prompt: 'एकूण कमिशन, MSP दर व मर्यादा किती?' },
+    { label: '🏛️ सभासद व कर्ज आढावा', prompt: 'एकूण सभासद व कर्ज बाकी किती?' },
+    { label: '🌾 ७/१२ कसा जोडावा?', prompt: '७/१२ कसा जोडायचा?' },
+    { label: '🔐 डिलीट PIN नियम', prompt: 'डिलीट करताना Security PIN नियम काय आहे?' },
+];
 
 interface ChatMessage {
     role: 'user' | 'ai';
@@ -242,6 +252,7 @@ const AIChatWidget = () => {
     const [pendingAction, setPendingAction] = useState<{ type: string, payload: any } | null>(null);
     const [pendingDownload, setPendingDownload] = useState<any[] | null>(null);
     const [showSuggestions, setShowSuggestions] = useState(false);
+    const [focusedEntity, setFocusedEntity] = useState<LocalConversationEntity | null>(null);
 
     // Draggable Button Position
     const [btnPos, setBtnPos] = useState<{ x: number, y: number }>(() => {
@@ -362,6 +373,7 @@ const AIChatWidget = () => {
         setPendingAction(null);
         setPendingDownload(null);
         setShowSuggestions(false);
+        setFocusedEntity(null);
     };
 
     const handleImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -939,11 +951,15 @@ const AIChatWidget = () => {
             return;
         }
 
-        // 1. Check App-Level Local Smart Engine first (works offline AND online with 0 latency!)
-        const localResponse = resolveLocalMitraQuery(userText, mitraContext);
+        // 1. Check App-Level Local Smart Engine first (works offline AND online with follow-up memory!)
+        const localResponse = resolveLocalMitraQuery(userText, mitraContext, focusedEntity);
         if (localResponse.handled) {
+            if (localResponse.focusedEntity !== undefined) {
+                setFocusedEntity(localResponse.focusedEntity);
+            }
             if (localResponse.navigateTo) {
                 navigate(localResponse.navigateTo);
+                if (window.innerWidth < 768) setIsOpen(false);
                 setLastAction(`उघडले: ${localResponse.navigateTo}`);
             }
             setMessages(prev => [
@@ -998,7 +1014,8 @@ const AIChatWidget = () => {
                     dispatches,
                     paddySocietyBills,
                     paddyCommissionConfigs,
-                    activeSeasonCode
+                    activeSeasonCode,
+                    history: messages
                 },
                 settings.geminiApiKey
             );
@@ -1174,6 +1191,48 @@ const AIChatWidget = () => {
                                         <button key={cmd.cmd} onClick={() => handleCommandSelect(cmd.cmd)} className="w-full text-left px-4 py-2.5 hover:bg-blue-50 dark:hover:bg-slate-700/50 flex justify-between items-center border-b dark:border-slate-700 last:border-0 transition-colors">
                                             <span className="font-mono font-bold text-blue-600 dark:text-blue-400 text-xs">{cmd.cmd}</span>
                                             <span className="text-xs text-slate-700 dark:text-slate-300 font-medium">{cmd.label}</span>
+                                        </button>
+                                    ))}
+                                </div>
+                            </div>
+                        )}
+
+                        {!showSuggestions && !isLoading && (
+                            <div className="px-3 py-2 border-t border-white/25 dark:border-slate-700/50 bg-white/35 dark:bg-slate-900/35 backdrop-blur-md">
+                                <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 no-scrollbar">
+                                    {focusedEntity && (
+                                        <>
+                                            <button
+                                                type="button"
+                                                onClick={() => handleSend('त्यांचा मोबाईल नंबर दाखव')}
+                                                className="shrink-0 px-2.5 py-1 rounded-full text-[11px] font-bold bg-amber-100/90 hover:bg-amber-200 dark:bg-amber-900/50 dark:hover:bg-amber-900/80 text-amber-900 dark:text-amber-200 border border-amber-300/80 dark:border-amber-700 transition shadow-sm"
+                                            >
+                                                📞 {focusedEntity.shortName} मोबाईल
+                                            </button>
+                                            <button
+                                                type="button"
+                                                onClick={() => handleSend('त्यांचे ७/१२ व टोकन दाखव')}
+                                                className="shrink-0 px-2.5 py-1 rounded-full text-[11px] font-bold bg-amber-100/90 hover:bg-amber-200 dark:bg-amber-900/50 dark:hover:bg-amber-900/80 text-amber-900 dark:text-amber-200 border border-amber-300/80 dark:border-amber-700 transition shadow-sm"
+                                            >
+                                                🌾 {focusedEntity.shortName} ७/१२ व टोकन
+                                            </button>
+                                            <button
+                                                type="button"
+                                                onClick={() => handleSend('प्रोफाईल उघड')}
+                                                className="shrink-0 px-2.5 py-1 rounded-full text-[11px] font-bold bg-indigo-100/90 hover:bg-indigo-200 dark:bg-indigo-900/50 dark:hover:bg-indigo-900/80 text-indigo-800 dark:text-indigo-200 border border-indigo-300/80 dark:border-indigo-700 transition shadow-sm"
+                                            >
+                                                👤 {focusedEntity.shortName} प्रोफाईल
+                                            </button>
+                                        </>
+                                    )}
+                                    {QUICK_PROMPT_CHIPS.map((chip) => (
+                                        <button
+                                            key={chip.label}
+                                            type="button"
+                                            onClick={() => handleSend(chip.prompt)}
+                                            className="shrink-0 px-2.5 py-1 rounded-full text-[11px] font-bold bg-white/85 hover:bg-blue-50 dark:bg-slate-800/85 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200/80 dark:border-slate-600/80 transition shadow-sm"
+                                        >
+                                            {chip.label}
                                         </button>
                                     ))}
                                 </div>
