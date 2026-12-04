@@ -17,6 +17,7 @@ import PaddyPurchase from './pages/PaddyPurchase';
 import PaddyBilling from './pages/PaddyBilling';
 import PaddyFarmers from './pages/PaddyFarmers';
 import PaddyFarmerProfile from './pages/PaddyFarmerProfile';
+import CustomRegisters from './pages/CustomRegisters';
 import Dispatch from './pages/Dispatch';
 import InventoryEntry from './pages/InventoryEntry';
 import BankAudit from './pages/BankAudit';
@@ -655,6 +656,7 @@ const MainLayout = () => {
           <Route path="/paddy-farmers" element={<PaddyFarmers />} />
           <Route path="/paddy-billing" element={<PaddyBilling />} />
           <Route path="/paddy-farmer/:season/:farmerKey" element={<PaddyFarmerProfile />} />
+          <Route path="/custom-registers" element={<CustomRegisters />} />
           <Route path="/dispatch" element={<Dispatch />} />
           <Route path="/inventory-entry" element={<InventoryEntry />} />
           <Route path="/reports" element={<Reports />} />

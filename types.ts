@@ -348,6 +348,30 @@ export interface NclRecord {
   inspectorCash?: number;
 }
 
+export interface CustomRegisterColumn {
+  id: string;
+  key: string;
+  label: string;
+  type: 'text' | 'number' | 'date';
+}
+
+export interface CustomRegisterRow {
+  id: string;
+  values: Record<string, string | number>;
+  createdAt: number;
+  updatedAt?: number;
+}
+
+export interface CustomRegister {
+  id: string;
+  title: string;
+  description?: string;
+  columns: CustomRegisterColumn[];
+  rows: CustomRegisterRow[];
+  createdAt: number;
+  updatedAt: number;
+}
+
 export interface AppSettings {
   securityPin: string;
   societyName: string;
@@ -355,6 +379,7 @@ export interface AppSettings {
   financialYearEnd: string;
   memberNameLanguage?: 'mr' | 'en';
   reportHeaders: ReportHeaders;
+  columnLabelOverrides?: Record<string, string>;
   boardMembers: string[];
   chairmanId?: string;
   viceChairmanIds?: string[];

@@ -1,4 +1,5 @@
 import {
+  CustomRegister,
   DispatchRecord,
   Member,
   NclRecord,
@@ -29,6 +30,12 @@ export interface LocalConversationEntity {
   memberNo?: string;
 }
 
+export interface LocalPendingAction {
+  type: string;
+  payload: any;
+  summary: string;
+}
+
 export interface LocalMitraResponse {
   handled: boolean;
   text: string;
@@ -38,6 +45,7 @@ export interface LocalMitraResponse {
   badge?: string;
   summaryContext?: string;
   focusedEntity?: LocalConversationEntity | null;
+  pendingAction?: LocalPendingAction;
 }
 
 export interface LocalMitraContext {
@@ -54,6 +62,7 @@ export interface LocalMitraContext {
   paddyCommissionConfigs: PaddyCommissionConfig[];
   nclRecords: NclRecord[];
   societyBanks: SocietyBank[];
+  customRegisters?: CustomRegister[];
 }
 
 export const APP_FEATURE_GUIDE_SUMMARY = `
@@ -76,6 +85,9 @@ App Navigation & Feature Architecture (Latest):
    - All saves, copies, deletes, imports, and downloads show styled App Toast notifications and portal Confirm Dialogs.
 5. Quick 1-Click Farmer Access:
    - Direct access via Global Search (Ctrl+K / शोधा -> धान शेतकरी), Sidebar ('धान शेतकरी व टोकन'), Dashboard Quick Actions, and Members tab ('धान शेतकरी यादी').
+6. Custom Registers & Dynamic Column Renaming (/custom-registers):
+   - Users can create custom tables/registers (e.g. Fertilizer, Attendance, Custom Stock) with text/number/date columns, automatic totals, cloud sync, and Excel export.
+   - Core table & report headers support custom renaming via Settings.columnLabelOverrides (and via Society Mitra chat).
 `;
 
 const norm = (v?: string) =>
@@ -509,6 +521,217 @@ function resolveFollowUpForEntity(
   };
 }
 
+function parseLocalAppMutation(rawQuery: string, ctx: LocalMitraContext): LocalMitraResponse | null {
+  const raw = rawQuery.trim();
+  const q = norm(raw);
+
+  // Skip pure capability questions unless an explicit rename/create payload is given
+  if (
+    /[?]$/.test(raw) &&
+    hasAny(q, ['येईल का', 'शकतो का', 'शकते का', 'कसे करावे', 'कसा करावा', 'how can']) &&
+    !hasAny(q, ['—', '->'])
+  ) {
+    return null;
+  }
+
+  // 1. Reset custom column labels
+  if (hasAny(q, ['रकान्यांची नावे मूळ', 'रकाने रिसेट', 'reset column', 'reset headers', 'रकाना रिसेट'])) {
+    return {
+      handled: true,
+      badge: 'App बदल प्रस्ताव',
+      text: '🔄 सर्व सानुकूल बदललेली रकान्यांची नावे मूळ (Default) नावांवर आणायची का? खाली **APPROVE** वर क्लिक करा.',
+      pendingAction: {
+        type: 'RESET_COLUMN_LABELS',
+        payload: {},
+        summary: 'सर्व बदललेली रकान्यांची नावे मूळ (Default) करणे'
+      }
+    };
+  }
+
+  // 2. Rename a column label ('गांव' चे नाव 'मु.पो.' कर / rename column A to B)
+  if (
+    hasAny(q, ['रकान्याचे नाव', 'कॉलमचे नाव', 'कॉलम नाव', 'चे नाव बदलून', 'रकाना बदल', 'rename column', 'rename header']) ||
+    (/['"‘“][^'"’”]+['"’”]/.test(raw) && hasAny(q, ['ऐवजी', 'बदलून', 'नाव', '->']) && hasAny(q, ['कर', 'करा', 'ठेव', 'ठेवा', 'बदल', 'बदला', 'rename']))
+  ) {
+    let fromLabel = '';
+    let toLabel = '';
+
+    const quotedPair = raw.match(
+      /['"‘“]([^'"’”]+)['"’”]\s*(?:रकान्याचे नाव|कॉलमचे नाव|चे नाव|ऐवजी|बदलून|to|->)\s*['"‘“]([^'"’”]+)['"’”]/i
+    );
+    const arrowQuoted = raw.match(
+      /['"‘“]([^'"’”]+)['"’”].*?(?:->|ऐवजी|बदलून)\s*['"‘“]([^'"’”]+)['"’”]/i
+    );
+    const unquotedMr = raw.match(
+      /^(?:रिपोर्टमधील\s+|टेबलमधील\s+)?(.+?)\s+(?:रकान्याचे नाव|कॉलमचे नाव|चे नाव)\s+(.+?)\s+(?:कर|करा|ठेव|ठेवा|बदल|बदला)$/i
+    );
+    const unquotedEn = raw.match(/rename\s+(?:column|header)?\s*['"]?(.+?)['"]?\s+to\s+['"]?(.+?)['"]?$/i);
+
+    if (quotedPair) {
+      fromLabel = quotedPair[1].trim();
+      toLabel = quotedPair[2].trim();
+    } else if (arrowQuoted) {
+      fromLabel = arrowQuoted[1].trim();
+      toLabel = arrowQuoted[2].trim();
+    } else if (unquotedEn) {
+      fromLabel = unquotedEn[1].trim();
+      toLabel = unquotedEn[2].trim();
+    } else if (unquotedMr) {
+      fromLabel = unquotedMr[1].replace(/^['"‘“]|['"’”]$/g, '').trim();
+      toLabel = unquotedMr[2].replace(/^['"‘“]|['"’”]$/g, '').trim();
+    }
+
+    if (fromLabel && toLabel && fromLabel !== toLabel) {
+      return {
+        handled: true,
+        badge: 'रकाना बदल',
+        text: `✏️ **रकान्याचे नाव बदलण्याचा प्रस्ताव:**\n• आधीचे नाव: \`${fromLabel}\`\n• नवीन नाव: **\`${toLabel}\`**\n\nलागू करण्यासाठी खाली **APPROVE** दाबा.`,
+        pendingAction: {
+          type: 'RENAME_COLUMN_LABEL',
+          payload: { fromLabel, toLabel },
+          summary: `रकाना नाव बदल: "${fromLabel}" → "${toLabel}"`
+        }
+      };
+    }
+  }
+
+  // 3. Add column to an existing custom register
+  if (hasAny(q, ['रकाना जोड', 'कॉलम जोड', 'add column']) && !hasAny(q, ['नवीन टेबल', 'टेबल बनव', 'create table'])) {
+    const colMatch =
+      raw.match(/['"‘“]([^'"’”]+)['"’”]\s*(?:हा\s+)?(?:रकाना|कॉलम)\s*जोड/i) ||
+      raw.match(/(?:मध्ये|table)\s+(.+?)\s+(?:रकाना|कॉलम)\s*जोड/i) ||
+      raw.match(/add\s+column\s+['"]?([^'"]+?)['"]?(?:\s+to\s+['"]?(.+?)['"]?)?$/i);
+    if (colMatch) {
+      const colLabel = colMatch[1].trim();
+      const targetTable = colMatch[2]?.trim() || ctx.customRegisters?.[0]?.title;
+      return {
+        handled: true,
+        badge: 'कस्टम टेबल बदल',
+        text: `➕ **कस्टम टेबलमध्ये नवीन रकाना जोडायचा का?**\n• रकाना: **${colLabel}**${targetTable ? `\n• टेबल: **${targetTable}**` : ''}\n\nलागू करण्यासाठी खाली **APPROVE** दाबा.`,
+        pendingAction: {
+          type: 'ADD_CUSTOM_COLUMN',
+          payload: { tableTitle: targetTable, columnLabel: colLabel },
+          summary: `रकाना जोडणे: "${colLabel}"${targetTable ? ` (${targetTable})` : ''}`
+        }
+      };
+    }
+  }
+
+  // 4. Create new Custom Table / Register
+  if (
+    hasAny(q, ['नवीन टेबल', 'टेबल बनव', 'टेबल तयार', 'नोंदवही बनव', 'नोंदवही तयार', 'कस्टम टेबल', 'create table', 'new table', 'new register'])
+  ) {
+    let title = '';
+    const quotedTitle = raw.match(/['"‘“]([^'"’”]+)['"’”]/);
+    if (quotedTitle) {
+      title = quotedTitle[1].trim();
+    } else {
+      const beforeWord = raw.match(/^(?:नवीन\s+)?(.+?)\s*(?:नावाचे|नावाची)?\s*(?:नवीन\s+)?(?:टेबल|नोंदवही)/i);
+      const enTitle = raw.match(/(?:create|new)\s+(?:table|register)\s+([a-zA-Z0-9\s]+?)(?:\s+with|\s*:|\s*-|$)/i);
+      if (enTitle) title = enTitle[1].trim();
+      else if (beforeWord && beforeWord[1] && !/^(?:एक|मला|नवीन)$/i.test(beforeWord[1].trim())) {
+        title = beforeWord[1].trim();
+      }
+    }
+    if (!title) title = 'नवीन कस्टम नोंदवही';
+
+    // Extract columns after separator (—, –, -, :, ज्यामध्ये, रकाने, columns) or inside parentheses
+    let columns: string[] = [];
+    const parenMatch = raw.match(/\(([^)]+)\)/);
+    const sepMatch = raw.match(/(?:—|–|-|:|ज्यामध्ये|ज्यात|रकाने\s*:?|columns\s*:?)\s*(.+)$/i);
+    const colSource = parenMatch ? parenMatch[1] : sepMatch ? sepMatch[1] : '';
+    if (colSource) {
+      columns = colSource
+        .replace(/(?:हे\s+रकाने\s+(?:असतील|ठेव|जोड|हवेत)|असतील|बनव|करा|कर)\s*$/i, '')
+        .split(/[,|/]+|\s+आणि\s+/i)
+        .map(s => s.replace(/^['"‘“]|['"’”]$/g, '').trim())
+        .filter(s => s.length > 0 && !/^(रकाने|columns)$/i.test(s));
+    }
+    if (columns.length === 0) {
+      columns = ['दिनांक', 'तपशील / नाव', 'संख्या', 'रक्कम (₹)', 'शेरा'];
+    }
+
+    return {
+      handled: true,
+      badge: 'नवीन टेबल बिल्डर',
+      text:
+        `📋 **नवीन कस्टम टेबल तयार करायचे का?**\n` +
+        `• टेबल नाव: **${title}**\n` +
+        `• रकाने (${columns.length}): ${columns.map(c => `\`${c}\``).join(', ')}\n\n` +
+        `तयार करण्यासाठी खाली **APPROVE** वर क्लिक करा.`,
+      pendingAction: {
+        type: 'CREATE_CUSTOM_REGISTER',
+        payload: { title, columns },
+        summary: `नवीन टेबल "${title}" (${columns.join(', ')})`
+      }
+    };
+  }
+
+  // 5. Direct App Settings changes (Member Name Language, MSP, 7/12 Limit, Society Name)
+  if (hasAny(q, ['नावे english', 'इंग्रजी मध्ये दाखव', 'इंग्रजी नावे', 'english names', 'नावांची भाषा english', 'मराठी मध्ये दाखव', 'नावांची भाषा मराठी'])) {
+    const lang: 'en' | 'mr' = hasAny(q, ['english', 'इंग्रजी']) ? 'en' : 'mr';
+    return {
+      handled: true,
+      badge: 'सेटिंग बदल',
+      text: `🌐 सर्व सभासद व शेतकऱ्यांची नावे **${lang === 'en' ? 'इंग्रजी (English)' : 'मराठी'}** भाषेत दाखवायची का? खाली **APPROVE** दाबा.`,
+      pendingAction: {
+        type: 'UPDATE_APP_SETTINGS',
+        payload: { memberNameLanguage: lang },
+        summary: `नावांची भाषा: ${lang === 'en' ? 'English' : 'मराठी'}`
+      }
+    };
+  }
+
+  const mspCommonMatch = raw.match(/(?:सामान्य\s*)?msp\s*(?:दर)?\s*(?:₹|रु\.?)?\s*(\d{3,5})\s*(?:कर|करा|ठेव|ठेवा|set|update)?/i);
+  const mspGradeAMatch = raw.match(/ग्रेड[- ]?[aAअ]\s*msp\s*(?:दर)?\s*(?:₹|रु\.?)?\s*(\d{3,5})/i);
+  const limitMatch = raw.match(/(?:७\/१२|7\/12|खरेदी)\s*मर्यादा\s*(\d+(?:\.\d+)?)/i);
+  if ((mspCommonMatch || mspGradeAMatch || limitMatch) && hasAny(q, ['कर', 'करा', 'ठेव', 'ठेवा', 'बदल', 'बदला', 'set', 'update'])) {
+    const payload: Record<string, any> = {};
+    const parts: string[] = [];
+    if (mspCommonMatch && !mspGradeAMatch) {
+      payload.mspCommonPerQtl = Number(mspCommonMatch[1]);
+      parts.push(`सामान्य MSP: ₹${payload.mspCommonPerQtl}`);
+    }
+    if (mspGradeAMatch) {
+      payload.mspGradeAPerQtl = Number(mspGradeAMatch[1]);
+      parts.push(`ग्रेड-A MSP: ₹${payload.mspGradeAPerQtl}`);
+    }
+    if (limitMatch) {
+      payload.paddyLimitQtlPerHa = Number(limitMatch[1]);
+      parts.push(`७/१२ मर्यादा: ${payload.paddyLimitQtlPerHa} Qtl/Ha`);
+    }
+    if (parts.length > 0) {
+      return {
+        handled: true,
+        badge: 'हंगाम दर बदल',
+        text: `⚙️ **हंगाम ${ctx.activeSeasonCode} सेटिंग्ज बदलायच्या का?**\n• ${parts.join('\n• ')}\n\nजतन करण्यासाठी खाली **APPROVE** दाबा.`,
+        pendingAction: {
+          type: 'UPDATE_APP_SETTINGS',
+          payload,
+          summary: parts.join(' | ')
+        }
+      };
+    }
+  }
+
+  const socNameMatch = raw.match(/सोसायटीचे नाव\s+['"‘“]?(.+?)['"’”]?\s+(?:ठेव|ठेवा|करा|कर|बदल|बदला)$/i);
+  if (socNameMatch && socNameMatch[1].trim().length >= 3) {
+    const societyName = socNameMatch[1].trim();
+    return {
+      handled: true,
+      badge: 'सेटिंग बदल',
+      text: `🏛️ संस्थेचे नाव **${societyName}** असे बदलायचे का? खाली **APPROVE** दाबा.`,
+      pendingAction: {
+        type: 'UPDATE_APP_SETTINGS',
+        payload: { societyName },
+        summary: `सोसायटी नाव: "${societyName}"`
+      }
+    };
+  }
+
+  return null;
+}
+
 export function resolveLocalMitraQuery(
   rawQuery: string,
   ctx: LocalMitraContext,
@@ -517,6 +740,12 @@ export function resolveLocalMitraQuery(
   const q = norm(rawQuery);
   if (!q) return { handled: false, text: '' };
 
+  // Check local mutation actions (Create Table, Rename Column, App Settings)
+  const mutationMatch = parseLocalAppMutation(rawQuery, ctx);
+  if (mutationMatch) {
+    return mutationMatch;
+  }
+
   // 1. Help / Capabilities Guide
   if (hasAny(q, ['help', 'मदत', 'काय करू', 'कसे वापरावे', 'फीचर्स', 'features', 'नवीन अपडेट', 'काय नवीन'])) {
     return {
@@ -524,12 +753,14 @@ export function resolveLocalMitraQuery(
       badge: 'App मार्गदर्शक',
       text:
         `✨ **Society Mitra — स्थानिक (App-Level) सहाय्यक**\n\n` +
-        `इंटरनेट किंवा API Key नसतानाही तुम्ही खालील गोष्टी विचारू शकता:\n` +
-        `• **नवीन फीचर्सची माहिती:** "शेतकरी प्रोफाईल कुठे आहे?", "७/१२ कसा जोडायचा?", "बिगर-सभासद लिंक कसा करायचा?", "डिलीट PIN काय आहे?", "कमिशन बिल कुठे दिसेल?"\n` +
-        `• **लाइव्ह आकडेवारी:** "एकूण धान टोकन व पेमेंट बाकी किती?", "MSP दर व ७/१२ मर्यादा किती?", "गोदाम शिल्लक साठा किती?", "एकूण सभासद व कर्ज बाकी किती?"\n` +
-        `• **झटपट शोध व पेज उघडणे:** थेट शेतकरी/सभासदाचे नाव किंवा Farmer ID टाका (उदा. \`TAF441701...\`), किंवा "धान शेतकरी उघड" म्हणा.\n\n` +
-        `💡 **जलद शॉर्टकट:** \`/farmers\`, \`/billing\`, \`/paddysummary\`, \`/paddy\`, \`/members\`, \`/reports\``,
+        `इंटरनेट किंवा API Key नसतानाही तुम्ही खालील गोष्टी करू शकता:\n` +
+        `• **नवीन कस्टम टेबल तयार करा:** *"खत वाटप नोंद नावाचे नवीन टेबल बनव — दिनांक, नाव, पोती, रक्कम"*\n` +
+        `• **रकान्याचे नाव बदला:** *"'गांव' रकान्याचे नाव 'मु.पो.' कर"* किंवा *"रकाने रिसेट कर"*\n` +
+        `• **सेटिंग्ज बदल:** *"नावे English मध्ये दाखव"*, *"सामान्य MSP दर 2400 कर"*\n` +
+        `• **लाइव्ह आकडेवारी & शोध:** शेतकऱ्याचे नाव / Farmer ID, *"बाकी पेमेंट यादी"*, *"धान सारांश"*\n\n` +
+        `💡 **जलद शॉर्टकट:** \`/registers\`, \`/farmers\`, \`/billing\`, \`/paddysummary\`, \`/members\``,
       links: [
+        { label: 'कस्टम टेबल्स', path: '/custom-registers' },
         { label: 'धान शेतकरी व टोकन', path: '/paddy-farmers' },
         { label: 'कमिशन व बिले', path: '/paddy-billing' }
       ]
@@ -668,6 +899,14 @@ export function resolveLocalMitraQuery(
         badge: 'नेव्हिगेशन',
         text: '⚙️ **Settings** पेज उघडत आहे...',
         navigateTo: '/settings'
+      };
+    }
+    if (hasAny(q, ['कस्टम टेबल', 'कस्टम नोंदवही', 'नोंदवही', 'custom table', 'registers'])) {
+      return {
+        handled: true,
+        badge: 'नेव्हिगेशन',
+        text: '📋 **कस्टम नोंदवही व टेबल्स** पेज उघडत आहे...',
+        navigateTo: '/custom-registers'
       };
     }
   }

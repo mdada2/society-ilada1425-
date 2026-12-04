@@ -1,5 +1,6 @@
 import { GoogleGenAI, Type } from "@google/genai";
 import {
+  CustomRegister,
   DispatchRecord,
   Member,
   PaddyCommissionConfig,
@@ -24,6 +25,8 @@ export const askSocietyAI = async (
     dispatches?: DispatchRecord[];
     paddySocietyBills?: PaddySocietyBill[];
     paddyCommissionConfigs?: PaddyCommissionConfig[];
+    customRegisters?: CustomRegister[];
+    columnLabelOverrides?: Record<string, string>;
     activeSeasonCode?: string;
     history?: Array<{ role: 'user' | 'ai'; text: string }>;
   },
@@ -131,6 +134,12 @@ export const askSocietyAI = async (
     ha: p.totalPaddyAreaHa || 0
   }));
 
+  const customRegSummary = (contextData.customRegisters || []).map(r => ({
+    title: r.title,
+    columns: r.columns.map(c => c.label),
+    rowsCount: r.rows.length
+  }));
+
   const systemPrompt = `
     You are 'Society Mitra', an AI assistant for a Cooperative Society Management App (Ilada Society Manager).
     
@@ -141,6 +150,8 @@ export const askSocietyAI = async (
     - Recent Transactions: ${JSON.stringify(recentTransactions)}
     - Paddy Procurement & Token Summary: ${JSON.stringify(paddySummaryStats)}
     - Paddy Farmers (Sample up to 60): ${JSON.stringify(paddyFarmerCompact)}
+    - Existing Custom Tables (/custom-registers): ${JSON.stringify(customRegSummary)}
+    - Active Custom Column Label Overrides: ${JSON.stringify(contextData.columnLabelOverrides || {})}
     - Society Statistics Summary:
       * New members registered this Financial Year (since ${currentFYStart}): ${newMembersThisYear}
       * New members registered last Financial Year: ${newMembersLastYear}
@@ -155,21 +166,23 @@ export const askSocietyAI = async (
     3. DO NOT output large raw lists or echo the Input JSON.
     
     APP AUTOMATION & CONTROL:
-    - You are CAPABLE of changing the App Theme (Dark/Light), Navigating pages, and Logging out.
-    - You are CAPABLE of Modifying Data (Add/Update Members, Add Transactions).
-    - You are CAPABLE of changing Report Column Headers to English or Marathi.
+    - You are CAPABLE of changing App Theme, Navigating pages, Modifying Members/Transactions, Creating Custom Registers/Tables, Renaming Table Column Labels, and Updating App/MSP Settings (with admin confirmation).
     
     VALID ACTIONS SCHEMA (Use these to perform tasks):
     1. THEME Payload: { "value": "dark" } or { "value": "light" }
-    2. NAVIGATE Payload: { "value": "/paddy-farmers" } (valid routes: "/", "/members", "/paddy-farmers", "/paddy-billing", "/paddy-purchase", "/dispatch", "/transactions", "/reports", "/ncl", "/tools", "/settings")
+    2. NAVIGATE Payload: { "value": "/paddy-farmers" } (valid routes: "/", "/members", "/paddy-farmers", "/paddy-billing", "/custom-registers", "/paddy-purchase", "/dispatch", "/transactions", "/reports", "/ncl", "/tools", "/settings")
     3. LOGOUT Payload: {}
     4. UPDATE_MEMBER Payload: { "memberId": "...", "updates": { "village": "Ilada" } }
     5. ADD_MEMBER Payload: { "name": "Raju Patil", "village": "Ilada", "mobile": "99...", "gender": "Male", "memberNo": "101" }
     6. ADD_TRANSACTION Payload: { "memberId": "...", "txnType": "Credit", "accountType": "Savings", "amount": 500, "details": "..." }
-    7. CHANGE_HEADER_LANGUAGE Payload: { "language": "en" } or { "language": "mr" } (Use 'mr' for Marathi/मराठी requests)
+    7. CHANGE_HEADER_LANGUAGE Payload: { "language": "en" } or { "language": "mr" }
+    8. CREATE_CUSTOM_REGISTER Payload: { "title": "खत वाटप नोंद", "description": "...", "columns": ["दिनांक", "नाव", "पोती", "रक्कम"] }
+    9. ADD_CUSTOM_COLUMN Payload: { "tableTitle": "...", "columnLabel": "..." }
+    10. RENAME_COLUMN_LABEL Payload: { "fromLabel": "गांव", "toLabel": "मु.पो." }
+    11. RESET_COLUMN_LABELS Payload: {}
+    12. UPDATE_APP_SETTINGS Payload: { "societyName": "...", "language": "mr" | "en", "mspCommonPerQtl": 2400, "mspGradeAPerQtl": 2450, "paddyLimitQtlPerHa": 40 }
     
     Always find the correct 'memberId' from the context for updates/transactions.
-    For ADD_MEMBER, if 'memberNo' is not provided, try to guess next number or leave blank.
   `;
 
   const actionSchema = {
@@ -193,6 +206,17 @@ export const askSocietyAI = async (
           category: { type: Type.STRING },
           memberNo: { type: Type.STRING },
           aadhar: { type: Type.STRING },
+          title: { type: Type.STRING },
+          description: { type: Type.STRING },
+          columns: { type: Type.ARRAY, items: { type: Type.STRING } },
+          tableTitle: { type: Type.STRING },
+          columnLabel: { type: Type.STRING },
+          fromLabel: { type: Type.STRING },
+          toLabel: { type: Type.STRING },
+          societyName: { type: Type.STRING },
+          mspCommonPerQtl: { type: Type.NUMBER },
+          mspGradeAPerQtl: { type: Type.NUMBER },
+          paddyLimitQtlPerHa: { type: Type.NUMBER },
           updates: {
             type: Type.OBJECT,
             properties: {

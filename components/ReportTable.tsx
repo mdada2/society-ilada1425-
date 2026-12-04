@@ -2,6 +2,7 @@ import React, { useState, useRef } from 'react';
 import { Download, Share2, Search, Calendar, ChevronDown, ChevronUp, Trash2, ArrowUp } from 'lucide-react';
 import { format } from 'date-fns';
 import { downloadBlob } from '../utils/downloadUtils';
+import { resolveColumnLabel } from '../utils/columnLabels';
 import * as XLSX from 'xlsx';
 import { useApp } from '../context/AppContext';
 
@@ -53,7 +54,7 @@ function ReportTable<T extends { id?: string | number }>({
         tableContainerRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
     };
 
-    const { members } = useApp();
+    const { members, settings } = useApp();
 
     // Filter Data
     const filteredData = data.filter((item) => {
@@ -193,7 +194,7 @@ function ReportTable<T extends { id?: string | number }>({
             return val;
         };
 
-        const headers = columns.map(c => c.header);
+        const headers = columns.map(c => resolveColumnLabel(c.header, settings.columnLabelOverrides));
         const rows = data.map(item => columns.map(col => getExcelValue(item, col)));
 
         // Add total row if table has totals enabled (i.e. tfoot would render)
@@ -368,7 +369,7 @@ function ReportTable<T extends { id?: string | number }>({
                                     style={{ width: col.width }}
                                 >
                                     <div className="flex items-center gap-1">
-                                        {col.header}
+                                        {resolveColumnLabel(col.header, settings.columnLabelOverrides)}
                                         {sortConfig?.key === col.accessorKey && (
                                             sortConfig.direction === 'asc' ? <ChevronUp size={14} /> : <ChevronDown size={14} />
                                         )}

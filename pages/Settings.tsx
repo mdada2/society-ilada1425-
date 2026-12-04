@@ -104,7 +104,9 @@ const Settings = () => {
         'paddyCommissionConfigs',
         'paddySocietyBills',
         'paddyFarmerProfiles',
-        'paddyTokens'
+        'paddyTokens',
+        'nclRecords',
+        'customRegisters'
     ] as const;
 
     const applyBackupToLocalStorage = (data: Record<string, any>) => {
@@ -1035,6 +1037,58 @@ const Settings = () => {
                         </div>
                     </div>
                 </div>
+            </div>
+
+            <div className="bg-white dark:bg-slate-800 p-3 rounded-xl shadow-sm border dark:border-slate-700 mb-2">
+                <div className="flex items-center justify-between gap-2 mb-2">
+                    <h3 className="font-bold text-base text-slate-800 dark:text-white flex items-center gap-2">
+                        <Sliders size={18} className="text-indigo-500" />
+                        रकान्यांची सानुकूल नावे (Custom Column Labels)
+                    </h3>
+                    {settings.columnLabelOverrides && Object.keys(settings.columnLabelOverrides).length > 0 && (
+                        <button
+                            type="button"
+                            onClick={() => {
+                                updateSettings({ columnLabelOverrides: {} });
+                                showToast('सर्व रकान्यांची नावे मूळ (Default) केली!', 'info', 'रिसेट पूर्ण');
+                            }}
+                            className="px-2.5 py-1 rounded-lg bg-red-50 hover:bg-red-100 text-red-600 dark:bg-red-900/30 dark:text-red-300 text-xs font-bold"
+                        >
+                            सर्व रिसेट करा
+                        </button>
+                    )}
+                </div>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mb-2">
+                    Society Mitra चॅटमधून (उदा. &quot;&apos;गांव&apos; रकान्याचे नाव &apos;मु.पो.&apos; कर&quot;) बदललेले सर्व रकाने येथे दिसतात.
+                </p>
+                {settings.columnLabelOverrides && Object.keys(settings.columnLabelOverrides).length > 0 ? (
+                    <div className="flex flex-wrap gap-2">
+                        {Object.entries(settings.columnLabelOverrides).map(([orig, renamed]) => (
+                            <div
+                                key={orig}
+                                className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-indigo-50 dark:bg-indigo-900/30 border border-indigo-200 dark:border-indigo-800 text-xs"
+                            >
+                                <span className="text-slate-500 line-through">{orig}</span>
+                                <span className="font-bold text-indigo-700 dark:text-indigo-300">→ {renamed}</span>
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        const next = { ...(settings.columnLabelOverrides || {}) };
+                                        delete next[orig];
+                                        updateSettings({ columnLabelOverrides: next });
+                                        showToast(`"${orig}" मूळ नाव पुन्हा सेट केले!`, 'info');
+                                    }}
+                                    className="text-slate-400 hover:text-red-600 font-bold"
+                                    title="मूळ नाव परत आणा"
+                                >
+                                    ×
+                                </button>
+                            </div>
+                        ))}
+                    </div>
+                ) : (
+                    <p className="text-xs text-slate-400 italic">अद्याप कोणताही रकाना बदललेला नाही.</p>
+                )}
             </div>
 
             <div className="bg-white dark:bg-slate-800 p-3 rounded-xl shadow-sm border dark:border-slate-700 mb-2">

@@ -9,7 +9,7 @@ import {
   Search, X, Users, UserCheck, ArrowRight, IndianRupee, Calculator, FileText,
   ShoppingBag, Truck, Package, Landmark, Handshake, Receipt, Wrench,
   Settings, LayoutDashboard, Phone, MessageCircle, History, Trash2,
-  PlusCircle, ArrowDownLeft, Sparkles, Command, Sprout
+  PlusCircle, ArrowDownLeft, Sparkles, Command, Sprout, Table2
 } from 'lucide-react';
 
 interface GlobalSearchModalProps {
@@ -126,6 +126,14 @@ const QUICK_NAV_ITEMS: QuickNavItem[] = [
     path: '/meetings',
     keywords: 'meetings agm tharav सभा मीटिंग ठराव',
     icon: <Handshake size={18} className="text-sky-500" />
+  },
+  {
+    id: 'nav-custom-registers',
+    title: 'कस्टम नोंदवही व टेबल्स',
+    subtitle: 'नवीन सानुकूल टेबल्स, रकाने व नोंदवह्या बनवा आणि Excel काढा',
+    path: '/custom-registers',
+    keywords: 'custom register table column नोंदवही टेबल रकाना excel',
+    icon: <Table2 size={18} className="text-indigo-500" />
   },
   {
     id: 'nav-tools',

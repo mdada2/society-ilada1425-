@@ -32,6 +32,7 @@ import {
 } from '../types';
 import { useScrollRestoration } from '../utils/useScrollRestoration';
 import { buildGenericStyledSheet, saveWorkbookBlob } from '../utils/reportExcelBuilders';
+import { resolveColumnLabel } from '../utils/columnLabels';
 import {
   buildUpdatedMemberFromPatch,
   computeSatbaraTotals,
@@ -83,6 +84,7 @@ const PaddyFarmers: React.FC = () => {
   const defaultSeasonCode =
     activeSeasonObj?.code || settings.paddySettings?.currentSeason || paddySeasons[0]?.code || '25K';
   const farmerNameLang = settings.memberNameLanguage || 'mr';
+  const colLabel = (lbl: string) => resolveColumnLabel(lbl, settings.columnLabelOverrides);
   const [searchParams, setSearchParams] = useSearchParams();
   const tableScrollRef = useRef<HTMLDivElement>(null);
   const lastWrittenParamsRef = useRef<string | null>(null);
@@ -1262,16 +1264,16 @@ const PaddyFarmers: React.FC = () => {
               <table className="w-full text-sm text-left border-collapse">
                 <thead className="bg-slate-50 dark:bg-slate-900 sticky top-0 text-xs text-slate-500 uppercase">
                   <tr>
-                    <th className="px-3 py-2.5">दिनांक / टोकन क्र.</th>
-                    <th className="px-3 py-2.5">महामंडळ Farmer ID</th>
-                    <th className="px-3 py-2.5">शेतकऱ्याचे नाव / गाव</th>
-                    <th className="px-3 py-2.5">सभासद लिंक</th>
-                    <th className="px-3 py-2.5 text-right">पोती / वजन (Qtl)</th>
-                    <th className="px-3 py-2.5 text-right">एकूण देय (₹)</th>
-                    <th className="px-3 py-2.5 text-right">जमा (₹)</th>
-                    <th className="px-3 py-2.5 text-right">बाकी (₹)</th>
-                    <th className="px-3 py-2.5 text-center">स्थिती</th>
-                    <th className="px-3 py-2.5 text-right">कृती</th>
+                    <th className="px-3 py-2.5">{colLabel('दिनांक / टोकन क्र.')}</th>
+                    <th className="px-3 py-2.5">{colLabel('महामंडळ Farmer ID')}</th>
+                    <th className="px-3 py-2.5">{colLabel('शेतकऱ्याचे नाव / गाव')}</th>
+                    <th className="px-3 py-2.5">{colLabel('सभासद लिंक')}</th>
+                    <th className="px-3 py-2.5 text-right">{colLabel('पोती / वजन (Qtl)')}</th>
+                    <th className="px-3 py-2.5 text-right">{colLabel('एकूण देय (₹)')}</th>
+                    <th className="px-3 py-2.5 text-right">{colLabel('जमा (₹)')}</th>
+                    <th className="px-3 py-2.5 text-right">{colLabel('बाकी (₹)')}</th>
+                    <th className="px-3 py-2.5 text-center">{colLabel('स्थिती')}</th>
+                    <th className="px-3 py-2.5 text-right">{colLabel('कृती')}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-700">
@@ -1418,18 +1420,18 @@ const PaddyFarmers: React.FC = () => {
               <table className="w-full text-sm text-left border-collapse">
                 <thead className="bg-slate-50 dark:bg-slate-900 sticky top-0 text-xs text-slate-500 uppercase">
                   <tr>
-                    <th className="px-3 py-2.5 whitespace-nowrap">महामंडळ Farmer ID</th>
-                    <th className="px-3 py-2.5 whitespace-nowrap">शेतकऱ्याचे नाव</th>
-                    <th className="px-3 py-2.5 whitespace-nowrap">गांव</th>
-                    <th className="px-3 py-2.5 whitespace-nowrap">मोबाईल क्र.</th>
-                    <th className="px-3 py-2.5 whitespace-nowrap">सभासद प्रोफाईल</th>
-                    <th className="px-3 py-2.5 text-center whitespace-nowrap">टोकन</th>
-                    <th className="px-3 py-2.5 text-right whitespace-nowrap">एकूण पोती</th>
-                    <th className="px-3 py-2.5 text-right whitespace-nowrap">एकूण वजन (Qtl)</th>
-                    <th className="px-3 py-2.5 text-right whitespace-nowrap">एकूण देय (₹)</th>
-                    <th className="px-3 py-2.5 text-right whitespace-nowrap">जमा (₹)</th>
-                    <th className="px-3 py-2.5 text-right whitespace-nowrap">बाकी (₹)</th>
-                    <th className="px-3 py-2.5 text-right whitespace-nowrap">कृती</th>
+                    <th className="px-3 py-2.5 whitespace-nowrap">{colLabel('महामंडळ Farmer ID')}</th>
+                    <th className="px-3 py-2.5 whitespace-nowrap">{colLabel('शेतकऱ्याचे नाव')}</th>
+                    <th className="px-3 py-2.5 whitespace-nowrap">{colLabel('गांव')}</th>
+                    <th className="px-3 py-2.5 whitespace-nowrap">{colLabel('मोबाईल क्र.')}</th>
+                    <th className="px-3 py-2.5 whitespace-nowrap">{colLabel('सभासद प्रोफाईल')}</th>
+                    <th className="px-3 py-2.5 text-center whitespace-nowrap">{colLabel('टोकन')}</th>
+                    <th className="px-3 py-2.5 text-right whitespace-nowrap">{colLabel('एकूण पोती')}</th>
+                    <th className="px-3 py-2.5 text-right whitespace-nowrap">{colLabel('एकूण वजन (Qtl)')}</th>
+                    <th className="px-3 py-2.5 text-right whitespace-nowrap">{colLabel('एकूण देय (₹)')}</th>
+                    <th className="px-3 py-2.5 text-right whitespace-nowrap">{colLabel('जमा (₹)')}</th>
+                    <th className="px-3 py-2.5 text-right whitespace-nowrap">{colLabel('बाकी (₹)')}</th>
+                    <th className="px-3 py-2.5 text-right whitespace-nowrap">{colLabel('कृती')}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-700">

@@ -20,6 +20,7 @@ import { useDialog } from '../context/DialogContext';
 import { PaddyCommissionConfig, PaddySocietyBill } from '../types';
 import { useScrollRestoration } from '../utils/useScrollRestoration';
 import { buildGenericStyledSheet, saveWorkbookBlob } from '../utils/reportExcelBuilders';
+import { resolveColumnLabel } from '../utils/columnLabels';
 import { parseNumericInput as parseNum } from '../utils/paddySatbara';
 import { formatPaddyDate as fmtDate } from '../utils/paddyTokenUtils';
 
@@ -54,6 +55,7 @@ const PaddyBilling: React.FC = () => {
   const activeSeasonObj = getActiveSeason();
   const defaultSeasonCode =
     activeSeasonObj?.code || settings.paddySettings?.currentSeason || paddySeasons[0]?.code || '25K';
+  const colLabel = (lbl: string) => resolveColumnLabel(lbl, settings.columnLabelOverrides);
   const [searchParams, setSearchParams] = useSearchParams();
   const tableScrollRef = useRef<HTMLDivElement>(null);
 
@@ -710,16 +712,16 @@ const PaddyBilling: React.FC = () => {
             <table className="w-full text-sm text-left border-collapse">
               <thead className="bg-slate-50 dark:bg-slate-900 sticky top-0 text-xs text-slate-500 uppercase">
                 <tr>
-                  <th className="px-3 py-2.5">दिनांक</th>
-                  <th className="px-3 py-2.5">बिल क्र.</th>
-                  <th className="px-3 py-2.5">बिल प्रकार</th>
-                  <th className="px-3 py-2.5">पार्टी / महामंडळ / मिल</th>
-                  <th className="px-3 py-2.5 text-right">बिल रक्कम</th>
-                  <th className="px-3 py-2.5 text-right">जमा रक्कम</th>
-                  <th className="px-3 py-2.5 text-right">TDS/कपात</th>
-                  <th className="px-3 py-2.5 text-right">बाकी</th>
-                  <th className="px-3 py-2.5 text-center">स्थिती</th>
-                  <th className="px-3 py-2.5 text-right">कृती</th>
+                  <th className="px-3 py-2.5">{colLabel('दिनांक')}</th>
+                  <th className="px-3 py-2.5">{colLabel('बिल क्र.')}</th>
+                  <th className="px-3 py-2.5">{colLabel('बिल प्रकार')}</th>
+                  <th className="px-3 py-2.5">{colLabel('पार्टी / महामंडळ / मिल')}</th>
+                  <th className="px-3 py-2.5 text-right">{colLabel('बिल रक्कम')}</th>
+                  <th className="px-3 py-2.5 text-right">{colLabel('जमा रक्कम')}</th>
+                  <th className="px-3 py-2.5 text-right">{colLabel('TDS/कपात')}</th>
+                  <th className="px-3 py-2.5 text-right">{colLabel('बाकी')}</th>
+                  <th className="px-3 py-2.5 text-center">{colLabel('स्थिती')}</th>
+                  <th className="px-3 py-2.5 text-right">{colLabel('कृती')}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-700">

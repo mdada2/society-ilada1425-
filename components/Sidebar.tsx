@@ -1,7 +1,7 @@
 
 import React from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { LayoutDashboard, Users, UserCheck, IndianRupee, FileText, Settings, LogOut, X, Calculator, Handshake, Receipt, ShoppingBag, Cloud, CloudOff, AlertTriangle, RefreshCw, Loader2, Landmark, Truck, Package, Wrench, Search } from 'lucide-react';
+import { LayoutDashboard, Users, UserCheck, IndianRupee, FileText, Settings, LogOut, X, Calculator, Handshake, Receipt, ShoppingBag, Cloud, CloudOff, AlertTriangle, RefreshCw, Loader2, Landmark, Truck, Package, Wrench, Search, Table2 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 
 interface SidebarProps {
@@ -37,6 +37,7 @@ const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose, onOpenSearch }) => {
     { path: '/inventory-entry', label: 'Inventory Entry', icon: <Package size={20} /> },
     { path: '/reports', label: 'Reports', icon: <FileText size={20} /> },
     { path: '/ncl', label: 'NCL (कर्ज मर्यादा)', icon: <FileText size={20} /> },
+    { path: '/custom-registers', label: 'कस्टम नोंदवही व टेबल्स', icon: <Table2 size={20} /> },
     { path: '/loan-calculator', label: 'Loan Calculator', icon: <Calculator size={20} /> },
     { path: '/tools', label: 'Tools', icon: <Wrench size={20} /> },
     { path: '/settings', label: 'Settings', icon: <Settings size={20} /> },

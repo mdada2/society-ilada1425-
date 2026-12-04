@@ -10,6 +10,7 @@ import { calculateLoanInterest } from '../utils/loanCalculator';
 import { format } from 'date-fns';
 import { scanIDCard } from '../services/ai';
 import { downloadBlob } from '../utils/downloadUtils';
+import { resolveColumnLabel } from '../utils/columnLabels';
 import { exportMembersToExcel } from '../services/excelExport';
 import * as XLSX from 'xlsx';
 import XLSXStyle from 'xlsx-js-style';
@@ -2001,13 +2002,13 @@ const Members = () => {
             <table className="w-full text-left border-collapse">
               <thead className="sticky top-0 z-10 shadow-sm">
                 <tr>
-                  <th className="p-4 font-medium text-slate-500 dark:text-slate-300 whitespace-nowrap bg-slate-50 dark:bg-slate-700 border-b dark:border-slate-600">No.</th>
-                  <th className="p-4 font-medium text-slate-500 dark:text-slate-300 whitespace-nowrap bg-slate-50 dark:bg-slate-700 border-b dark:border-slate-600">Name</th>
-                  <th className="p-4 font-medium text-slate-500 dark:text-slate-300 whitespace-nowrap bg-slate-50 dark:bg-slate-700 border-b dark:border-slate-600">Village</th>
-                  <th className="p-4 font-medium text-slate-500 dark:text-slate-300 whitespace-nowrap bg-slate-50 dark:bg-slate-700 border-b dark:border-slate-600">Designation</th>
-                  <th className="p-4 font-medium text-slate-500 dark:text-slate-300 whitespace-nowrap bg-slate-50 dark:bg-slate-700 border-b dark:border-slate-600">Category</th>
-                  <th className="p-4 font-medium text-slate-500 dark:text-slate-300 whitespace-nowrap bg-slate-50 dark:bg-slate-700 border-b dark:border-slate-600">Farmer Type</th>
-                  <th className="p-4 font-medium text-slate-500 dark:text-slate-300 text-right whitespace-nowrap bg-slate-50 dark:bg-slate-700 border-b dark:border-slate-600">Actions</th>
+                  <th className="p-4 font-medium text-slate-500 dark:text-slate-300 whitespace-nowrap bg-slate-50 dark:bg-slate-700 border-b dark:border-slate-600">{resolveColumnLabel('No.', settings.columnLabelOverrides)}</th>
+                  <th className="p-4 font-medium text-slate-500 dark:text-slate-300 whitespace-nowrap bg-slate-50 dark:bg-slate-700 border-b dark:border-slate-600">{resolveColumnLabel('Name', settings.columnLabelOverrides)}</th>
+                  <th className="p-4 font-medium text-slate-500 dark:text-slate-300 whitespace-nowrap bg-slate-50 dark:bg-slate-700 border-b dark:border-slate-600">{resolveColumnLabel('Village', settings.columnLabelOverrides)}</th>
+                  <th className="p-4 font-medium text-slate-500 dark:text-slate-300 whitespace-nowrap bg-slate-50 dark:bg-slate-700 border-b dark:border-slate-600">{resolveColumnLabel('Designation', settings.columnLabelOverrides)}</th>
+                  <th className="p-4 font-medium text-slate-500 dark:text-slate-300 whitespace-nowrap bg-slate-50 dark:bg-slate-700 border-b dark:border-slate-600">{resolveColumnLabel('Category', settings.columnLabelOverrides)}</th>
+                  <th className="p-4 font-medium text-slate-500 dark:text-slate-300 whitespace-nowrap bg-slate-50 dark:bg-slate-700 border-b dark:border-slate-600">{resolveColumnLabel('Farmer Type', settings.columnLabelOverrides)}</th>
+                  <th className="p-4 font-medium text-slate-500 dark:text-slate-300 text-right whitespace-nowrap bg-slate-50 dark:bg-slate-700 border-b dark:border-slate-600">{resolveColumnLabel('Actions', settings.columnLabelOverrides)}</th>
                 </tr>
               </thead>
               <tbody>

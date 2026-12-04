@@ -2,6 +2,8 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { Bot, X, Send, Mic, Loader2, Sparkles, Command, MessageSquarePlus, Check, AlertTriangle, ArrowRight, UserPlus, Paperclip, FileSpreadsheet, Camera, GripHorizontal, WifiOff } from 'lucide-react';
 import { useApp } from '../context/AppContext';
+import { useDialog } from '../context/DialogContext';
+import { buildCustomColumnsFromLabels } from '../utils/columnLabels';
 import {
     askSocietyAI,
     scanTableData,
@@ -89,7 +91,7 @@ import {
 } from '../services/excelExport';
 import { useNavigate } from 'react-router-dom';
 import { format } from 'date-fns';
-import { Member, ReportHeaders, ThemeMode } from '../types';
+import { AppSettings, CustomRegister, Member, PaddyCommissionConfig, ReportHeaders, ThemeMode } from '../types';
 
 
 const INITIAL_GREETING =
@@ -98,6 +100,7 @@ const INITIAL_GREETING =
 const QUICK_PROMPT_CHIPS: Array<{ label: string; prompt: string }> = [
     { label: '📊 धान व टोकन सारांश', prompt: 'एकूण धान व टोकन सारांश दाखव' },
     { label: '⏳ बाकी पेमेंट यादी', prompt: 'कोणाचे धान टोकन पेमेंट बाकी आहे?' },
+    { label: '📋 नवीन टेबल बनवा', prompt: 'खत वाटप नोंद नावाचे नवीन टेबल बनव — दिनांक, शेतकरी नाव, खत प्रकार, पोती, रक्कम' },
     { label: '🧾 कमिशन व MSP दर', prompt: 'एकूण कमिशन, MSP दर व मर्यादा किती?' },
     { label: '🏛️ सभासद व कर्ज आढावा', prompt: 'एकूण सभासद व कर्ज बाकी किती?' },
     { label: '🌾 ७/१२ कसा जोडावा?', prompt: '७/१२ कसा जोडायचा?' },
@@ -136,6 +139,7 @@ const COMMANDS = [
     { cmd: '/members', label: 'Members List', text: 'Go to Members', action: 'NAVIGATE', payload: '/members' },
     { cmd: '/farmers', label: '🌾 धान शेतकरी व टोकन', text: 'Open Paddy Farmers', action: 'NAVIGATE', payload: '/paddy-farmers' },
     { cmd: '/billing', label: '🧾 धान कमिशन व बिले', text: 'Open Paddy Commission Bills', action: 'NAVIGATE', payload: '/paddy-billing' },
+    { cmd: '/registers', label: '📋 कस्टम नोंदवही व टेबल्स', text: 'Open Custom Registers', action: 'NAVIGATE', payload: '/custom-registers' },
     { cmd: '/paddy', label: '🛒 धान खरेदी', text: 'Open Paddy Purchase', action: 'NAVIGATE', payload: '/paddy-purchase' },
     { cmd: '/dispatch', label: '🚛 डिस्पॅच / मिल', text: 'Open Dispatch', action: 'NAVIGATE', payload: '/dispatch' },
     { cmd: '/paddysummary', label: '📊 धान व शेतकरी सारांश (Offline)', text: 'Paddy & farmer summary', action: 'AI_FUNCTION', payload: 'paddy_summary' },
@@ -218,8 +222,13 @@ const AIChatWidget = () => {
         paddySocietyBills,
         paddyCommissionConfigs,
         nclRecords,
-        societyBanks
+        societyBanks,
+        customRegisters,
+        addCustomRegister,
+        updateCustomRegister,
+        upsertPaddyCommissionConfig
     } = useApp();
+    const { showToast } = useDialog();
     const navigate = useNavigate();
 
     const activeSeasonCode =
@@ -238,7 +247,8 @@ const AIChatWidget = () => {
         paddySocietyBills,
         paddyCommissionConfigs,
         nclRecords,
-        societyBanks
+        societyBanks,
+        customRegisters
     };
 
     const [isOpen, setIsOpen] = useState(false);
@@ -249,7 +259,7 @@ const AIChatWidget = () => {
     const [isLoading, setIsLoading] = useState(false);
     const [isListening, setIsListening] = useState(false);
     const [lastAction, setLastAction] = useState<string | null>(null);
-    const [pendingAction, setPendingAction] = useState<{ type: string, payload: any } | null>(null);
+    const [pendingAction, setPendingAction] = useState<{ type: string; payload: any; summary?: string } | null>(null);
     const [pendingDownload, setPendingDownload] = useState<any[] | null>(null);
     const [showSuggestions, setShowSuggestions] = useState(false);
     const [focusedEntity, setFocusedEntity] = useState<LocalConversationEntity | null>(null);
@@ -454,6 +464,159 @@ const AIChatWidget = () => {
                 addTransaction(transaction);
                 setLastAction(`Transaction Added: ₹${payload.amount}`);
                 setMessages(prev => [...prev, { role: 'ai', text: `Done! Added transaction of ₹${payload.amount} successfully.` }]);
+            }
+            else if (type === 'CREATE_CUSTOM_REGISTER') {
+                const title = (payload?.title || 'नवीन कस्टम नोंदवही').toString().trim();
+                const rawCols: string[] = Array.isArray(payload?.columns) && payload.columns.length > 0
+                    ? payload.columns.map((c: any) => String(c).trim()).filter(Boolean)
+                    : ['दिनांक', 'तपशील / नाव', 'संख्या', 'रक्कम (₹)', 'शेरा'];
+                const newReg: CustomRegister = {
+                    id: `creg_${Date.now()}`,
+                    title,
+                    description: payload?.description ? String(payload.description).trim() : undefined,
+                    columns: buildCustomColumnsFromLabels(rawCols),
+                    rows: [],
+                    createdAt: Date.now(),
+                    updatedAt: Date.now()
+                };
+                addCustomRegister(newReg);
+                setLastAction(`नवीन टेबल तयार: ${title}`);
+                showToast(`नवीन टेबल "${title}" तयार झाले!`, 'success', 'टेबल तयार');
+                navigate(`/custom-registers?id=${newReg.id}`);
+                if (window.innerWidth < 768) setIsOpen(false);
+                setMessages(prev => [
+                    ...prev,
+                    {
+                        role: 'ai',
+                        badge: 'App बदल पूर्ण',
+                        text: `✅ नवीन कस्टम टेबल **${title}** (${newReg.columns.length} रकाने) तयार करून जतन केले आहे!`,
+                        links: [{ label: `📋 "${title}" टेबल उघडा`, path: `/custom-registers?id=${newReg.id}` }]
+                    }
+                ]);
+            }
+            else if (type === 'ADD_CUSTOM_COLUMN') {
+                const colLabel = (payload?.columnLabel || '').toString().trim();
+                const targetTitle = (payload?.tableTitle || '').toString().trim().toLowerCase();
+                const target = (targetTitle
+                    ? customRegisters.find(r => r.title.toLowerCase() === targetTitle || r.title.toLowerCase().includes(targetTitle))
+                    : customRegisters[0]) || customRegisters[0];
+                if (!colLabel) {
+                    setMessages(prev => [...prev, { role: 'ai', text: '⚠️ नवीन रकान्याचे नाव स्पष्ट नाही.' }]);
+                } else if (!target) {
+                    setMessages(prev => [
+                        ...prev,
+                        {
+                            role: 'ai',
+                            text: '⚠️ सध्या कोणतेही कस्टम टेबल उपलब्ध नाही. प्रथम नवीन टेबल तयार करा.',
+                            links: [{ label: '📋 कस्टम नोंदवही उघडा', path: '/custom-registers' }]
+                        }
+                    ]);
+                } else {
+                    const [newCol] = buildCustomColumnsFromLabels([colLabel]);
+                    newCol.key = `c_${Date.now().toString(36)}_${target.columns.length + 1}`;
+                    updateCustomRegister({
+                        ...target,
+                        columns: [...target.columns, newCol],
+                        updatedAt: Date.now()
+                    });
+                    setLastAction(`रकाना जोडला: ${colLabel}`);
+                    showToast(`"${target.title}" मध्ये "${colLabel}" रकाना जोडला!`, 'success', 'रकाना जोडला');
+                    setMessages(prev => [
+                        ...prev,
+                        {
+                            role: 'ai',
+                            badge: 'App बदल पूर्ण',
+                            text: `✅ **${target.title}** टेबलमध्ये नवीन रकाना **${colLabel}** जोडला आहे!`,
+                            links: [{ label: `📋 ${target.title} पहा`, path: `/custom-registers?id=${target.id}` }]
+                        }
+                    ]);
+                }
+            }
+            else if (type === 'RENAME_COLUMN_LABEL') {
+                const fromLabel = (payload?.fromLabel || '').toString().trim();
+                const toLabel = (payload?.toLabel || '').toString().trim();
+                if (!fromLabel || !toLabel) {
+                    setMessages(prev => [...prev, { role: 'ai', text: '⚠️ आधीचे किंवा नवीन रकान्याचे नाव अपूर्ण आहे.' }]);
+                } else {
+                    const nextOverrides = { ...(settings.columnLabelOverrides || {}), [fromLabel]: toLabel };
+                    updateSettings({ columnLabelOverrides: nextOverrides });
+                    setLastAction(`रकाना बदल: ${fromLabel} → ${toLabel}`);
+                    showToast(`रकान्याचे नाव "${fromLabel}" → "${toLabel}" बदलले!`, 'success', 'रकाना अपडेट');
+                    setMessages(prev => [
+                        ...prev,
+                        {
+                            role: 'ai',
+                            badge: 'App बदल पूर्ण',
+                            text: `✅ App मधील संबंधित टेबल्स व Excel रिपोर्टमध्ये **${fromLabel}** या रकान्याचे नाव बदलून **${toLabel}** केले आहे!`,
+                            links: [{ label: '⚙️ Settings मध्ये पहा', path: '/settings' }]
+                        }
+                    ]);
+                }
+            }
+            else if (type === 'RESET_COLUMN_LABELS') {
+                updateSettings({ columnLabelOverrides: {} });
+                setLastAction('रकान्यांची नावे रिसेट केली');
+                showToast('सर्व सानुकूल रकान्यांची नावे मूळ नावांवर आणली!', 'success', 'रकाने रिसेट');
+                setMessages(prev => [
+                    ...prev,
+                    {
+                        role: 'ai',
+                        badge: 'App बदल पूर्ण',
+                        text: '✅ सर्व बदललेली रकान्यांची नावे मूळ (Default) नावांवर आणली आहेत.'
+                    }
+                ]);
+            }
+            else if (type === 'UPDATE_APP_SETTINGS') {
+                const settingPatch: Partial<AppSettings> = {};
+                const updatedParts: string[] = [];
+                if (payload?.societyName) {
+                    settingPatch.societyName = String(payload.societyName).trim();
+                    updatedParts.push(`सोसायटी नाव: ${settingPatch.societyName}`);
+                }
+                const nextLang = payload?.memberNameLanguage || payload?.language;
+                if (nextLang === 'mr' || nextLang === 'en') {
+                    settingPatch.memberNameLanguage = nextLang;
+                    updatedParts.push(`नावांची भाषा: ${nextLang === 'en' ? 'English' : 'मराठी'}`);
+                }
+                if (Object.keys(settingPatch).length > 0) {
+                    updateSettings(settingPatch);
+                }
+                if (
+                    payload?.mspCommonPerQtl !== undefined ||
+                    payload?.mspGradeAPerQtl !== undefined ||
+                    payload?.paddyLimitQtlPerHa !== undefined
+                ) {
+                    const seasonKey = activeSeasonCode || settings.paddySettings?.currentSeason || '25K';
+                    const existingCfg = paddyCommissionConfigs.find(c => c.season === seasonKey);
+                    const nextCfg: PaddyCommissionConfig = {
+                        season: seasonKey,
+                        mspCommonPerQtl: payload.mspCommonPerQtl !== undefined ? Number(payload.mspCommonPerQtl) : (existingCfg?.mspCommonPerQtl ?? 2300),
+                        mspGradeAPerQtl: payload.mspGradeAPerQtl !== undefined ? Number(payload.mspGradeAPerQtl) : (existingCfg?.mspGradeAPerQtl ?? 2320),
+                        paddyLimitQtlPerHa: payload.paddyLimitQtlPerHa !== undefined ? Number(payload.paddyLimitQtlPerHa) : (existingCfg?.paddyLimitQtlPerHa ?? 40),
+                        commissionPerQtl: existingCfg?.commissionPerQtl ?? 31,
+                        hamaliMode: existingCfg?.hamaliMode ?? 'per_bag',
+                        hamaliRate: existingCfg?.hamaliRate ?? 0,
+                        transportPerQtl: existingCfg?.transportPerQtl ?? 0,
+                        godownRentPerQtl: existingCfg?.godownRentPerQtl,
+                        otherPerQtl: existingCfg?.otherPerQtl,
+                        updatedAt: Date.now()
+                    };
+                    upsertPaddyCommissionConfig(nextCfg);
+                    if (payload.mspCommonPerQtl !== undefined) updatedParts.push(`सामान्य MSP: ₹${nextCfg.mspCommonPerQtl}`);
+                    if (payload.mspGradeAPerQtl !== undefined) updatedParts.push(`ग्रेड-A MSP: ₹${nextCfg.mspGradeAPerQtl}`);
+                    if (payload.paddyLimitQtlPerHa !== undefined) updatedParts.push(`७/१२ मर्यादा: ${nextCfg.paddyLimitQtlPerHa} Qtl/Ha`);
+                }
+                const summaryMsg = updatedParts.length > 0 ? updatedParts.join(', ') : 'App सेटिंग्ज';
+                setLastAction(`सेटिंग्ज बदल: ${summaryMsg}`);
+                showToast(`अपडेट जतन केले: ${summaryMsg}`, 'success', 'सेटिंग्ज जतन');
+                setMessages(prev => [
+                    ...prev,
+                    {
+                        role: 'ai',
+                        badge: 'App बदल पूर्ण',
+                        text: `✅ सेटिंग्ज यशस्वीरित्या बदलल्या: **${summaryMsg}**`
+                    }
+                ]);
             }
         } catch (e) { alert("Failed to execute action."); }
         setPendingAction(null);
@@ -957,6 +1120,11 @@ const AIChatWidget = () => {
             if (localResponse.focusedEntity !== undefined) {
                 setFocusedEntity(localResponse.focusedEntity);
             }
+            if (localResponse.pendingAction) {
+                setPendingAction(localResponse.pendingAction);
+            } else {
+                setPendingAction(null);
+            }
             if (localResponse.navigateTo) {
                 navigate(localResponse.navigateTo);
                 if (window.innerWidth < 768) setIsOpen(false);
@@ -990,10 +1158,12 @@ const AIChatWidget = () => {
                         `• "एकूण धान टोकन व पेमेंट बाकी किती?"\n` +
                         `• "कोणाचे पेमेंट बाकी आहे?" किंवा शेतकऱ्याचे नाव / Farmer ID\n` +
                         `• "७/१२ कसा जोडायचा?" / "शेतकरी प्रोफाईल कुठे आहे?"\n` +
-                        `• "डिलीट Security PIN काय आहे?" / "कमिशन बिल कुठे दिसेल?"`,
+                        `• "डिलीट Security PIN काय आहे?" / "कमिशन बिल कुठे दिसेल?"\n` +
+                        `• "खत नोंद नावाचे नवीन टेबल बनव — दिनांक, नाव, पोती, रक्कम" / "'गांव' रकान्याचे नाव 'मु.पो.' कर"`,
                     links: [
                         { label: 'धान शेतकरी व टोकन', path: '/paddy-farmers' },
                         { label: 'कमिशन व बिले', path: '/paddy-billing' },
+                        { label: 'कस्टम नोंदवही व टेबल्स', path: '/custom-registers' },
                         { label: 'सभासद यादी', path: '/members' }
                     ]
                 }
@@ -1015,6 +1185,8 @@ const AIChatWidget = () => {
                     paddySocietyBills,
                     paddyCommissionConfigs,
                     activeSeasonCode,
+                    customRegisters,
+                    columnLabelOverrides: settings.columnLabelOverrides,
                     history: messages
                 },
                 settings.geminiApiKey
@@ -1043,7 +1215,18 @@ const AIChatWidget = () => {
                         }
                     }, 500);
                 }
-                else if (['UPDATE_MEMBER', 'ADD_TRANSACTION', 'ADD_MEMBER'].includes(type)) { setPendingAction({ type, payload }); }
+                else if ([
+                    'UPDATE_MEMBER',
+                    'ADD_TRANSACTION',
+                    'ADD_MEMBER',
+                    'CREATE_CUSTOM_REGISTER',
+                    'ADD_CUSTOM_COLUMN',
+                    'RENAME_COLUMN_LABEL',
+                    'RESET_COLUMN_LABELS',
+                    'UPDATE_APP_SETTINGS'
+                ].includes(type)) {
+                    setPendingAction({ type, payload });
+                }
             }
         } catch (e: any) {
             console.error("Chat Error:", e);
@@ -1170,7 +1353,13 @@ const AIChatWidget = () => {
                             {pendingAction && !isLoading && (
                                 <div className="bg-amber-50/80 dark:bg-amber-900/40 border border-amber-200/60 dark:border-amber-700/60 p-4 rounded-xl animate-fade-in backdrop-blur-md">
                                     <div className="flex items-center gap-2 text-amber-700 dark:text-amber-400 font-bold text-sm mb-1"><AlertTriangle size={16} /> Admin Confirmation</div>
-                                    <p className="text-[10px] text-slate-500 mb-3 italic">Shall I proceed with the requested data update?</p>
+                                    {pendingAction.summary ? (
+                                        <p className="text-xs font-bold text-slate-800 dark:text-slate-100 mb-3 bg-white/70 dark:bg-slate-800/70 px-2.5 py-1.5 rounded-lg border border-amber-200/60 dark:border-amber-700/50">
+                                            {pendingAction.summary}
+                                        </p>
+                                    ) : (
+                                        <p className="text-[10px] text-slate-500 mb-3 italic">Shall I proceed with the requested data update?</p>
+                                    )}
                                     <div className="flex gap-2">
                                         <button onClick={executePendingAction} className="flex-1 bg-green-600 hover:bg-green-700 text-white py-2 rounded-lg text-xs font-black shadow-sm transition"><Check size={14} className="inline mr-1" /> APPROVE</button>
                                         <button onClick={cancelPendingAction} className="flex-1 bg-slate-200/80 text-slate-700 py-2 rounded-lg text-xs font-black transition"><X size={14} className="inline mr-1" /> REJECT</button>
