@@ -86,7 +86,9 @@ App Navigation & Feature Architecture (Latest):
 5. Quick 1-Click Farmer Access:
    - Direct access via Global Search (Ctrl+K / शोधा -> धान शेतकरी), Sidebar ('धान शेतकरी व टोकन'), Dashboard Quick Actions, and Members tab ('धान शेतकरी यादी').
 6. Custom Registers & Dynamic Column Renaming (/custom-registers):
-   - Users can create custom tables/registers (e.g. Fertilizer, Attendance, Custom Stock) with text/number/date columns, automatic totals, cloud sync, and Excel export.
+   - Users can create custom tables/registers (e.g. Fertilizer, Attendance, Custom Stock) with text/number/date AND automatic Formula (गणना / सूत्र) columns!
+   - Supported Formula operations: Multiplication (A × B or A × constant), Division (A ÷ B or A ÷ constant), Percentage amount (A * B%), Percentage ratio ((A ÷ B) × 100%), Share of Column Total ((A ÷ Sum) × 100%), Addition (A + B), and Subtraction (A - B).
+   - Footer automatically computes BOTH Total (एकूण) and Average (सरासरी), with full Firestore cloud sync and Excel export.
    - Core table & report headers support custom renaming via Settings.columnLabelOverrides (and via Society Mitra chat).
 `;
 
@@ -848,6 +850,27 @@ export function resolveLocalMitraQuery(
         { label: 'धान कमिशन व बिले', path: '/paddy-billing' },
         { label: 'धान शेतकरी व टोकन', path: '/paddy-farmers' }
       ]
+    };
+  }
+
+  if (
+    hasAny(q, ['गुणाकार', 'भागाकार', 'भागांकर', 'टक्केवारी', 'वजाबाकी', 'सरासरी', 'formula', 'सूत्र', 'calculate']) &&
+    hasAny(q, ['कस्टम', 'टेबल', 'नोंदवही', 'रकाना', 'कॉलम', 'table', 'register', 'बेरीज'])
+  ) {
+    return {
+      handled: true,
+      badge: 'कस्टम गणना मार्गदर्शक',
+      text:
+        `🧮 **कस्टम टेबल्समध्ये गुणाकार, भागाकार, टक्केवारी व वजाबाकी कशी करावी:**\n\n` +
+        `१. **कस्टम नोंदवही व टेबल्स** पेजवर तुमचे टेबल उघडून **\`रकाने सुधारा\`** बटणावर क्लिक करा.\n` +
+        `२. ज्या रकान्यात उत्तर हवे आहे त्याचा प्रकार **\`गणना / सूत्र (Formula)\`** निवडा (किंवा नवीन सूत्र रकाना \`+ जोडा\`).\n` +
+        `३. खालीलपैकी हवी ती क्रिया निवडा:\n` +
+        `• **गुणाकार (A × B):** उदा. \`पोती × दर\` किंवा \`रकाना × ठराविक संख्या\`\n` +
+        `• **भागाकार (A ÷ B):** उदा. \`रक्कम ÷ पोती\`\n` +
+        `• **टक्केवारी रक्कम (A चे B %):** उदा. \`रक्कम चे 18%\`\n` +
+        `• **टक्केवारी प्रमाण ((A ÷ B) × 100%)** व **एकूणमधील वाटा (%)**\n` +
+        `• **बेरीज (+)**, **वजाबाकी (-)** आणि टेबलच्या तळाशी आपोआप **एकूण + सरासरी**!`,
+      links: [{ label: '📋 कस्टम नोंदवही व टेबल्स उघडा', path: '/custom-registers' }]
     };
   }
 

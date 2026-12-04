@@ -348,11 +348,30 @@ export interface NclRecord {
   inspectorCash?: number;
 }
 
+export type CustomFormulaOp =
+  | 'multiply'
+  | 'divide'
+  | 'add'
+  | 'subtract'
+  | 'percent_of'
+  | 'percent_share'
+  | 'share_of_total';
+
+export interface CustomColumnFormula {
+  op: CustomFormulaOp;
+  colAKey: string;
+  colBKey?: string;
+  constantB?: number;
+}
+
 export interface CustomRegisterColumn {
   id: string;
   key: string;
   label: string;
-  type: 'text' | 'number' | 'date';
+  type: 'text' | 'number' | 'date' | 'formula';
+  formula?: CustomColumnFormula;
+  decimals?: number;
+  suffix?: string;
 }
 
 export interface CustomRegisterRow {

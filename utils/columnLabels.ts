@@ -1,4 +1,4 @@
-import { CustomRegisterColumn } from '../types';
+import { CustomRegisterColumn, CustomRegisterRow } from '../types';
 
 /**
  * Resolves a table column's display header using Settings.columnLabelOverrides.
@@ -26,7 +26,7 @@ export const inferCustomColumnType = (label: string): CustomRegisterColumn['type
   const s = label.trim().toLowerCase();
   if (/(दिनांक|तारीख|मुदत|date|dob)/i.test(s)) return 'date';
   if (
-    /(रक्कम|पैसे|रुपये|पोती|पोते|वजन|क्विंटल|दर|संख्या|नग|किंमत|एकर|हेक्टर|आराजी|एकूण|जमा|बाकी|amount|qty|quantity|bags|weight|qtl|price|rate|total|count|area|rs|₹)/i.test(
+    /(रक्कम|पैसे|रुपये|पोती|पोते|वजन|क्विंटल|दर|संख्या|नग|किंमत|एकर|हेक्टर|आराजी|एकूण|जमा|बाकी|टक्के|टक्केवारी|कमिशन|व्याज|सरासरी|%|amount|qty|quantity|bags|weight|qtl|price|rate|total|count|area|percent|pct|avg|rs|₹)/i.test(
       s
     )
   ) {
@@ -58,4 +58,159 @@ export const buildCustomColumnsFromLabels = (labels: string[]): CustomRegisterCo
         type: inferCustomColumnType(label)
       };
     });
+};
+
+export const isCalculableColumn = (col: CustomRegisterColumn): boolean =>
+  col.type === 'number' || col.type === 'formula';
+
+export const isPercentFormulaCol = (col: CustomRegisterColumn): boolean =>
+  col.type === 'formula' &&
+  (col.formula?.op === 'percent_share' || col.formula?.op === 'share_of_total' || col.suffix === '%');
+
+const roundSmart = (val: number, decimals = 2): number => {
+  if (!Number.isFinite(val)) return 0;
+  const factor = Math.pow(10, Math.max(0, Math.min(4, decimals)));
+  return Math.round(val * factor) / factor;
+};
+
+/**
+ * Computes all formula columns for a single row (supports chained formulas safely).
+ */
+export const evaluateCustomRowValues = (
+  columns: CustomRegisterColumn[],
+  rawValues: Record<string, string | number>,
+  columnSumsForShare?: Record<string, number>
+): Record<string, string | number> => {
+  const out: Record<string, string | number> = { ...rawValues };
+  columns.forEach(c => {
+    if (c.type === 'number') {
+      const n = Number(rawValues[c.key]);
+      out[c.key] = Number.isFinite(n) ? n : 0;
+    }
+  });
+
+  const formulaCols = columns.filter(c => c.type === 'formula' && c.formula?.colAKey);
+  // Up to N passes resolves chained formulas without infinite recursion.
+  for (let pass = 0; pass < Math.max(1, formulaCols.length); pass++) {
+    formulaCols.forEach(c => {
+      const f = c.formula!;
+      const a = Number(out[f.colAKey]) || 0;
+      const b = f.colBKey ? Number(out[f.colBKey]) || 0 : Number(f.constantB) || 0;
+      let val = 0;
+      switch (f.op) {
+        case 'multiply':
+          val = a * b;
+          break;
+        case 'divide':
+          val = b !== 0 ? a / b : 0;
+          break;
+        case 'add':
+          val = a + b;
+          break;
+        case 'subtract':
+          val = a - b;
+          break;
+        case 'percent_of':
+          val = (a * b) / 100;
+          break;
+        case 'percent_share':
+          val = b !== 0 ? (a / b) * 100 : 0;
+          break;
+        case 'share_of_total': {
+          const total = columnSumsForShare?.[f.colAKey] || 0;
+          val = total !== 0 ? (a / total) * 100 : 0;
+          break;
+        }
+      }
+      out[c.key] = roundSmart(val, c.decimals ?? 2);
+    });
+  }
+  return out;
+};
+
+/**
+ * Evaluates all rows (two-pass for share_of_total) plus column totals and averages.
+ */
+export const computeCustomRegisterTable = (
+  columns: CustomRegisterColumn[],
+  rows: CustomRegisterRow[]
+): {
+  evaluatedRows: Array<{ row: CustomRegisterRow; values: Record<string, string | number> }>;
+  totals: Record<string, number>;
+  averages: Record<string, number>;
+} => {
+  const firstPass = rows.map(row => ({
+    row,
+    values: evaluateCustomRowValues(columns, row.values)
+  }));
+
+  const preSums: Record<string, number> = {};
+  columns.forEach(c => {
+    if (c.type === 'number' || (c.type === 'formula' && c.formula?.op !== 'share_of_total')) {
+      preSums[c.key] = firstPass.reduce((s, item) => s + (Number(item.values[c.key]) || 0), 0);
+    }
+  });
+
+  const needsSecondPass = columns.some(
+    c => c.type === 'formula' && c.formula?.op === 'share_of_total'
+  );
+  const evaluatedRows = needsSecondPass
+    ? rows.map(row => ({
+        row,
+        values: evaluateCustomRowValues(columns, row.values, preSums)
+      }))
+    : firstPass;
+
+  const totals: Record<string, number> = {};
+  const averages: Record<string, number> = {};
+  const count = evaluatedRows.length;
+
+  columns.forEach(c => {
+    if (!isCalculableColumn(c)) return;
+    const rawSum = evaluatedRows.reduce((s, item) => s + (Number(item.values[c.key]) || 0), 0);
+    if (c.type === 'formula' && c.formula?.op === 'percent_share') {
+      const f = c.formula;
+      const sumA = preSums[f.colAKey] ?? 0;
+      const sumB = f.colBKey ? preSums[f.colBKey] ?? 0 : (Number(f.constantB) || 0) * Math.max(1, count);
+      totals[c.key] = sumB !== 0 ? roundSmart((sumA / sumB) * 100, c.decimals ?? 2) : 0;
+      averages[c.key] = count > 0 ? roundSmart(rawSum / count, c.decimals ?? 2) : 0;
+    } else if (c.type === 'formula' && c.formula?.op === 'share_of_total') {
+      const baseSum = preSums[c.formula.colAKey] ?? 0;
+      totals[c.key] = baseSum !== 0 ? 100 : 0;
+      averages[c.key] = count > 0 && baseSum !== 0 ? roundSmart(100 / count, c.decimals ?? 2) : 0;
+    } else {
+      totals[c.key] = roundSmart(rawSum, c.decimals ?? 2);
+      averages[c.key] = count > 0 ? roundSmart(rawSum / count, 2) : 0;
+    }
+  });
+
+  return { evaluatedRows, totals, averages };
+};
+
+export const formatFormulaDescription = (
+  col: CustomRegisterColumn,
+  columns: CustomRegisterColumn[]
+): string => {
+  if (col.type !== 'formula' || !col.formula) return '';
+  const f = col.formula;
+  const colA = columns.find(c => c.key === f.colAKey)?.label || 'A';
+  const colB = f.colBKey ? columns.find(c => c.key === f.colBKey)?.label || 'B' : String(f.constantB ?? 0);
+  switch (f.op) {
+    case 'multiply':
+      return `${colA} × ${colB}`;
+    case 'divide':
+      return `${colA} ÷ ${colB}`;
+    case 'add':
+      return `${colA} + ${colB}`;
+    case 'subtract':
+      return `${colA} - ${colB}`;
+    case 'percent_of':
+      return `${colA} चे ${colB}%`;
+    case 'percent_share':
+      return `(${colA} ÷ ${colB}) × 100%`;
+    case 'share_of_total':
+      return `(${colA} ÷ कॉलम एकूण) × 100%`;
+    default:
+      return '';
+  }
 };
