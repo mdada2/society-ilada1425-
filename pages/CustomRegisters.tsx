@@ -32,19 +32,20 @@ import {
   computeCustomRegisterTable,
   evaluateCustomRowValues,
   formatFormulaDescription,
+  getColumnLetter,
   inferCustomColumnType,
   isCalculableColumn,
   isPercentFormulaCol
 } from '../utils/columnLabels';
 
 const FORMULA_OP_OPTIONS: Array<{ op: CustomFormulaOp; label: string; hint: string }> = [
-  { op: 'multiply', label: '✖️ गुणाकार (A × B)', hint: 'उदा. पोती × दर = रक्कम' },
-  { op: 'divide', label: '➗ भागाकार (A ÷ B)', hint: 'उदा. एकूण रक्कम ÷ पोती = दर' },
-  { op: 'percent_of', label: '💯 टक्केवारी रक्कम (A चे B %)', hint: 'उदा. रक्कम चे १८ % (GST / कमिशन)' },
-  { op: 'percent_share', label: '📊 दोन रकान्यांचे % प्रमाण ((A ÷ B) × 100%)', hint: 'उदा. (जमा ÷ एकूण) × १००%' },
-  { op: 'share_of_total', label: '📈 एकूणमधील वाटा % ((A ÷ कॉलम बेरीज) × 100%)', hint: 'उदा. प्रत्येक नोंदीचा एकूणमधील % हिस्सा' },
-  { op: 'add', label: '➕ बेरीज (A + B)', hint: 'उदा. मुद्दल + व्याज' },
-  { op: 'subtract', label: '➖ वजाबाकी (A - B)', hint: 'उदा. एकूण - जमा = बाकी' }
+  { op: 'multiply', label: '✖️ गुणाकार (१ला × २रा)', hint: 'उदा. पोती × दर = रक्कम' },
+  { op: 'divide', label: '➗ भागाकार (१ला ÷ २रा)', hint: 'उदा. एकूण रक्कम ÷ पोती = दर' },
+  { op: 'percent_of', label: '💯 टक्केवारी रक्कम (१ल्याचे २ऱ्या इतके %)', hint: 'उदा. रक्कम चे १८ % (GST / कमिशन)' },
+  { op: 'percent_share', label: '📊 दोन रकान्यांचे % प्रमाण ((१ला ÷ २रा) × 100%)', hint: 'उदा. (जमा ÷ एकूण) × १००%' },
+  { op: 'share_of_total', label: '📈 एकूणमधील वाटा % ((१ला ÷ कॉलम बेरीज) × 100%)', hint: 'उदा. प्रत्येक नोंदीचा एकूणमधील % हिस्सा' },
+  { op: 'add', label: '➕ बेरीज (१ला + २रा)', hint: 'उदा. मुद्दल + व्याज' },
+  { op: 'subtract', label: '➖ वजाबाकी (१ला - २रा)', hint: 'उदा. एकूण - जमा = बाकी' }
 ];
 
 const buildDefaultFormula = (excludeColId: string, cols: CustomRegisterColumn[]): CustomColumnFormula => {
@@ -589,14 +590,17 @@ const CustomRegisters: React.FC = () => {
                   <thead className="bg-slate-50 dark:bg-slate-900 sticky top-0 text-xs text-slate-500 uppercase">
                     <tr>
                       <th className="px-3 py-2.5 w-12">अ.क्र.</th>
-                      {activeRegister.columns.map(col => (
+                      {activeRegister.columns.map((col, colIdx) => (
                         <th
                           key={col.id}
                           title={col.type === 'formula' ? formatFormulaDescription(col, activeRegister.columns) : undefined}
                           className={`px-3 py-2.5 whitespace-nowrap ${isCalculableColumn(col) ? 'text-right' : ''}`}
                         >
-                          <span className="inline-flex items-center gap-1">
-                            {col.label}
+                          <span className="inline-flex items-center gap-1.5">
+                            <span className="px-1.5 py-0.5 rounded bg-slate-200/80 dark:bg-slate-700 text-slate-700 dark:text-slate-200 font-mono text-[10px] font-black">
+                              {getColumnLetter(colIdx)}
+                            </span>
+                            <span>{col.label}</span>
                             {col.type === 'formula' && (
                               <span className="px-1 py-0.2 rounded bg-indigo-100 dark:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300 text-[9px] font-bold lowercase">
                                 fx
@@ -746,19 +750,28 @@ const CustomRegisters: React.FC = () => {
               </div>
 
               <div className="space-y-2.5">
-                <div className="flex items-center justify-between">
-                  <label className="block text-xs font-bold text-slate-500">रकाने (Columns)</label>
+                <div className="flex flex-wrap items-center justify-between gap-1">
+                  <label className="block text-xs font-bold text-slate-500">रकाने (Columns — A, B, C...)</label>
                   <span className="text-[11px] text-indigo-600 dark:text-indigo-300 font-medium">
-                    गुणाकार/भागाकार/टक्केवारीसाठी <b>गणना (Formula)</b> निवडा
+                    अक्षरे (A, B, C) वरून सूत्रात रकाना निवडा
                   </span>
                 </div>
                 {draftColumns.map((col, idx) => {
-                  const candidateCols = draftColumns.filter(c => c.id !== col.id && isCalculableColumn(c));
+                  const colLetter = getColumnLetter(idx);
+                  const candidateCols = draftColumns
+                    .map((c, cIdx) => ({ col: c, letter: getColumnLetter(cIdx) }))
+                    .filter(item => item.col.id !== col.id && isCalculableColumn(item.col));
                   const f = col.formula;
                   const useConstantB = f ? !f.colBKey : true;
                   return (
                     <div key={col.id} className="space-y-2 p-2 rounded-xl border dark:border-slate-700 bg-slate-50/70 dark:bg-slate-900/50">
                       <div className="flex items-center gap-2">
+                        <span
+                          className="w-6 h-6 shrink-0 rounded-md bg-indigo-100 dark:bg-indigo-900/60 text-indigo-700 dark:text-indigo-200 font-mono text-xs font-black flex items-center justify-center"
+                          title={`रकाना ${colLetter}`}
+                        >
+                          {colLetter}
+                        </span>
                         <input
                           type="text"
                           value={col.label}
@@ -839,9 +852,9 @@ const CustomRegisters: React.FC = () => {
 
                               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                                 <div>
-                                  <label className="block text-[10px] font-bold text-slate-500 mb-1">रकाना A</label>
+                                  <label className="block text-[10px] font-bold text-slate-500 mb-1">१ला रकाना</label>
                                   <select
-                                    value={f?.colAKey || candidateCols[0]?.key || ''}
+                                    value={f?.colAKey || candidateCols[0]?.col.key || ''}
                                     onChange={e => {
                                       const colAKey = e.target.value;
                                       setDraftColumns(prev =>
@@ -853,8 +866,8 @@ const CustomRegisters: React.FC = () => {
                                     className="w-full p-1.5 rounded-lg border dark:border-slate-600 bg-white dark:bg-slate-900 dark:text-white"
                                   >
                                     {candidateCols.map(cand => (
-                                      <option key={cand.key} value={cand.key}>
-                                        {cand.label}
+                                      <option key={cand.col.key} value={cand.col.key}>
+                                        [{cand.letter}] {cand.col.label}
                                       </option>
                                     ))}
                                   </select>
@@ -864,7 +877,7 @@ const CustomRegisters: React.FC = () => {
                                   <div>
                                     <div className="flex items-center justify-between mb-1">
                                       <label className="text-[10px] font-bold text-slate-500">
-                                        {f?.op === 'percent_of' ? 'टक्के (%) किंवा रकाना B' : 'रकाना B / संख्या'}
+                                        {f?.op === 'percent_of' ? 'टक्के (%) किंवा २रा रकाना' : '२रा रकाना / संख्या'}
                                       </label>
                                       <button
                                         type="button"
@@ -874,8 +887,8 @@ const CustomRegisters: React.FC = () => {
                                               if (i !== idx || !c.formula) return c;
                                               if (useConstantB) {
                                                 const otherCol =
-                                                  candidateCols.find(cc => cc.key !== c.formula!.colAKey)?.key ||
-                                                  candidateCols[0]?.key ||
+                                                  candidateCols.find(cc => cc.col.key !== c.formula!.colAKey)?.col.key ||
+                                                  candidateCols[0]?.col.key ||
                                                   '';
                                                 return {
                                                   ...c,
@@ -914,8 +927,8 @@ const CustomRegisters: React.FC = () => {
                                         className="w-full p-1.5 rounded-lg border dark:border-slate-600 bg-white dark:bg-slate-900 dark:text-white"
                                       >
                                         {candidateCols.map(cand => (
-                                          <option key={cand.key} value={cand.key}>
-                                            {cand.label}
+                                          <option key={cand.col.key} value={cand.col.key}>
+                                            [{cand.letter}] {cand.col.label}
                                           </option>
                                         ))}
                                       </select>
@@ -941,8 +954,13 @@ const CustomRegisters: React.FC = () => {
                                   </div>
                                 )}
                               </div>
-                              <div className="text-[10px] text-slate-500 dark:text-slate-400 italic">
-                                {FORMULA_OP_OPTIONS.find(o => o.op === f?.op)?.hint}
+                              <div className="flex flex-wrap items-center justify-between gap-1 text-[10px]">
+                                <span className="text-indigo-700 dark:text-indigo-300 font-bold">
+                                  सूत्राचे रूप: [{colLetter}] {col.label || 'हा रकाना'} = {formatFormulaDescription(col, draftColumns)}
+                                </span>
+                                <span className="text-slate-500 dark:text-slate-400 italic">
+                                  {FORMULA_OP_OPTIONS.find(o => o.op === f?.op)?.hint}
+                                </span>
                               </div>
                             </>
                           )}
@@ -1012,9 +1030,12 @@ const CustomRegisters: React.FC = () => {
               </button>
             </div>
             <form onSubmit={handleSaveRow} className="flex-1 overflow-y-auto overscroll-contain p-4 space-y-3 text-sm">
-              {activeRegister.columns.map(col => (
+              {activeRegister.columns.map((col, colIdx) => (
                 <div key={col.id}>
                   <label className="block text-xs font-bold text-slate-500 mb-1">
+                    <span className="inline-block mr-1 px-1 py-0.2 rounded bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200 font-mono text-[10px]">
+                      {getColumnLetter(colIdx)}
+                    </span>
                     {col.label}
                     {col.type === 'formula' && col.formula && (
                       <span className="ml-1.5 text-[10px] font-normal text-indigo-600 dark:text-indigo-300">

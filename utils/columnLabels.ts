@@ -187,14 +187,30 @@ export const computeCustomRegisterTable = (
   return { evaluatedRows, totals, averages };
 };
 
+export const getColumnLetter = (index: number): string => {
+  let n = index;
+  let result = '';
+  while (n >= 0) {
+    result = String.fromCharCode(65 + (n % 26)) + result;
+    n = Math.floor(n / 26) - 1;
+  }
+  return result;
+};
+
 export const formatFormulaDescription = (
   col: CustomRegisterColumn,
   columns: CustomRegisterColumn[]
 ): string => {
   if (col.type !== 'formula' || !col.formula) return '';
   const f = col.formula;
-  const colA = columns.find(c => c.key === f.colAKey)?.label || 'A';
-  const colB = f.colBKey ? columns.find(c => c.key === f.colBKey)?.label || 'B' : String(f.constantB ?? 0);
+  const idxA = columns.findIndex(c => c.key === f.colAKey);
+  const colA = idxA >= 0 ? `[${getColumnLetter(idxA)}] ${columns[idxA].label}` : 'रकाना १';
+  const idxB = f.colBKey ? columns.findIndex(c => c.key === f.colBKey) : -1;
+  const colB = f.colBKey
+    ? idxB >= 0
+      ? `[${getColumnLetter(idxB)}] ${columns[idxB].label}`
+      : 'रकाना २'
+    : String(f.constantB ?? 0);
   switch (f.op) {
     case 'multiply':
       return `${colA} × ${colB}`;
