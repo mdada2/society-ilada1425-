@@ -198,7 +198,7 @@ const PaddyFarmerProfile: React.FC = () => {
       <div className="p-4 md:p-6 max-w-5xl mx-auto space-y-4">
         <button
           type="button"
-          onClick={() => navigate('/paddy-billing')}
+          onClick={() => navigate('/paddy-farmers')}
           className="inline-flex items-center gap-2 text-sm font-bold text-slate-600 dark:text-slate-300 hover:text-indigo-600"
         >
           <ArrowLeft size={18} /> परत जा
@@ -322,7 +322,7 @@ const PaddyFarmerProfile: React.FC = () => {
     }
     deletePaddyFarmerProfile(resolvedFarmer.profileId);
     showToast('शेतकरी प्रोफाईल काढून टाकले!', 'success', 'डिलीट पूर्ण');
-    navigate('/paddy-billing');
+    navigate('/paddy-farmers');
   };
 
   const handleSaveToken = (payload: PaddyTokenRecord, memberPatch?: PaddyTokenMemberPatch) => {
@@ -362,7 +362,7 @@ const PaddyFarmerProfile: React.FC = () => {
           onClick={() =>
             window.history.length > 1
               ? navigate(-1)
-              : navigate('/paddy-billing?tab=tokens&view=farmers')
+              : navigate('/paddy-farmers')
           }
           className="flex items-center gap-2 text-sm font-bold text-slate-600 dark:text-slate-300 hover:text-indigo-600 transition"
         >

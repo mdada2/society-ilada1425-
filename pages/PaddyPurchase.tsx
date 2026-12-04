@@ -983,12 +983,20 @@ const PaddyPurchase = () => {
                 </h2>
                 <div className="flex items-center gap-2">
                     <Link
+                        to="/paddy-farmers"
+                        className="px-3 py-1.5 rounded-full bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-sm transition"
+                        title="शेतकरीनिहाय गोषवारा व टोकन पेमेंट ट्रॅकर उघडा"
+                    >
+                        <Users size={15} />
+                        <span className="hidden sm:inline">शेतकरी व टोकन</span>
+                    </Link>
+                    <Link
                         to="/paddy-billing"
                         className="px-3 py-1.5 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-sm transition"
-                        title="कमिशन बिल हिशोब आणि शेतकरी टोकन ट्रॅकर उघडा"
+                        title="कमिशन, हमाली व संस्था बिले उघडा"
                     >
                         <Receipt size={15} />
-                        <span className="hidden sm:inline">कमिशन बिल व टोकन</span>
+                        <span className="hidden sm:inline">कमिशन व बिले</span>
                     </Link>
                     <button
                         onClick={() => { setShowCalculator(!showCalculator); setShowSettings(false); }}

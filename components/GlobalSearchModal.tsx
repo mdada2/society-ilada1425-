@@ -48,10 +48,10 @@ const QUICK_NAV_ITEMS: QuickNavItem[] = [
   },
   {
     id: 'nav-paddy-farmers',
-    title: 'धान शेतकरी यादी व प्रोफाईल (Paddy Farmers)',
-    subtitle: 'बिगर-सभासद व सभासद शेतकरीनिहाय गोषवारा, ७/१२ व टोकन',
-    path: '/paddy-billing?tab=tokens&view=farmers',
-    keywords: 'paddy farmer shetkari list profile non member बिगर सभासद शेतकरी यादी प्रोफाईल गोषवारा',
+    title: 'धान शेतकरी व टोकन ट्रॅकर (Paddy Farmers)',
+    subtitle: 'शेतकरीनिहाय गोषवारा, ७/१२ प्रोफाईल व टोकन पेमेंट',
+    path: '/paddy-farmers',
+    keywords: 'paddy farmer shetkari list profile token non member बिगर सभासद शेतकरी यादी प्रोफाईल गोषवारा टोकन',
     icon: <UserCheck size={18} className="text-amber-500" />,
     badge: 'Farmers'
   },
@@ -218,11 +218,11 @@ const QUICK_NAV_ITEMS: QuickNavItem[] = [
   },
   {
     id: 'page-paddy-billing',
-    title: 'धान कमिशन बिल व शेतकरी टोकन ट्रॅकर',
-    subtitle: 'कमिशन, हमाली, वाहतूक बिल हिशोब व महामंडळ Farmer ID टोकन',
+    title: 'धान कमिशन व संस्था बिले (Paddy Commission & Bills)',
+    subtitle: 'संस्थेचे कमिशन, हमाली, वाहतूक, गोदाम भाडे व MSP दर सेटिंग',
     path: '/paddy-billing',
-    keywords: 'paddy commission hamali transport token farmer id billing कमिशन हमाली वाहतूक टोकन महामंडळ',
-    icon: <FileText size={18} className="text-emerald-600" />,
+    keywords: 'paddy commission hamali transport godown bills msp कमिशन हमाली वाहतूक बिल',
+    icon: <Receipt size={18} className="text-emerald-600" />,
     badge: 'Paddy'
   }
 ];
@@ -961,7 +961,7 @@ const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({ isOpen, onClose }
                     type="button"
                     onClick={() => {
                       onClose();
-                      navigate('/paddy-billing?tab=tokens&view=farmers');
+                      navigate('/paddy-farmers');
                     }}
                     className="text-xs font-bold text-amber-700 dark:text-amber-300 hover:underline flex items-center gap-1"
                   >

@@ -1983,7 +1983,7 @@ const Members = () => {
           कर्ज वाटप इतिहास / History
         </button>
         <Link
-          to="/paddy-billing?tab=tokens&view=farmers"
+          to="/paddy-farmers"
           className="ml-auto mb-2 px-3 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 dark:bg-amber-900/30 dark:hover:bg-amber-900/50 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-700 text-xs sm:text-sm font-bold flex items-center gap-1.5 shadow-sm transition"
         >
           <UserCheck size={15} />

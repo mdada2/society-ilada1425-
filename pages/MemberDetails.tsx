@@ -1064,7 +1064,7 @@ const MemberDetails = () => {
                             </button>
                             <button
                                 type="button"
-                                onClick={() => navigate('/paddy-billing')}
+                                onClick={() => navigate('/paddy-farmers?view=tokens')}
                                 className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded text-xs font-bold"
                             >
                                 सर्व टोकन ट्रॅकर उघडा

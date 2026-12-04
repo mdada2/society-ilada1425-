@@ -369,7 +369,7 @@ const Dashboard = () => {
                         </div>
                         
                         <div className="mt-3 pt-2 border-t border-green-200/70 dark:border-emerald-800/40 flex items-center justify-between gap-2">
-                            <Link to="/paddy-billing?tab=tokens&view=farmers" className="inline-flex items-center gap-1 text-[10px] font-extrabold text-amber-700 dark:text-amber-400 hover:underline">
+                            <Link to="/paddy-farmers" className="inline-flex items-center gap-1 text-[10px] font-extrabold text-amber-700 dark:text-amber-400 hover:underline">
                                 <UserCheck size={12} /> धान शेतकरी गोषवारा <ChevronRight size={10} />
                             </Link>
                             <Link to="/paddy-purchase" className="inline-flex items-center gap-1 text-[10px] font-extrabold text-green-700 dark:text-emerald-400 hover:underline">
@@ -413,11 +413,11 @@ const Dashboard = () => {
                             <Link to="/members" className="p-3 bg-purple-50 dark:bg-purple-900/20 text-purple-700 dark:text-purple-300 rounded-xl text-center text-xs font-bold hover:bg-purple-100 transition flex flex-col items-center gap-1">
                                 <Users size={18} /> Add Member
                             </Link>
-                            <Link to="/paddy-billing?tab=tokens&view=farmers" className="p-3 bg-amber-50 dark:bg-amber-900/20 text-amber-800 dark:text-amber-300 rounded-xl text-center text-xs font-bold hover:bg-amber-100 transition flex flex-col items-center gap-1 border border-amber-200/70 dark:border-amber-800/40">
-                                <UserCheck size={18} /> धान शेतकरी
+                            <Link to="/paddy-farmers" className="p-3 bg-amber-50 dark:bg-amber-900/20 text-amber-800 dark:text-amber-300 rounded-xl text-center text-xs font-bold hover:bg-amber-100 transition flex flex-col items-center gap-1 border border-amber-200/70 dark:border-amber-800/40">
+                                <UserCheck size={18} /> धान शेतकरी व टोकन
                             </Link>
                             <Link to="/paddy-billing" className="p-3 bg-emerald-50 dark:bg-emerald-900/20 text-emerald-700 dark:text-emerald-300 rounded-xl text-center text-xs font-bold hover:bg-emerald-100 transition flex flex-col items-center gap-1 border border-emerald-200/70 dark:border-emerald-800/40">
-                                <Receipt size={18} /> कमिशन व टोकन
+                                <Receipt size={18} /> कमिशन व बिले
                             </Link>
                         </div>
                     </div>
