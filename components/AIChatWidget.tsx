@@ -21,6 +21,12 @@ import {
     suggestWorkflowOptimizations
 } from '../services/ai';
 import {
+    buildPaddySummaryText,
+    LocalMitraActionLink,
+    LocalMitraContext,
+    resolveLocalMitraQuery
+} from '../services/localMitraEngine';
+import {
     generatePaymentReminders,
     generateMeetingAlerts,
     generateAuditReminders,
@@ -85,9 +91,45 @@ import { format } from 'date-fns';
 import { Member, ReportHeaders, ThemeMode } from '../types';
 
 
+const INITIAL_GREETING =
+    'नमस्कार! मी Society Mitra आहे. सभासद, धान शेतकरी, टोकन, ७/१२, कमिशन बिले किंवा App च्या नवीन फीचर्सबद्दल विचारा (इंटरनेटशिवायही स्थानिक माहिती मिळते!).';
+
+interface ChatMessage {
+    role: 'user' | 'ai';
+    text: string;
+    links?: LocalMitraActionLink[];
+    badge?: string;
+}
+
+const renderFormattedChatText = (text: string) => {
+    const parts = text.split(/(\*\*[^*]+\*\*|`[^`]+`)/g);
+    return parts.map((part, idx) => {
+        if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
+            return <strong key={idx} className="font-bold">{part.slice(2, -2)}</strong>;
+        }
+        if (part.startsWith('`') && part.endsWith('`') && part.length > 2) {
+            return (
+                <code
+                    key={idx}
+                    className="px-1 py-0.5 rounded bg-slate-200/80 dark:bg-slate-700/80 font-mono text-[12px]"
+                >
+                    {part.slice(1, -1)}
+                </code>
+            );
+        }
+        return <React.Fragment key={idx}>{part}</React.Fragment>;
+    });
+};
+
 const COMMANDS = [
     { cmd: '/home', label: 'Go to Dashboard', text: 'Go to Dashboard', action: 'NAVIGATE', payload: '/' },
     { cmd: '/members', label: 'Members List', text: 'Go to Members', action: 'NAVIGATE', payload: '/members' },
+    { cmd: '/farmers', label: '🌾 धान शेतकरी व टोकन', text: 'Open Paddy Farmers', action: 'NAVIGATE', payload: '/paddy-farmers' },
+    { cmd: '/billing', label: '🧾 धान कमिशन व बिले', text: 'Open Paddy Commission Bills', action: 'NAVIGATE', payload: '/paddy-billing' },
+    { cmd: '/paddy', label: '🛒 धान खरेदी', text: 'Open Paddy Purchase', action: 'NAVIGATE', payload: '/paddy-purchase' },
+    { cmd: '/dispatch', label: '🚛 डिस्पॅच / मिल', text: 'Open Dispatch', action: 'NAVIGATE', payload: '/dispatch' },
+    { cmd: '/paddysummary', label: '📊 धान व शेतकरी सारांश (Offline)', text: 'Paddy & farmer summary', action: 'AI_FUNCTION', payload: 'paddy_summary' },
+    { cmd: '/help', label: '💡 App व फीचर्स मदत (Offline)', text: 'Show app help', action: 'AI_FUNCTION', payload: 'local_help' },
     { cmd: '/transactions', label: 'Daily Transactions', text: 'Open Transactions', action: 'NAVIGATE', payload: '/transactions' },
     { cmd: '/reports', label: 'Reports', text: 'Open Reports', action: 'NAVIGATE', payload: '/reports' },
     { cmd: '/calc', label: 'Loan Calculator', text: 'Open Loan Calculator', action: 'NAVIGATE', payload: '/loan-calculator' },
@@ -146,13 +188,53 @@ const COMMANDS = [
 
 
 const AIChatWidget = () => {
-    const { members, transactions, settings, localSettings, updateSettings, updateLocalSettings, logout, updateMember, addTransaction, addMember } = useApp();
+    const {
+        members,
+        transactions,
+        settings,
+        localSettings,
+        updateSettings,
+        updateLocalSettings,
+        logout,
+        updateMember,
+        addTransaction,
+        addMember,
+        paddyPurchases,
+        dispatches,
+        paddySeasons,
+        getActiveSeason,
+        paddyTokens,
+        paddyFarmerProfiles,
+        paddySocietyBills,
+        paddyCommissionConfigs,
+        nclRecords,
+        societyBanks
+    } = useApp();
     const navigate = useNavigate();
+
+    const activeSeasonCode =
+        getActiveSeason()?.code || settings.paddySettings?.currentSeason || paddySeasons[0]?.code || '';
+
+    const mitraContext: LocalMitraContext = {
+        members,
+        transactions,
+        settings,
+        paddyPurchases,
+        dispatches,
+        paddySeasons,
+        activeSeasonCode,
+        paddyTokens,
+        paddyFarmerProfiles,
+        paddySocietyBills,
+        paddyCommissionConfigs,
+        nclRecords,
+        societyBanks
+    };
 
     const [isOpen, setIsOpen] = useState(false);
     const [query, setQuery] = useState('');
-    const [messages, setMessages] = useState<{ role: 'user' | 'ai', text: string }[]>([
-        { role: 'ai', text: 'Namaskar! I am Society Mitra. How can I help you today?' }
+    const [messages, setMessages] = useState<ChatMessage[]>([
+        { role: 'ai', text: INITIAL_GREETING, badge: 'स्थानिक + AI' }
     ]);
     const [isLoading, setIsLoading] = useState(false);
     const [isListening, setIsListening] = useState(false);
@@ -274,7 +356,7 @@ const AIChatWidget = () => {
 
     const handleNewChat = (e: React.MouseEvent) => {
         e.stopPropagation();
-        setMessages([{ role: 'ai', text: 'Namaskar! I am Society Mitra. How can I help you today?' }]);
+        setMessages([{ role: 'ai', text: INITIAL_GREETING, badge: 'स्थानिक + AI' }]);
         setQuery('');
         setLastAction(null);
         setPendingAction(null);
@@ -370,10 +452,25 @@ const AIChatWidget = () => {
         setMessages(prev => [...prev, { role: 'ai', text: "Action cancelled. (कृती रद्द केली)." }]);
     };
 
-    // Handle Phase 1 AI Functions
+    // Handle Phase 1 AI Functions (and offline-first local summary/help)
     const handleAIFunction = async (functionType: string) => {
+        if (functionType === 'paddy_summary') {
+            const summary = buildPaddySummaryText(mitraContext);
+            setMessages(prev => [...prev, { role: 'ai', text: summary.text, links: summary.links, badge: 'स्थानिक आकडेवारी' }]);
+            setLastAction('धान व शेतकरी सारांश दाखवला');
+            return;
+        }
+        if (functionType === 'local_help') {
+            const helpRes = resolveLocalMitraQuery('help', mitraContext);
+            if (helpRes.handled) {
+                setMessages(prev => [...prev, { role: 'ai', text: helpRes.text, links: helpRes.links, badge: helpRes.badge }]);
+                setLastAction('App मदत मार्गदर्शक');
+            }
+            return;
+        }
+
         if (!navigator.onLine) {
-            setMessages(prev => [...prev, { role: 'ai', text: "⚠️ Offline. Analytics require internet connection." }]);
+            setMessages(prev => [...prev, { role: 'ai', text: "⚠️ Offline: हे सखोल AI विश्लेषण करण्यासाठी इंटरनेट आवश्यक आहे. स्थानिक माहितीसाठी '/paddysummary' किंवा '/help' वापरा." }]);
             return;
         }
 
@@ -835,21 +932,76 @@ const AIChatWidget = () => {
                     logout();
                 }
                 else if (matchedCommand.action === 'AI_FUNCTION') {
-                    // Handle Phase 1 AI Functions
+                    // Handle Phase 1 AI Functions & Local Functions
                     handleAIFunction(matchedCommand.payload);
                 }
-            }, 300);
+            }, 200);
             return;
         }
 
-        if (!navigator.onLine) {
-            setMessages(prev => [...prev, { role: 'ai', text: "⚠️ You are offline. I can only perform commands like /home, /dark, /reports etc. Please connect to internet for questions." }]);
+        // 1. Check App-Level Local Smart Engine first (works offline AND online with 0 latency!)
+        const localResponse = resolveLocalMitraQuery(userText, mitraContext);
+        if (localResponse.handled) {
+            if (localResponse.navigateTo) {
+                navigate(localResponse.navigateTo);
+                setLastAction(`उघडले: ${localResponse.navigateTo}`);
+            }
+            setMessages(prev => [
+                ...prev,
+                {
+                    role: 'ai',
+                    text: localResponse.text,
+                    links: localResponse.links,
+                    badge: localResponse.badge
+                }
+            ]);
+            return;
+        }
+
+        // 2. If offline or Gemini API key missing, provide smart App-level guidance instead of blocking
+        if (!navigator.onLine || !settings.geminiApiKey) {
+            const offlineOrNoKeyNote = !navigator.onLine
+                ? '⚠️ सध्या इंटरनेट बंद (Offline) आहे.'
+                : 'ℹ️ Settings मध्ये Gemini API Key नसल्यामुळे स्थानिक (App-Level) मोड सुरू आहे.';
+            setMessages(prev => [
+                ...prev,
+                {
+                    role: 'ai',
+                    badge: 'स्थानिक सहाय्यक',
+                    text:
+                        `${offlineOrNoKeyNote}\n\n` +
+                        `तुम्ही स्थानिक पातळीवर खालील प्रश्न थेट विचारू शकता:\n` +
+                        `• "एकूण धान टोकन व पेमेंट बाकी किती?"\n` +
+                        `• "कोणाचे पेमेंट बाकी आहे?" किंवा शेतकऱ्याचे नाव / Farmer ID\n` +
+                        `• "७/१२ कसा जोडायचा?" / "शेतकरी प्रोफाईल कुठे आहे?"\n` +
+                        `• "डिलीट Security PIN काय आहे?" / "कमिशन बिल कुठे दिसेल?"`,
+                    links: [
+                        { label: 'धान शेतकरी व टोकन', path: '/paddy-farmers' },
+                        { label: 'कमिशन व बिले', path: '/paddy-billing' },
+                        { label: 'सभासद यादी', path: '/members' }
+                    ]
+                }
+            ]);
             return;
         }
 
         setIsLoading(true);
         try {
-            const responseData = await askSocietyAI(userText, { members, transactions }, settings.geminiApiKey);
+            const responseData = await askSocietyAI(
+                userText,
+                {
+                    members,
+                    transactions,
+                    paddyTokens,
+                    paddyFarmerProfiles,
+                    paddyPurchases,
+                    dispatches,
+                    paddySocietyBills,
+                    paddyCommissionConfigs,
+                    activeSeasonCode
+                },
+                settings.geminiApiKey
+            );
             setMessages(prev => [...prev, { role: 'ai', text: responseData.text || "Processed." }]);
             if (responseData.action) {
                 const { type, payload } = responseData.action;
@@ -940,7 +1092,7 @@ const AIChatWidget = () => {
                                 <div className="bg-white/20 p-2 rounded-full"><Sparkles size={20} /></div>
                                 <div>
                                     <h3 className="font-black text-shadow-sm flex items-center gap-2">Society Mitra</h3>
-                                    <p className="text-[10px] opacity-80 flex items-center gap-1">{isOffline ? <span className="flex items-center gap-1 text-yellow-200"><WifiOff size={10} /> Offline</span> : "AI Assistant • Online"}</p>
+                                    <p className="text-[10px] opacity-80 flex items-center gap-1">{isOffline ? <span className="flex items-center gap-1 text-yellow-200"><WifiOff size={10} /> स्थानिक मोड • Offline Ready</span> : "App + AI सहाय्यक • Online"}</p>
                                 </div>
                             </div>
                             <div className="flex gap-1 items-center">
@@ -952,8 +1104,31 @@ const AIChatWidget = () => {
                         <div className="flex-1 overflow-y-auto p-4 space-y-4 scrollbar-thin scrollbar-thumb-slate-300/50 dark:scrollbar-thumb-slate-600/50">
                             {messages.map((msg, idx) => (
                                 <div key={idx} className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}>
-                                    <div className={`max-w-[85%] p-3.5 rounded-2xl text-sm leading-relaxed shadow-sm backdrop-blur-md ${msg.role === 'user' ? 'bg-blue-600/90 text-white rounded-br-none' : 'bg-white/80 dark:bg-slate-800/80 text-slate-800 dark:text-slate-100 rounded-bl-none border border-white/40 dark:border-slate-600/50'}`}>
-                                        {msg.text}
+                                    <div className={`max-w-[88%] p-3.5 rounded-2xl text-sm leading-relaxed shadow-sm backdrop-blur-md ${msg.role === 'user' ? 'bg-blue-600/90 text-white rounded-br-none' : 'bg-white/85 dark:bg-slate-800/85 text-slate-800 dark:text-slate-100 rounded-bl-none border border-white/40 dark:border-slate-600/50'}`}>
+                                        {msg.badge && msg.role === 'ai' && (
+                                            <span className="inline-block mb-1.5 px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-100 text-blue-700 dark:bg-blue-900/50 dark:text-blue-300">
+                                                {msg.badge}
+                                            </span>
+                                        )}
+                                        <div className="whitespace-pre-line break-words">{renderFormattedChatText(msg.text)}</div>
+                                        {msg.links && msg.links.length > 0 && (
+                                            <div className="flex flex-wrap gap-1.5 mt-2.5 pt-2 border-t border-slate-200/70 dark:border-slate-700/70">
+                                                {msg.links.map((link, lIdx) => (
+                                                    <button
+                                                        key={lIdx}
+                                                        type="button"
+                                                        onClick={() => {
+                                                            navigate(link.path);
+                                                            if (window.innerWidth < 768) setIsOpen(false);
+                                                        }}
+                                                        className="px-2.5 py-1 rounded-lg bg-blue-50 hover:bg-blue-100 dark:bg-blue-900/40 dark:hover:bg-blue-900/60 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800 text-[11px] font-bold flex items-center gap-1 transition"
+                                                    >
+                                                        <span>{link.label}</span>
+                                                        <ArrowRight size={11} />
+                                                    </button>
+                                                ))}
+                                            </div>
+                                        )}
                                     </div>
                                 </div>
                             ))}
@@ -1020,7 +1195,7 @@ const AIChatWidget = () => {
                                 value={query}
                                 onChange={handleInputChange}
                                 onKeyDown={(e) => e.key === 'Enter' && handleSend()}
-                                placeholder={isOffline ? "Offline..." : "Ask me anything..."}
+                                placeholder={isOffline ? "Offline Ready: शेतकरी / टोकन / App मदत विचारा..." : "विचारा: शेतकरी, टोकन, ७/१२, कमिशन किंवा / कमांड..."}
                                 className="flex-1 bg-white/50 dark:bg-slate-800/50 px-4 py-2 rounded-2xl border-none outline-none text-sm text-slate-800 dark:text-white placeholder-slate-500 font-medium shadow-inner"
                                 autoFocus
                                 disabled={isLoading}

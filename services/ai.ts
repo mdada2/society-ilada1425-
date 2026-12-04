@@ -1,11 +1,31 @@
 import { GoogleGenAI, Type } from "@google/genai";
-import { Member, Transaction } from "../types";
+import {
+  DispatchRecord,
+  Member,
+  PaddyCommissionConfig,
+  PaddyFarmerProfile,
+  PaddyPurchaseRecord,
+  PaddySocietyBill,
+  PaddyTokenRecord,
+  Transaction
+} from "../types";
 import { calculateLoanInterest } from '../utils/loanCalculator';
+import { APP_FEATURE_GUIDE_SUMMARY } from './localMitraEngine';
 
 // --- 1. AI Chat Assistant (Society Mitra) ---
 export const askSocietyAI = async (
   query: string,
-  contextData: { members: Member[]; transactions: Transaction[] },
+  contextData: {
+    members: Member[];
+    transactions: Transaction[];
+    paddyTokens?: PaddyTokenRecord[];
+    paddyFarmerProfiles?: PaddyFarmerProfile[];
+    paddyPurchases?: PaddyPurchaseRecord[];
+    dispatches?: DispatchRecord[];
+    paddySocietyBills?: PaddySocietyBill[];
+    paddyCommissionConfigs?: PaddyCommissionConfig[];
+    activeSeasonCode?: string;
+  },
   apiKey?: string
 ) => {
   // Check if API key is provided
@@ -78,12 +98,48 @@ export const askSocietyAI = async (
   const totalPrincipalOutstanding = contextData.members.reduce((sum, m) => sum + (m.loanPrincipal || 0), 0);
   const totalInterestOutstanding = contextData.members.reduce((sum, m) => sum + (m.loanInterestDue || 0), 0);
 
+  // Paddy Farmers, Tokens & Billing Context
+  const season = contextData.activeSeasonCode || '';
+  const tokens = (contextData.paddyTokens || []).filter(t => !season || t.season === season);
+  const profiles = (contextData.paddyFarmerProfiles || []).filter(p => !season || p.season === season);
+  const bills = (contextData.paddySocietyBills || []).filter(b => !season || b.season === season);
+  const seasonCfg = (contextData.paddyCommissionConfigs || []).find(c => c.season === season);
+
+  const paddySummaryStats = {
+    season: season || 'ALL',
+    farmerProfilesCount: profiles.length,
+    nonMemberProfilesCount: profiles.filter(p => !p.memberId).length,
+    tokenCount: tokens.length,
+    totalTokenQtl: Number(tokens.reduce((s, t) => s + (Number(t.weightQtl) || 0), 0).toFixed(2)),
+    totalTokenGross: tokens.reduce((s, t) => s + (Number(t.grossAmount) || 0), 0),
+    totalTokenPaid: tokens.reduce((s, t) => s + (Number(t.paidAmount) || 0), 0),
+    mspCommon: seasonCfg?.mspCommonPerQtl || 2300,
+    mspGradeA: seasonCfg?.mspGradeAPerQtl || 2320,
+    limitQtlPerHa: seasonCfg?.paddyLimitQtlPerHa ?? 40,
+    commissionPerQtl: seasonCfg?.commissionPerQtl ?? 31,
+    billsCount: bills.length,
+    billsClaimed: bills.reduce((s, b) => s + (Number(b.claimedAmount) || 0), 0),
+    billsReceived: bills.reduce((s, b) => s + (Number(b.receivedAmount) || 0), 0)
+  };
+
+  const paddyFarmerCompact = profiles.slice(0, 60).map(p => ({
+    id: p.paddyFarmerId,
+    name: p.name,
+    village: p.village,
+    memberNo: p.memberNo || 'Non-Member',
+    ha: p.totalPaddyAreaHa || 0
+  }));
+
   const systemPrompt = `
-    You are 'Society Mitra', an AI assistant for a Cooperative Society Management App.
+    You are 'Society Mitra', an AI assistant for a Cooperative Society Management App (Ilada Society Manager).
     
+    ${APP_FEATURE_GUIDE_SUMMARY}
+
     Current Data Context:
     - Members: ${JSON.stringify(memberSummary)}
     - Recent Transactions: ${JSON.stringify(recentTransactions)}
+    - Paddy Procurement & Token Summary: ${JSON.stringify(paddySummaryStats)}
+    - Paddy Farmers (Sample up to 60): ${JSON.stringify(paddyFarmerCompact)}
     - Society Statistics Summary:
       * New members registered this Financial Year (since ${currentFYStart}): ${newMembersThisYear}
       * New members registered last Financial Year: ${newMembersLastYear}
@@ -93,10 +149,9 @@ export const askSocietyAI = async (
       * Total Outstanding Loan Interest: ₹${totalInterestOutstanding.toLocaleString('en-IN')}
     
     INSTRUCTIONS:
-    1. Answer questions based on the provided JSON data OR perform App Automation tasks.
-    2. KEEP RESPONSES SHORT (Max 50 words unless asked for details). 
-    3. DO NOT output large lists of data. If the user asks for "all members", list the first 5 and give a count.
-    4. DO NOT echo the Input JSON in your response.
+    1. Answer questions in Marathi or English (matching the user's language) based on provided data & App Feature Guide OR perform App Automation tasks.
+    2. KEEP RESPONSES CONCISE & HELPFUL (Max 70 words unless details are needed). 
+    3. DO NOT output large raw lists or echo the Input JSON.
     
     APP AUTOMATION & CONTROL:
     - You are CAPABLE of changing the App Theme (Dark/Light), Navigating pages, and Logging out.
@@ -105,9 +160,9 @@ export const askSocietyAI = async (
     
     VALID ACTIONS SCHEMA (Use these to perform tasks):
     1. THEME Payload: { "value": "dark" } or { "value": "light" }
-    2. NAVIGATE Payload: { "value": "/reports" } (or /members, /transactions, /settings)
+    2. NAVIGATE Payload: { "value": "/paddy-farmers" } (valid routes: "/", "/members", "/paddy-farmers", "/paddy-billing", "/paddy-purchase", "/dispatch", "/transactions", "/reports", "/ncl", "/tools", "/settings")
     3. LOGOUT Payload: {}
-    4. UPDATE_MEMBER Payload: { "memberId": "...", "updates": { "village": "Pune" } }
+    4. UPDATE_MEMBER Payload: { "memberId": "...", "updates": { "village": "Ilada" } }
     5. ADD_MEMBER Payload: { "name": "Raju Patil", "village": "Ilada", "mobile": "99...", "gender": "Male", "memberNo": "101" }
     6. ADD_TRANSACTION Payload: { "memberId": "...", "txnType": "Credit", "accountType": "Savings", "amount": 500, "details": "..." }
     7. CHANGE_HEADER_LANGUAGE Payload: { "language": "en" } or { "language": "mr" } (Use 'mr' for Marathi/मराठी requests)
