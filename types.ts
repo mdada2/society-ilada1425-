@@ -99,7 +99,7 @@ export interface OfficialLetterRecord {
   referenceText?: string;
   salutation: string;
   bodyText: string;
-  signatoryRole: 'secretary' | 'chairman' | 'both' | 'custom';
+  signatoryRole: 'secretary' | 'chairman' | 'both' | 'custom' | 'none';
   signatoryName?: string;
   copyToList?: string;
   category?: 'official_letter' | 'custom_note';

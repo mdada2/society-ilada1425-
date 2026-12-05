@@ -99,6 +99,7 @@ const Meetings = () => {
     'उपरोक्त विषयास अनुसरून सविनय विनंती करण्यात येते की, आमच्या संस्थेच्या गोदामात आधारभूत धान खरेदी योजनेअंतर्गत साठवणूक केलेल्या धानाच्या गोदाम भाड्याची रक्कम अद्याप प्रलंबित आहे.\n\nतरी कृपया गोदाम भाड्याचे देयक मंजूर करून संस्थेच्या बँक खात्यात त्वरित जमा करावे, ही नम्र विनंती.'
   );
   const [letterSignatoryRole, setLetterSignatoryRole] = useState<OfficialLetterRecord['signatoryRole']>('secretary');
+  const [lastActiveSignatoryRole, setLastActiveSignatoryRole] = useState<'secretary' | 'chairman' | 'both' | 'custom'>('secretary');
   const [letterSignatoryName, setLetterSignatoryName] = useState('');
   const [letterCopyToList, setLetterCopyToList] = useState('');
   const [letterCategory, setLetterCategory] = useState<'official_letter' | 'custom_note'>('official_letter');
@@ -1250,6 +1251,9 @@ const Meetings = () => {
     setLetterSalutation(rec.salutation ?? 'महोदय,');
     setLetterBodyText(rec.bodyText || '');
     setLetterSignatoryRole(rec.signatoryRole || 'secretary');
+    if (rec.signatoryRole && rec.signatoryRole !== 'none') {
+      setLastActiveSignatoryRole(rec.signatoryRole);
+    }
     setLetterSignatoryName(rec.signatoryName || '');
     setLetterCopyToList(rec.copyToList || '');
     setLetterCategory(rec.category || 'official_letter');
@@ -1330,27 +1334,32 @@ const Meetings = () => {
         <div style="font-size: ${letterFontSize}px; margin-bottom: 8px;">${escapeHtml(letterSalutation.trim())}</div>
       ` : ''}
 
-      <div style="font-size: ${letterFontSize}px; line-height: 1.8; text-align: justify; margin-bottom: 36px;">
+      <div style="font-size: ${letterFontSize}px; line-height: 1.8; text-align: justify; margin-bottom: 18px;">
         ${bodyParas.map(para => `<p style="margin: 0 0 10px 0; text-indent: 38px;">${escapeHtml(para).replace(/\n/g, '<br/>')}</p>`).join('')}
       </div>
 
-      <div style="margin-top: auto; padding-top: 30px; display: flex; justify-content: space-between; align-items: flex-end; gap: 16px;">
-        <div style="font-size: ${Math.max(11.5, letterFontSize - 1.5)}px; max-width: 55%; white-space: pre-line; line-height: 1.45;">
-          ${letterCopyToList.trim() ? `<div style="font-weight: bold; text-decoration: underline; margin-bottom: 3px;">प्रत माहितीस सादर:-</div>${escapeHtml(letterCopyToList.trim())}` : ''}
+      ${letterSignatoryRole !== 'none' ? `
+        <div style="margin-top: 12px; display: flex; justify-content: flex-end;">
+          <div style="text-align: center; min-width: 190px; font-size: ${letterFontSize}px; font-weight: bold; line-height: 1.45;">
+            ${letterSignatoryRole === 'both'
+              ? `<div style="display: flex; gap: 36px; justify-content: flex-end; margin-top: 22px;">
+                   <div><div style="margin-bottom: 2px;">सचिव</div><div style="font-size: 11px; font-weight: normal;">आ. वि. का. स. संस्था, ईळदा</div></div>
+                   <div><div style="margin-bottom: 2px;">अध्यक्ष</div><div style="font-size: 11px; font-weight: normal;">आ. वि. का. स. संस्था, ईळदा</div></div>
+                 </div>`
+              : `<div style="margin-bottom: 34px; font-weight: normal; font-size: ${Math.max(12, letterFontSize - 1)}px;">आपला विश्वासू,</div>
+                 <div>${escapeHtml(sigTitle)}</div>
+                 ${letterSignatoryRole !== 'custom' && letterSignatoryName.trim() ? `<div style="font-size: 12px; font-weight: normal;">(${escapeHtml(letterSignatoryName.trim())})</div>` : ''}
+                 <div style="font-size: 11.5px; margin-top: 2px;">${escapeHtml(letterHeaderTitle || SOCIETY_FULL_NAME)}</div>`
+            }
+          </div>
         </div>
-        <div style="text-align: center; min-width: 190px; font-size: ${letterFontSize}px; font-weight: bold; line-height: 1.45;">
-          ${letterSignatoryRole === 'both'
-            ? `<div style="display: flex; gap: 36px; justify-content: flex-end; margin-top: 24px;">
-                 <div><div style="margin-bottom: 2px;">सचिव</div><div style="font-size: 11px; font-weight: normal;">आ. वि. का. स. संस्था, ईळदा</div></div>
-                 <div><div style="margin-bottom: 2px;">अध्यक्ष</div><div style="font-size: 11px; font-weight: normal;">आ. वि. का. स. संस्था, ईळदा</div></div>
-               </div>`
-            : `<div style="margin-bottom: 34px; font-weight: normal; font-size: ${Math.max(12, letterFontSize - 1)}px;">आपला विश्वासू,</div>
-               <div>${escapeHtml(sigTitle)}</div>
-               ${letterSignatoryRole !== 'custom' && letterSignatoryName.trim() ? `<div style="font-size: 12px; font-weight: normal;">(${escapeHtml(letterSignatoryName.trim())})</div>` : ''}
-               <div style="font-size: 11.5px; margin-top: 2px;">${escapeHtml(letterHeaderTitle || SOCIETY_FULL_NAME)}</div>`
-          }
+      ` : '<div style="height: 64px;"></div>'}
+
+      ${letterCopyToList.trim() ? `
+        <div style="margin-top: 20px; font-size: ${Math.max(11.5, letterFontSize - 1.5)}px; max-width: 65%; white-space: pre-line; line-height: 1.45;">
+          <div style="font-weight: bold; text-decoration: underline; margin-bottom: 3px;">प्रत माहितीस सादर:-</div>${escapeHtml(letterCopyToList.trim())}
         </div>
-      </div>
+      ` : ''}
     `;
   };
 
@@ -2337,30 +2346,67 @@ const Meetings = () => {
                 />
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-bold text-slate-500 mb-1">सही / पदनाम</label>
-                  <select
-                    value={letterSignatoryRole}
-                    onChange={e => setLetterSignatoryRole(e.target.value as OfficialLetterRecord['signatoryRole'])}
-                    className="w-full p-2 border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-900 dark:text-white text-xs font-bold"
+              <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border dark:border-slate-700 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <div className="text-xs font-bold text-slate-700 dark:text-slate-200">
+                      सही / पदनाम मजकूर (मजकुराच्या १–२ ओळींखाली)
+                    </div>
+                    <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                      संस्थेचा रबर स्टॅम्प लावायचा असल्यास हे बंद (OFF) ठेवू शकता
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (letterSignatoryRole === 'none') {
+                        setLetterSignatoryRole(lastActiveSignatoryRole);
+                      } else {
+                        setLastActiveSignatoryRole(letterSignatoryRole);
+                        setLetterSignatoryRole('none');
+                      }
+                    }}
+                    className={`shrink-0 px-3 py-1 rounded-full text-xs font-bold transition border ${
+                      letterSignatoryRole !== 'none'
+                        ? 'bg-emerald-600 text-white border-emerald-600'
+                        : 'bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-300 border-slate-300 dark:border-slate-600'
+                    }`}
                   >
-                    <option value="secretary">सचिव</option>
-                    <option value="chairman">अध्यक्ष</option>
-                    <option value="both">सचिव व अध्यक्ष दोन्ही</option>
-                    <option value="custom">कस्टम नाव / पदनाम</option>
-                  </select>
+                    {letterSignatoryRole !== 'none' ? 'चालू (ON)' : 'बंद (स्टॅम्प मोकळे)'}
+                  </button>
                 </div>
-                <div>
-                  <label className="block text-xs font-bold text-slate-500 mb-1">सही खालील नाव (ऐच्छिक)</label>
-                  <input
-                    type="text"
-                    value={letterSignatoryName}
-                    onChange={e => setLetterSignatoryName(e.target.value)}
-                    placeholder="उदा. श्री. सी. बी. बागडेरिया"
-                    className="w-full p-2 border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-900 dark:text-white text-xs"
-                  />
-                </div>
+
+                {letterSignatoryRole !== 'none' && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                    <div>
+                      <label className="block text-xs font-bold text-slate-500 mb-1">सही / पदनाम</label>
+                      <select
+                        value={letterSignatoryRole}
+                        onChange={e => {
+                          const nextRole = e.target.value as 'secretary' | 'chairman' | 'both' | 'custom';
+                          setLastActiveSignatoryRole(nextRole);
+                          setLetterSignatoryRole(nextRole);
+                        }}
+                        className="w-full p-2 border dark:border-slate-600 rounded-lg bg-white dark:bg-slate-800 dark:text-white text-xs font-bold"
+                      >
+                        <option value="secretary">सचिव</option>
+                        <option value="chairman">अध्यक्ष</option>
+                        <option value="both">सचिव व अध्यक्ष दोन्ही</option>
+                        <option value="custom">कस्टम नाव / पदनाम</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-slate-500 mb-1">सही खालील नाव (ऐच्छिक)</label>
+                      <input
+                        type="text"
+                        value={letterSignatoryName}
+                        onChange={e => setLetterSignatoryName(e.target.value)}
+                        placeholder="उदा. श्री. सी. बी. बागडेरिया"
+                        className="w-full p-2 border dark:border-slate-600 rounded-lg bg-white dark:bg-slate-800 dark:text-white text-xs"
+                      />
+                    </div>
+                  </div>
+                )}
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-center">
