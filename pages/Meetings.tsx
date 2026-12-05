@@ -1129,6 +1129,31 @@ const Meetings = () => {
       .replace(/</g, '&lt;')
       .replace(/>/g, '&gt;');
 
+  // DVOT SurekhMR maps ASCII 0-9 glyphs to Devanagari (०-९) and Unicode ०-९ glyphs to Latin (0-9).
+  // Normalize text digits to ASCII for Marathi rendering under DVOT, while keeping email digits in serif English.
+  const toDvotMarathiHtml = (str: string) =>
+    escapeHtml(normalizeMarathiDigits(String(str || '')));
+
+  const renderDvotHtmlPreservingEmails = (str: string) => {
+    const raw = String(str || '');
+    const emailRegex = /[A-Za-z0-9._%+\-०-९]+@[A-Za-z0-9.\-०-९]+\.[A-Za-z]{2,}/g;
+    let out = '';
+    let lastIndex = 0;
+    for (const match of raw.matchAll(emailRegex)) {
+      const idx = match.index ?? 0;
+      if (idx > lastIndex) {
+        out += toDvotMarathiHtml(raw.slice(lastIndex, idx));
+      }
+      const normalizedEmail = normalizeMarathiDigits(match[0]);
+      out += `<span style="font-family: Georgia, 'Times New Roman', serif;">${escapeHtml(normalizedEmail)}</span>`;
+      lastIndex = idx + match[0].length;
+    }
+    if (lastIndex < raw.length) {
+      out += toDvotMarathiHtml(raw.slice(lastIndex));
+    }
+    return out;
+  };
+
   const formatMarathiLongDate = (dateStr: string) => {
     if (!dateStr) return '';
     const parts = dateStr.split('-');
@@ -1323,44 +1348,44 @@ const Meetings = () => {
     return `
       <div style="text-align: center; padding-bottom: 8px; border-bottom: 1.5px solid #475569; margin-bottom: 16px;">
         <h1 style="margin: 0; font-size: 21px; font-weight: bold; color: #1e293b; letter-spacing: 0.3px;">
-          ${escapeHtml(letterHeaderTitle || SOCIETY_FULL_NAME)}
+          ${renderDvotHtmlPreservingEmails(letterHeaderTitle || SOCIETY_FULL_NAME)}
         </h1>
         <div style="display: flex; justify-content: space-between; align-items: center; margin-top: 5px; font-size: 13px; font-weight: bold; color: #334155; padding: 0 6px;">
-          <span>${escapeHtml(letterSubtitleLeft)}</span>
-          <span>${escapeHtml(letterSubtitleRight)}</span>
+          <span>${renderDvotHtmlPreservingEmails(letterSubtitleLeft)}</span>
+          <span>${renderDvotHtmlPreservingEmails(letterSubtitleRight)}</span>
         </div>
       </div>
 
       <div style="text-align: right; font-size: ${letterFontSize}px; line-height: 1.55; margin-bottom: 8px;">
-        ${letterOutwardNo.trim() ? `<div style="font-weight: 600;">${escapeHtml(letterOutwardNo.trim())}</div>` : ''}
-        <div>${escapeHtml(letterPlaceDateLine)}</div>
+        ${letterOutwardNo.trim() ? `<div style="font-weight: 600;">${renderDvotHtmlPreservingEmails(letterOutwardNo.trim())}</div>` : ''}
+        <div>${renderDvotHtmlPreservingEmails(letterPlaceDateLine)}</div>
       </div>
 
       ${letterRecipientText.trim() ? `
         <div style="font-size: ${letterFontSize}px; line-height: 1.55; margin-bottom: 14px;">
           <div style="font-weight: 600;">प्रती,</div>
-          <div style="margin-left: 34px; white-space: pre-line;">${escapeHtml(letterRecipientText.trim())}</div>
+          <div style="margin-left: 34px; white-space: pre-line;">${renderDvotHtmlPreservingEmails(letterRecipientText.trim())}</div>
         </div>
       ` : ''}
 
       ${letterSubject.trim() ? `
         <div style="font-size: ${letterFontSize + 0.5}px; font-weight: bold; margin-bottom: 8px; line-height: 1.5;">
-          <span style="text-decoration: underline;">विषय</span>:- ${escapeHtml(letterSubject.trim())}
+          <span style="text-decoration: underline;">विषय</span>:- ${renderDvotHtmlPreservingEmails(letterSubject.trim())}
         </div>
       ` : ''}
 
       ${letterReferenceText.trim() ? `
         <div style="font-size: ${letterFontSize}px; font-weight: 600; margin-bottom: 10px; line-height: 1.45;">
-          संदर्भ:- ${escapeHtml(letterReferenceText.trim())}
+          संदर्भ:- ${renderDvotHtmlPreservingEmails(letterReferenceText.trim())}
         </div>
       ` : ''}
 
       ${letterSalutation.trim() ? `
-        <div style="font-size: ${letterFontSize}px; margin-bottom: 8px;">${escapeHtml(letterSalutation.trim())}</div>
+        <div style="font-size: ${letterFontSize}px; margin-bottom: 8px;">${renderDvotHtmlPreservingEmails(letterSalutation.trim())}</div>
       ` : ''}
 
       <div style="font-size: ${letterFontSize}px; line-height: 1.8; text-align: justify; margin-bottom: 18px;">
-        ${bodyParas.map(para => `<p style="margin: 0 0 10px 0; text-indent: 38px;">${escapeHtml(para).replace(/\n/g, '<br/>')}</p>`).join('')}
+        ${bodyParas.map(para => `<p style="margin: 0 0 10px 0; text-indent: 38px;">${renderDvotHtmlPreservingEmails(para).replace(/\n/g, '<br/>')}</p>`).join('')}
       </div>
 
       ${letterSignatoryRole !== 'none' ? `
@@ -1372,9 +1397,9 @@ const Meetings = () => {
                    <div><div style="margin-bottom: 2px;">अध्यक्ष</div><div style="font-size: 11px; font-weight: normal;">आ. वि. का. स. संस्था, ईळदा</div></div>
                  </div>`
               : `<div style="margin-bottom: 34px; font-weight: normal; font-size: ${Math.max(12, letterFontSize - 1)}px;">आपला विश्वासू,</div>
-                 <div>${escapeHtml(sigTitle)}</div>
-                 ${letterSignatoryRole !== 'custom' && letterSignatoryName.trim() ? `<div style="font-size: 12px; font-weight: normal;">(${escapeHtml(letterSignatoryName.trim())})</div>` : ''}
-                 <div style="font-size: 11.5px; margin-top: 2px;">${escapeHtml(letterHeaderTitle || SOCIETY_FULL_NAME)}</div>`
+                 <div>${renderDvotHtmlPreservingEmails(sigTitle)}</div>
+                 ${letterSignatoryRole !== 'custom' && letterSignatoryName.trim() ? `<div style="font-size: 12px; font-weight: normal;">(${renderDvotHtmlPreservingEmails(letterSignatoryName.trim())})</div>` : ''}
+                 <div style="font-size: 11.5px; margin-top: 2px;">${renderDvotHtmlPreservingEmails(letterHeaderTitle || SOCIETY_FULL_NAME)}</div>`
             }
           </div>
         </div>
@@ -1382,7 +1407,7 @@ const Meetings = () => {
 
       ${letterCopyToList.trim() ? `
         <div style="margin-top: 20px; font-size: ${Math.max(11.5, letterFontSize - 1.5)}px; max-width: 65%; white-space: pre-line; line-height: 1.45;">
-          <div style="font-weight: bold; text-decoration: underline; margin-bottom: 3px;">प्रत माहितीस सादर:-</div>${escapeHtml(letterCopyToList.trim())}
+          <div style="font-weight: bold; text-decoration: underline; margin-bottom: 3px;">प्रत माहितीस सादर:-</div>${renderDvotHtmlPreservingEmails(letterCopyToList.trim())}
         </div>
       ` : ''}
     `;
