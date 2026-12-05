@@ -528,6 +528,22 @@ function resolveFollowUpForEntity(
   };
 }
 
+const isLetterOrNoteDraftQuery = (q: string, raw: string): boolean => {
+  if (
+    /[?]$/.test(raw.trim()) &&
+    hasAny(q, ['येईल का', 'शकतो का', 'शकते का', 'कसे करावे', 'कसा करावा', 'how can']) &&
+    !hasAny(q, ['—', '->'])
+  ) {
+    return false;
+  }
+  return (
+    (hasAny(q, ['अधिकृत पत्र', 'गोदाम भाडे', 'कस्टम नोट', 'निबंधक पत्र', 'बँक पत्र']) &&
+      hasAny(q, ['लिह', 'बनव', 'तयार', 'दे', 'draft', 'write', 'create'])) ||
+    (/पत्र/.test(raw) && hasAny(q, ['लिह', 'बनव', 'तयार', 'मसुदा', 'ड्राफ्ट', 'draft', 'write'])) ||
+    (/नोट/.test(raw) && hasAny(q, ['लिह', 'बनव', 'तयार', 'मसुदा', 'ड्राफ्ट']) && !hasAny(q, ['नोंदवही', 'टेबल']))
+  );
+};
+
 function parseLocalAppMutation(rawQuery: string, ctx: LocalMitraContext): LocalMitraResponse | null {
   const raw = rawQuery.trim();
   const q = norm(raw);
@@ -736,12 +752,7 @@ function parseLocalAppMutation(rawQuery: string, ctx: LocalMitraContext): LocalM
     };
   }
 
-  // 6. Local/Offline Official Letter or Custom Note Draft (defer to Gemini when Cloud AI is available unless offline fallback)
-  const isLetterDraftReq =
-    hasAny(q, ['अधिकृत पत्र', 'गोदाम भाडे', 'कस्टम नोट', 'निबंधक पत्र', 'बँक पत्र']) &&
-    hasAny(q, ['लिह', 'बनव', 'तयार', 'दे', 'draft', 'write', 'create']) ||
-    (/पत्र/.test(raw) && hasAny(q, ['लिहून दे', 'लिही', 'बनव', 'तयार कर', 'मसुदा', 'draft letter', 'write letter'])) ||
-    (/नोट/.test(raw) && hasAny(q, ['लिहून दे', 'बनव', 'तयार कर', 'मसुदा']) && !hasAny(q, ['नोंदवही', 'टेबल']));
+  const isLetterDraftReq = isLetterOrNoteDraftQuery(q, raw);
 
   if (isLetterDraftReq && !ctx.canUseCloudAI) {
     const todayIso = new Date().toISOString().slice(0, 10);
@@ -834,10 +845,16 @@ export function resolveLocalMitraQuery(
   const q = norm(rawQuery);
   if (!q) return { handled: false, text: '' };
 
-  // Check local mutation actions (Create Table, Rename Column, App Settings)
+  // Check local mutation actions (Create Table, Rename Column, App Settings, Offline Letter Draft)
   const mutationMatch = parseLocalAppMutation(rawQuery, ctx);
   if (mutationMatch) {
     return mutationMatch;
+  }
+
+  // If Cloud AI (Gemini) is available and user wants to draft a custom letter/note,
+  // defer cleanly to Gemini so local help keywords (like 'मर्यादा', 'बँक', 'कमिशन') never hijack it.
+  if (ctx.canUseCloudAI && isLetterOrNoteDraftQuery(q, rawQuery)) {
+    return { handled: false, text: '' };
   }
 
   // 1. Help / Capabilities Guide
@@ -867,7 +884,7 @@ export function resolveLocalMitraQuery(
   const isPronounRef = hasAny(q, ['त्यांचा', 'त्यांची', 'त्यांचे', 'त्यांना', 'तिचा', 'तिचे', 'तिला', 'यांचा', 'यांची', 'यांचे', 'their', 'his', 'her']);
 
   if (
-    hasAny(q, ['7/12', '७/१२', 'सातबारा', 'आराजी', 'हेक्टर', 'गुंठे', 'गट क्र', 'satbara', 'ha.r', 'मर्यादा']) &&
+    hasAny(q, ['7/12', '७/१२', 'सातबारा', 'आराजी', 'हेक्टर', 'गुंठे', 'गट क्र', 'satbara', 'ha.r', 'खरेदी मर्यादा']) &&
     (isAskingHowToGuide || !lastEntity) &&
     !hasAny(q, ['दर किती', 'सध्याचा दर', 'limit किती']) &&
     !(lastEntity && isPronounRef)
