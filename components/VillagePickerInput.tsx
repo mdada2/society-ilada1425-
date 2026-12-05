@@ -8,6 +8,7 @@ interface VillagePickerInputProps {
   placeholder?: string;
   inputClassName?: string;
   showQuickChips?: boolean;
+  disabled?: boolean;
 }
 
 const VillagePickerInput: React.FC<VillagePickerInputProps> = ({
@@ -16,11 +17,16 @@ const VillagePickerInput: React.FC<VillagePickerInputProps> = ({
   villages,
   placeholder = 'गावाचे नाव निवडा किंवा टाईप करा',
   inputClassName = 'w-full p-2 pr-8 border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-900 dark:text-white',
-  showQuickChips = false
+  showQuickChips = false,
+  disabled = false
 }) => {
   const [open, setOpen] = useState(false);
   const wrapperRef = useRef<HTMLDivElement>(null);
   const listId = useId();
+
+  useEffect(() => {
+    if (disabled) setOpen(false);
+  }, [disabled]);
 
   useEffect(() => {
     if (!open) return;
@@ -40,13 +46,15 @@ const VillagePickerInput: React.FC<VillagePickerInputProps> = ({
       <div className="relative flex items-center">
         <input
           type="text"
-          list={listId}
+          list={disabled ? undefined : listId}
           value={value}
-          onChange={e => onChange(e.target.value)}
+          onChange={e => !disabled && onChange(e.target.value)}
           placeholder={placeholder}
+          readOnly={disabled}
+          disabled={disabled}
           className={inputClassName}
         />
-        {villages.length > 0 && (
+        {!disabled && villages.length > 0 && (
           <button
             type="button"
             onClick={() => setOpen(prev => !prev)}
@@ -64,7 +72,7 @@ const VillagePickerInput: React.FC<VillagePickerInputProps> = ({
         ))}
       </datalist>
 
-      {open && villages.length > 0 && (
+      {!disabled && open && villages.length > 0 && (
         <div className="absolute left-0 top-full mt-1 z-50 w-full min-w-[170px] max-h-48 overflow-y-auto rounded-xl border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-800 shadow-xl py-1">
           <div className="px-2.5 py-1 text-[10px] font-bold text-slate-400 uppercase border-b dark:border-slate-700">
             गावांची यादी ({villages.length})
@@ -93,7 +101,7 @@ const VillagePickerInput: React.FC<VillagePickerInputProps> = ({
         </div>
       )}
 
-      {showQuickChips && villages.length > 0 && (
+      {!disabled && showQuickChips && villages.length > 0 && (
         <div className="flex flex-wrap gap-1 mt-1.5">
           {villages.slice(0, 6).map(v => {
             const isSelected = trimmedVal === v;

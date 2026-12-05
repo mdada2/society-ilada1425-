@@ -1,7 +1,17 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { format } from 'date-fns';
-import { AlertCircle, Save, UserCheck, X } from 'lucide-react';
+import {
+  Lock,
+  RotateCcw,
+  Save,
+  ShieldAlert,
+  ShoppingBag,
+  Sparkles,
+  UserCheck,
+  UserX,
+  X
+} from 'lucide-react';
 import {
   Member,
   PaddyCommissionConfig,
@@ -9,6 +19,7 @@ import {
   PaddySeason,
   PaddyTokenRecord
 } from '../types';
+import { useDialog } from '../context/DialogContext';
 import { collectUniqueVillages, formatHaRDisplay, isAsciiEnglishText, parseNumericInput } from '../utils/paddySatbara';
 import VillagePickerInput from './VillagePickerInput';
 
@@ -76,8 +87,84 @@ const normText = (v?: string) =>
     .toLowerCase()
     .replace(/\s+/g, ' ');
 
+const normTokenNo = (v?: string) =>
+  String(v || '')
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, '');
+
 const isGradeAVariety = (v?: string) =>
   /grade[\s_-]*a|ग्रेड|अव्वल|super|fine/i.test(String(v || ''));
+
+interface UnifiedFarmerOption {
+  uid: string;
+  kind: 'member' | 'non_member';
+  season?: string;
+  memberId?: string;
+  memberNo?: string;
+  paddyFarmerId?: string;
+  govtFarmerId?: string;
+  name: string;
+  nameEn?: string;
+  village: string;
+  villageEn?: string;
+  mobile?: string;
+  aadhar?: string;
+  bankAccountNo?: string;
+  isTribal?: boolean;
+  tokenCount: number;
+}
+
+const suggestNextUniqueToken = (
+  seasonTokens: PaddyTokenRecord[],
+  farmerTokens: PaddyTokenRecord[],
+  currentInput: string,
+  seasonCode: string
+): string => {
+  const usedSet = new Set(seasonTokens.map(t => normTokenNo(t.tokenNumber)).filter(Boolean));
+  const typed = currentInput.trim();
+  const seed = typed || farmerTokens[0]?.tokenNumber?.trim() || seasonTokens[0]?.tokenNumber?.trim() || '';
+
+  if (seed) {
+    const trailingMatch = seed.match(/^(.*?)(\d+)$/);
+    if (trailingMatch) {
+      const prefix = trailingMatch[1];
+      const numStr = trailingMatch[2];
+      const padLen = numStr.length;
+      let startNum = parseInt(numStr, 10) + 1;
+
+      if (!typed) {
+        // When suggesting automatically, jump past highest existing token with the same prefix in the season.
+        let maxMatching = startNum - 1;
+        seasonTokens.forEach(t => {
+          const m = String(t.tokenNumber || '').trim().match(/^(.*?)(\d+)$/);
+          if (m && m[1].toLowerCase() === prefix.toLowerCase()) {
+            const parsed = parseInt(m[2], 10);
+            if (parsed > maxMatching) maxMatching = parsed;
+          }
+        });
+        startNum = maxMatching + 1;
+      }
+
+      for (let i = 0; i < 5000; i++) {
+        const candidate = `${prefix}${String(startNum + i).padStart(padLen, '0')}`;
+        if (!usedSet.has(normTokenNo(candidate))) return candidate;
+      }
+    } else {
+      for (let i = 2; i < 5000; i++) {
+        const candidate = `${seed}-${i}`;
+        if (!usedSet.has(normTokenNo(candidate))) return candidate;
+      }
+    }
+  }
+
+  const basePrefix = seasonCode ? `${seasonCode}-` : 'TK-';
+  for (let i = 1; i < 5000; i++) {
+    const candidate = `${basePrefix}${String(i).padStart(3, '0')}`;
+    if (!usedSet.has(normTokenNo(candidate))) return candidate;
+  }
+  return `TK-${Date.now().toString().slice(-5)}`;
+};
 
 const PaddyTokenModal: React.FC<PaddyTokenModalProps> = ({
   isOpen,
@@ -97,9 +184,12 @@ const PaddyTokenModal: React.FC<PaddyTokenModalProps> = ({
   findMemberMatch,
   onSave
 }) => {
+  const { showToast } = useDialog();
+  const tokenNoInputRef = useRef<HTMLInputElement>(null);
   const activeBagWeight = defaultBagWeightQtl && defaultBagWeightQtl > 0 ? defaultBagWeightQtl : 0.40;
   const [tkSeason, setTkSeason] = useState(defaultSeasonCode);
   const [memberLookupSearch, setMemberLookupSearch] = useState('');
+  const [selectedSavedFarmerTag, setSelectedSavedFarmerTag] = useState('');
   const [tkMemberId, setTkMemberId] = useState('');
   const [tkMemberNo, setTkMemberNo] = useState('');
   const [tkPaddyFarmerId, setTkPaddyFarmerId] = useState('');
@@ -144,6 +234,7 @@ const PaddyTokenModal: React.FC<PaddyTokenModalProps> = ({
         lockedMember || (editingToken.memberId ? members.find(m => m.id === editingToken.memberId) : undefined);
       setTkSeason(editingToken.season || defaultSeasonCode);
       setMemberLookupSearch('');
+      setSelectedSavedFarmerTag('');
       setTkMemberId(editingToken.memberId || editMatchedMember?.id || '');
       setTkMemberNo(editingToken.memberNo || editMatchedMember?.memberNo || '');
       setTkPaddyFarmerId(editingToken.paddyFarmerId || editMatchedMember?.paddyFarmerId || '');
@@ -189,6 +280,7 @@ const PaddyTokenModal: React.FC<PaddyTokenModalProps> = ({
     const { commonMsp } = getSeasonRates(targetSeason);
     setTkSeason(targetSeason);
     setMemberLookupSearch('');
+    setSelectedSavedFarmerTag('');
     setTkTokenNo('');
     setTkPurchaseDate(format(new Date(), 'yyyy-MM-dd'));
     setTkVariety('सामान्य (Common)');
@@ -266,21 +358,168 @@ const PaddyTokenModal: React.FC<PaddyTokenModalProps> = ({
     [tkSeason, paddyCommissionConfigs, defaultSettingsMspCommon, defaultSettingsMspGradeA]
   );
 
-  const memberDropdownResults = useMemo(() => {
-    if (lockedMember) return [];
-    const q = memberLookupSearch.trim().toLowerCase();
+  const isFarmerLocked = Boolean(lockedMember || prefillFarmer || selectedSavedFarmerTag || editingToken);
+  const canClearLockedSelection = Boolean(selectedSavedFarmerTag && !lockedMember && !prefillFarmer && !editingToken);
+
+  const lockedFieldCls =
+    'bg-slate-100/95 dark:bg-slate-800/80 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 cursor-not-allowed select-all';
+  const editableFieldCls = 'bg-slate-50 dark:bg-slate-900 dark:text-white border dark:border-slate-600';
+
+  const unifiedSearchResults = useMemo((): UnifiedFarmerOption[] => {
+    if (lockedMember || prefillFarmer || editingToken) return [];
+    const q = normText(memberLookupSearch);
     if (!q) return [];
-    return members
-      .filter(m =>
+
+    const options: UnifiedFarmerOption[] = [];
+    const seenMemberIds = new Set<string>();
+    const seenPidKeys = new Set<string>();
+    const seenNameVillage = new Set<string>();
+
+    const countTokensForFarmer = (memberId?: string, pid?: string) =>
+      paddyTokens.filter(
+        t =>
+          t.season === tkSeason &&
+          ((memberId && t.memberId === memberId) || (pid && normText(t.paddyFarmerId) === normText(pid)))
+      ).length;
+
+    // 1. Registered Society Members
+    members.forEach(m => {
+      const matched =
         m.name.toLowerCase().includes(q) ||
         (m.nameEn || '').toLowerCase().includes(q) ||
         m.memberNo.toLowerCase().includes(q) ||
         (m.paddyFarmerId || '').toLowerCase().includes(q) ||
         (m.farmerId || '').toLowerCase().includes(q) ||
-        (m.mobile || '').includes(q)
+        (m.village || '').toLowerCase().includes(q) ||
+        (m.mobile || '').includes(q);
+      if (!matched) return;
+      seenMemberIds.add(m.id);
+      if (m.paddyFarmerId) seenPidKeys.add(normText(m.paddyFarmerId));
+      seenNameVillage.add(`${normText(m.name)}_${normText(m.village)}`);
+      options.push({
+        uid: `m_${m.id}`,
+        kind: 'member',
+        memberId: m.id,
+        memberNo: m.memberNo,
+        paddyFarmerId: m.paddyFarmerId,
+        govtFarmerId: m.farmerId,
+        name: m.name,
+        nameEn: m.nameEn,
+        village: m.village,
+        villageEn: m.villageEn,
+        mobile: m.mobile,
+        aadhar: m.aadhar,
+        bankAccountNo: m.bankAccountNo,
+        isTribal: m.category === 'ST',
+        tokenCount: countTokensForFarmer(m.id, m.paddyFarmerId)
+      });
+    });
+
+    // 2. Saved Non-Member Farmer Profiles (active season prioritized)
+    const sortedProfiles = [...paddyFarmerProfiles].sort((a, b) => {
+      if (a.season === tkSeason && b.season !== tkSeason) return -1;
+      if (b.season === tkSeason && a.season !== tkSeason) return 1;
+      return (b.timestamp || 0) - (a.timestamp || 0);
+    });
+
+    sortedProfiles.forEach(p => {
+      if (p.memberId && seenMemberIds.has(p.memberId)) return;
+      const pidNorm = normText(p.paddyFarmerId);
+      const nvNorm = `${normText(p.name)}_${normText(p.village)}`;
+      if (pidNorm && seenPidKeys.has(pidNorm)) return;
+      if (!pidNorm && seenNameVillage.has(nvNorm)) return;
+
+      const matched =
+        p.name.toLowerCase().includes(q) ||
+        (p.nameEn || '').toLowerCase().includes(q) ||
+        (p.paddyFarmerId || '').toLowerCase().includes(q) ||
+        (p.govtFarmerId || '').toLowerCase().includes(q) ||
+        (p.village || '').toLowerCase().includes(q) ||
+        (p.mobile || '').includes(q) ||
+        (p.aadhar || '').includes(q);
+      if (!matched) return;
+
+      if (pidNorm) seenPidKeys.add(pidNorm);
+      seenNameVillage.add(nvNorm);
+      options.push({
+        uid: `p_${p.id}`,
+        kind: 'non_member',
+        season: p.season,
+        memberId: p.memberId,
+        memberNo: p.memberNo,
+        paddyFarmerId: p.paddyFarmerId,
+        govtFarmerId: p.govtFarmerId,
+        name: p.name,
+        nameEn: p.nameEn,
+        village: p.village,
+        villageEn: p.villageEn,
+        mobile: p.mobile,
+        aadhar: p.aadhar,
+        bankAccountNo: p.bankAccountNo,
+        isTribal: p.isTribal,
+        tokenCount: countTokensForFarmer(p.memberId, p.paddyFarmerId)
+      });
+    });
+
+    // 3. Any saved non-member farmer present only in paddyTokens
+    paddyTokens.forEach(t => {
+      if (t.memberId && seenMemberIds.has(t.memberId)) return;
+      const pidNorm = normText(t.paddyFarmerId);
+      const nvNorm = `${normText(t.farmerName)}_${normText(t.village)}`;
+      if (pidNorm && seenPidKeys.has(pidNorm)) return;
+      if (!pidNorm && seenNameVillage.has(nvNorm)) return;
+
+      const matched =
+        t.farmerName.toLowerCase().includes(q) ||
+        (t.farmerNameEn || '').toLowerCase().includes(q) ||
+        (t.paddyFarmerId || '').toLowerCase().includes(q) ||
+        (t.govtFarmerId || '').toLowerCase().includes(q) ||
+        (t.village || '').toLowerCase().includes(q) ||
+        (t.mobile || '').includes(q);
+      if (!matched) return;
+
+      if (pidNorm) seenPidKeys.add(pidNorm);
+      seenNameVillage.add(nvNorm);
+      options.push({
+        uid: `tok_${t.id}`,
+        kind: 'non_member',
+        season: t.season,
+        memberId: t.memberId,
+        memberNo: t.memberNo,
+        paddyFarmerId: t.paddyFarmerId,
+        govtFarmerId: t.govtFarmerId,
+        name: t.farmerName,
+        nameEn: t.farmerNameEn,
+        village: t.village,
+        mobile: t.mobile,
+        aadhar: t.aadhar,
+        bankAccountNo: t.bankAccountNo,
+        isTribal: t.isTribal,
+        tokenCount: countTokensForFarmer(t.memberId, t.paddyFarmerId)
+      });
+    });
+
+    return options.slice(0, 10);
+  }, [members, paddyFarmerProfiles, paddyTokens, tkSeason, memberLookupSearch, lockedMember, prefillFarmer, editingToken]);
+
+  const seasonTokensList = useMemo(
+    () => paddyTokens.filter(t => t.season === tkSeason && t.id !== editingToken?.id),
+    [paddyTokens, tkSeason, editingToken?.id]
+  );
+
+  const farmerSeasonTokens = useMemo(() => {
+    const pid = normText(tkPaddyFarmerId);
+    const cleanName = normText(tkFarmerName);
+    if (!pid && !tkMemberId && !cleanName) return [];
+    return seasonTokensList
+      .filter(
+        t =>
+          (tkMemberId && t.memberId === tkMemberId) ||
+          (pid && normText(t.paddyFarmerId) === pid) ||
+          (isFarmerLocked && !pid && cleanName && normText(t.farmerName) === cleanName)
       )
-      .slice(0, 8);
-  }, [members, memberLookupSearch, lockedMember]);
+      .sort((a, b) => (b.purchaseDate || '').localeCompare(a.purchaseDate || '') || b.timestamp - a.timestamp);
+  }, [seasonTokensList, tkPaddyFarmerId, tkMemberId, tkFarmerName, isFarmerLocked]);
 
   const activeTokenFarmerQuota = useMemo(() => {
     const pid = normText(tkPaddyFarmerId);
@@ -291,14 +530,7 @@ const PaddyTokenModal: React.FC<PaddyTokenModalProps> = ({
     );
     const totalHa = prof?.totalPaddyAreaHa || 0;
     const satbaraCount = prof?.satbaraList?.length || 0;
-    const otherSoldQtl = paddyTokens
-      .filter(
-        t =>
-          t.season === tkSeason &&
-          t.id !== editingToken?.id &&
-          ((pid && normText(t.paddyFarmerId) === pid) || (tkMemberId && t.memberId === tkMemberId))
-      )
-      .reduce((s, t) => s + (Number(t.weightQtl) || 0), 0);
+    const otherSoldQtl = farmerSeasonTokens.reduce((s, t) => s + (Number(t.weightQtl) || 0), 0);
     const maxQtl = limitPerHa > 0 && totalHa > 0 ? Number((totalHa * limitPerHa).toFixed(2)) : 0;
     return {
       hasArea: totalHa > 0 || satbaraCount > 0,
@@ -307,18 +539,18 @@ const PaddyTokenModal: React.FC<PaddyTokenModalProps> = ({
       otherSoldQtl,
       maxQtl
     };
-  }, [paddyFarmerProfiles, paddyTokens, tkSeason, tkPaddyFarmerId, tkMemberId, editingToken?.id, limitPerHa]);
+  }, [paddyFarmerProfiles, farmerSeasonTokens, tkSeason, tkPaddyFarmerId, tkMemberId, limitPerHa]);
 
   const duplicateTokenMatch = useMemo(() => {
-    const cleanTok = normText(tkTokenNo);
+    const cleanTok = normTokenNo(tkTokenNo);
     if (!cleanTok) return null;
-    return paddyTokens.find(
-      t =>
-        t.season === tkSeason &&
-        t.id !== editingToken?.id &&
-        normText(t.tokenNumber) === cleanTok
-    ) || null;
-  }, [paddyTokens, tkSeason, tkTokenNo, editingToken?.id]);
+    return seasonTokensList.find(t => normTokenNo(t.tokenNumber) === cleanTok) || null;
+  }, [seasonTokensList, tkTokenNo]);
+
+  const suggestedNextToken = useMemo(
+    () => suggestNextUniqueToken(seasonTokensList, farmerSeasonTokens, tkTokenNo, tkSeason),
+    [seasonTokensList, farmerSeasonTokens, tkTokenNo, tkSeason]
+  );
 
   const villageSuggestions = useMemo(
     () => collectUniqueVillages(members, paddyFarmerProfiles, paddyTokens, ['इळदा', lockedMember?.village]),
@@ -353,20 +585,41 @@ const PaddyTokenModal: React.FC<PaddyTokenModalProps> = ({
     updateWeightOrRate(nextWeight, tkRatePerQtl);
   };
 
-  const handleSelectMember = (m: Member) => {
-    setTkMemberId(m.id);
-    setTkMemberNo(m.memberNo);
-    setTkFarmerName(m.name);
-    setTkFarmerNameEn(m.nameEn || '');
-    setTkVillage(m.village);
-    setTkVillageEn(m.villageEn || '');
-    setTkTribalStatus(m.category === 'ST' ? 'tribal' : 'non_tribal');
-    setTkMobile(m.mobile || '');
-    setTkAadhar(m.aadhar || '');
-    setTkBankAcc(m.bankAccountNo || '');
-    if (m.paddyFarmerId) setTkPaddyFarmerId(m.paddyFarmerId);
-    if (m.farmerId) setTkGovtFarmerId(m.farmerId);
+  const handleSelectSearchFarmer = (opt: UnifiedFarmerOption) => {
+    setTkMemberId(opt.memberId || '');
+    setTkMemberNo(opt.memberNo || '');
+    setTkFarmerName(opt.name);
+    setTkFarmerNameEn(opt.nameEn || '');
+    setTkVillage(opt.village || 'इळदा');
+    setTkVillageEn(opt.villageEn || '');
+    setTkTribalStatus(opt.isTribal === true ? 'tribal' : opt.isTribal === false ? 'non_tribal' : '');
+    setTkMobile(opt.mobile || '');
+    setTkAadhar(opt.aadhar || '');
+    setTkBankAcc(opt.bankAccountNo || '');
+    setTkPaddyFarmerId(opt.paddyFarmerId || '');
+    setTkGovtFarmerId(opt.govtFarmerId || '');
+    setSelectedSavedFarmerTag(
+      opt.kind === 'member'
+        ? `संस्था सभासद #${opt.memberNo || '-'}`
+        : `जतन बिगर-सभासद शेतकरी${opt.season ? ` (${opt.season})` : ''}`
+    );
     setMemberLookupSearch('');
+  };
+
+  const handleClearSavedFarmerSelection = () => {
+    setSelectedSavedFarmerTag('');
+    setTkMemberId('');
+    setTkMemberNo('');
+    setTkPaddyFarmerId('');
+    setTkGovtFarmerId('');
+    setTkFarmerName('');
+    setTkFarmerNameEn('');
+    setTkVillage('इळदा');
+    setTkVillageEn('');
+    setTkTribalStatus('');
+    setTkMobile('');
+    setTkAadhar('');
+    setTkBankAcc('');
   };
 
   const handleSeasonChange = (nextSeason: string) => {
@@ -383,7 +636,18 @@ const PaddyTokenModal: React.FC<PaddyTokenModalProps> = ({
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!tkFarmerName.trim() || !tkTokenNo.trim()) {
-      alert('शेतकऱ्याचे नाव आणि टोकन क्रमांक आवश्यक आहे.');
+      showToast('शेतकऱ्याचे नाव आणि टोकन क्रमांक आवश्यक आहे.', 'warning', 'माहिती अपूर्ण');
+      if (!tkTokenNo.trim()) tokenNoInputRef.current?.focus();
+      return;
+    }
+
+    if (duplicateTokenMatch) {
+      showToast(
+        `टोकन क्रमांक "${tkTokenNo.trim()}" हंगाम ${tkSeason} मध्ये आधीच वापरला आहे (${duplicateTokenMatch.farmerName})! कृपया नवीन युनिक टोकन क्रमांक द्या.`,
+        'error',
+        'Duplicate टोकन नाही चालणार'
+      );
+      tokenNoInputRef.current?.focus();
       return;
     }
 
@@ -457,7 +721,7 @@ const PaddyTokenModal: React.FC<PaddyTokenModalProps> = ({
     };
 
     let memberPatch: PaddyTokenMemberPatch | undefined;
-    if (matched && syncPaddyIdToMember) {
+    if (matched && syncPaddyIdToMember && !isFarmerLocked) {
       const trimmedPid = tkPaddyFarmerId.trim();
       const patch: PaddyTokenMemberPatch = { memberId: matched.id };
       let hasChange = false;
@@ -546,64 +810,154 @@ const PaddyTokenModal: React.FC<PaddyTokenModalProps> = ({
                   ७/१२ ID: {lockedMember.farmerId || 'नाही'} • प्रवर्ग: {lockedMember.category === 'ST' ? 'आदिवासी (ST)' : `${lockedMember.category} (गैर-आदि)`}
                 </div>
               </div>
-            ) : (
+            ) : prefillFarmer ? (
+              <div className="sm:col-span-2 flex flex-col justify-center">
+                <div className="flex items-center gap-1.5 text-xs font-bold text-indigo-700 dark:text-indigo-300">
+                  <Lock size={14} />
+                  <span>
+                    निवडलेला शेतकरी: {tkFarmerName} ({tkVillage || '-'})
+                    {tkMemberNo ? ` • सभासद #${tkMemberNo}` : ' • बिगर-सभासद'}
+                  </span>
+                </div>
+                <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                  महामंडळ ID: {tkPaddyFarmerId || '-'} {tkGovtFarmerId ? `• AgriStack ID: ${tkGovtFarmerId}` : ''}
+                </div>
+              </div>
+            ) : !editingToken ? (
               <div className="sm:col-span-2">
                 <label className="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1">
-                  संस्थेचा सभासद असल्यास येथे शोधा व निवडा (ऐच्छिक):
+                  आधी जतन शेतकरी शोधा — संस्थेचा सभासद किंवा बिगर-सभासद (ऐच्छिक):
                 </label>
                 <input
                   type="text"
                   value={memberLookupSearch}
                   onChange={e => setMemberLookupSearch(e.target.value)}
-                  placeholder="नाव, सभासद क्र., महामंडळ Farmer ID किंवा ७/१२ ID ने शोधा..."
+                  placeholder="नाव, सभासद क्र., महामंडळ Farmer ID, ७/१२ ID किंवा मोबाईलने शोधा..."
                   className="w-full p-2 text-xs border dark:border-slate-600 rounded-lg bg-white dark:bg-slate-800 dark:text-white"
                 />
-                {memberDropdownResults.length > 0 && (
-                  <div className="mt-1.5 border dark:border-slate-700 rounded-lg divide-y dark:divide-slate-700 max-h-36 overflow-y-auto bg-white dark:bg-slate-800">
-                    {memberDropdownResults.map(m => (
+                {unifiedSearchResults.length > 0 && (
+                  <div className="mt-1.5 border dark:border-slate-700 rounded-lg divide-y dark:divide-slate-700 max-h-44 overflow-y-auto bg-white dark:bg-slate-800 shadow-lg">
+                    {unifiedSearchResults.map(opt => (
                       <button
                         type="button"
-                        key={m.id}
-                        onClick={() => handleSelectMember(m)}
-                        className="w-full px-3 py-1.5 text-left text-xs hover:bg-blue-50 dark:hover:bg-blue-900/30 flex justify-between items-center"
+                        key={opt.uid}
+                        onClick={() => handleSelectSearchFarmer(opt)}
+                        className="w-full px-3 py-2 text-left text-xs hover:bg-blue-50 dark:hover:bg-blue-900/30 flex justify-between items-center gap-2"
                       >
-                        <span className="font-bold text-slate-800 dark:text-white">#{m.memberNo} — {m.name} ({m.village})</span>
-                        <span className="text-[10px] text-slate-500">
-                          {m.paddyFarmerId ? `महामंडळ ID: ${m.paddyFarmerId}` : m.farmerId ? `७/१२ ID: ${m.farmerId}` : ''}
+                        <div className="min-w-0">
+                          <div className="font-bold text-slate-800 dark:text-white flex flex-wrap items-center gap-1.5">
+                            {opt.kind === 'member' ? (
+                              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 dark:bg-emerald-900/50 dark:text-emerald-300 text-[10px]">
+                                <UserCheck size={10} /> सभासद #{opt.memberNo}
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 dark:bg-amber-900/50 dark:text-amber-300 text-[10px]">
+                                <UserX size={10} /> बिगर-सभासद {opt.season ? `(${opt.season})` : ''}
+                              </span>
+                            )}
+                            <span className="truncate">{opt.name} ({opt.village})</span>
+                          </div>
+                          {(opt.paddyFarmerId || opt.mobile || opt.govtFarmerId) && (
+                            <div className="text-[10px] text-slate-500 mt-0.5 truncate">
+                              {opt.paddyFarmerId ? `महामंडळ ID: ${opt.paddyFarmerId}` : ''}
+                              {opt.govtFarmerId ? ` • ७/१२ ID: ${opt.govtFarmerId}` : ''}
+                              {opt.mobile ? ` • 📞 ${opt.mobile}` : ''}
+                            </div>
+                          )}
+                        </div>
+                        <span className={`shrink-0 px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                          opt.tokenCount === 0
+                            ? 'bg-slate-100 text-slate-600 dark:bg-slate-700 dark:text-slate-300'
+                            : 'bg-blue-50 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300'
+                        }`}>
+                          {opt.tokenCount === 0 ? '० टोकन' : `${opt.tokenCount} टोकन`}
                         </span>
                       </button>
                     ))}
                   </div>
                 )}
-                {tkMemberId && (
-                  <div className="mt-1.5 flex items-center justify-between text-xs text-emerald-700 dark:text-emerald-400 font-bold">
-                    <span>लिंक केलेला सभासद: #{tkMemberNo} ({tkFarmerName})</span>
-                    <button type="button" onClick={() => { setTkMemberId(''); setTkMemberNo(''); }} className="text-red-500 underline text-[11px]">लिंक काढा</button>
+                {canClearLockedSelection && (
+                  <div className="mt-1.5 flex items-center justify-between gap-2 text-xs bg-indigo-50 dark:bg-indigo-950/40 px-2.5 py-1.5 rounded-lg border border-indigo-200 dark:border-indigo-800">
+                    <span className="font-bold text-indigo-800 dark:text-indigo-200 flex items-center gap-1 truncate">
+                      <Lock size={12} /> {selectedSavedFarmerTag}: {tkFarmerName}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={handleClearSavedFarmerSelection}
+                      className="shrink-0 inline-flex items-center gap-1 text-red-600 dark:text-red-400 hover:underline font-bold text-[11px]"
+                    >
+                      <RotateCcw size={11} /> निवड बदला
+                    </button>
                   </div>
                 )}
+              </div>
+            ) : (
+              <div className="sm:col-span-2 flex items-center text-xs font-bold text-slate-600 dark:text-slate-300">
+                <Lock size={14} className="mr-1.5 text-indigo-500" /> टोकन क्र. {editingToken.tokenNumber} मधील जतन शेतकरी माहिती
               </div>
             )}
           </div>
 
+          {isFarmerLocked && (
+            <div className="px-3 py-2 rounded-xl bg-amber-50/80 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 text-[11px] font-semibold text-amber-800 dark:text-amber-200 flex items-center gap-2">
+              <Lock size={14} className="shrink-0 text-amber-600 dark:text-amber-400" />
+              <span>
+                जतन केलेल्या शेतकऱ्याची वैयक्तिक माहिती सुरक्षिततेसाठी <b>Read-Only</b> ठेवली आहे; बदल करायचा असल्यास शेतकऱ्याच्या <b>प्रोफाईल मधून Edit</b> करा.
+              </span>
+            </div>
+          )}
+
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-bold text-indigo-700 dark:text-indigo-300 mb-1">महामंडळ Farmer ID *</label>
-              <input type="text" value={tkPaddyFarmerId} onChange={e => setTkPaddyFarmerId(e.target.value)} placeholder="उदा. MH-PADDY-1025" className="w-full p-2 border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-900 dark:text-white font-mono" />
+              <input
+                type="text"
+                value={tkPaddyFarmerId}
+                onChange={e => !isFarmerLocked && setTkPaddyFarmerId(e.target.value)}
+                readOnly={isFarmerLocked}
+                placeholder="उदा. MH-PADDY-1025"
+                className={`w-full p-2 border rounded-lg font-mono ${isFarmerLocked ? lockedFieldCls : editableFieldCls}`}
+              />
             </div>
             <div>
               <label className="block text-xs font-bold text-emerald-700 dark:text-emerald-300 mb-1">Govt Farmer ID (७/१२ AgriStack ID)</label>
-              <input type="text" value={tkGovtFarmerId} onChange={e => setTkGovtFarmerId(e.target.value)} placeholder="उदा. ११/१२ अंकी AgriStack ID" className="w-full p-2 border border-emerald-300 dark:border-emerald-700 rounded-lg bg-emerald-50/40 dark:bg-slate-900 dark:text-white font-mono" />
+              <input
+                type="text"
+                value={tkGovtFarmerId}
+                onChange={e => !isFarmerLocked && setTkGovtFarmerId(e.target.value)}
+                readOnly={isFarmerLocked}
+                placeholder="उदा. ११/१२ अंकी AgriStack ID"
+                className={`w-full p-2 border rounded-lg font-mono ${
+                  isFarmerLocked
+                    ? lockedFieldCls
+                    : 'border-emerald-300 dark:border-emerald-700 bg-emerald-50/40 dark:bg-slate-900 dark:text-white'
+                }`}
+              />
             </div>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-bold text-slate-500 mb-1">शेतकऱ्याचे नाव (मराठी) *</label>
-              <input type="text" value={tkFarmerName} onChange={e => setTkFarmerName(e.target.value)} required className="w-full p-2 border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-900 dark:text-white" />
+              <input
+                type="text"
+                value={tkFarmerName}
+                onChange={e => !isFarmerLocked && setTkFarmerName(e.target.value)}
+                readOnly={isFarmerLocked}
+                required
+                className={`w-full p-2 border rounded-lg ${isFarmerLocked ? lockedFieldCls : editableFieldCls}`}
+              />
             </div>
             <div>
               <label className="block text-xs font-bold text-slate-500 mb-1">इंग्रजी नाव (NameEn)</label>
-              <input type="text" value={tkFarmerNameEn} onChange={e => setTkFarmerNameEn(e.target.value)} placeholder="Sujan Isar Bagderiya" className="w-full p-2 border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-900 dark:text-white" />
+              <input
+                type="text"
+                value={tkFarmerNameEn}
+                onChange={e => !isFarmerLocked && setTkFarmerNameEn(e.target.value)}
+                readOnly={isFarmerLocked}
+                placeholder="Sujan Isar Bagderiya"
+                className={`w-full p-2 border rounded-lg ${isFarmerLocked ? lockedFieldCls : editableFieldCls}`}
+              />
             </div>
           </div>
 
@@ -615,15 +969,18 @@ const PaddyTokenModal: React.FC<PaddyTokenModalProps> = ({
                 onChange={setTkVillage}
                 villages={villageSuggestions}
                 placeholder="गाव निवडा किंवा नवीन टाईप करा"
-                showQuickChips
+                showQuickChips={!isFarmerLocked}
+                disabled={isFarmerLocked}
+                inputClassName={`w-full p-2 pr-8 border rounded-lg ${isFarmerLocked ? lockedFieldCls : editableFieldCls}`}
               />
             </div>
             <div>
               <label className="block text-xs font-bold text-purple-700 dark:text-purple-300 mb-1">शेतकरी प्रवर्ग (आदिवासी / गैर-आदिवासी)</label>
               <select
                 value={tkTribalStatus}
-                onChange={e => setTkTribalStatus(e.target.value as any)}
-                className="w-full p-2 border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-900 dark:text-white font-bold"
+                onChange={e => !isFarmerLocked && setTkTribalStatus(e.target.value as any)}
+                disabled={isFarmerLocked}
+                className={`w-full p-2 border rounded-lg font-bold ${isFarmerLocked ? lockedFieldCls : editableFieldCls}`}
               >
                 <option value="">निवडा (स्वयं-ओळख / ऐच्छिक)</option>
                 <option value="tribal">आदिवासी (Tribal / ST)</option>
@@ -640,9 +997,10 @@ const PaddyTokenModal: React.FC<PaddyTokenModalProps> = ({
                 inputMode="numeric"
                 maxLength={15}
                 value={tkMobile}
-                onChange={e => setTkMobile(e.target.value)}
+                onChange={e => !isFarmerLocked && setTkMobile(e.target.value)}
+                readOnly={isFarmerLocked}
                 placeholder="उदा. 9876543210"
-                className="w-full p-2 border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-900 dark:text-white font-mono"
+                className={`w-full p-2 border rounded-lg font-mono ${isFarmerLocked ? lockedFieldCls : editableFieldCls}`}
               />
             </div>
             <div>
@@ -652,9 +1010,10 @@ const PaddyTokenModal: React.FC<PaddyTokenModalProps> = ({
                 inputMode="numeric"
                 maxLength={14}
                 value={tkAadhar}
-                onChange={e => setTkAadhar(e.target.value)}
+                onChange={e => !isFarmerLocked && setTkAadhar(e.target.value)}
+                readOnly={isFarmerLocked}
                 placeholder="१२ अंकी आधार क्र."
-                className="w-full p-2 border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-900 dark:text-white font-mono"
+                className={`w-full p-2 border rounded-lg font-mono ${isFarmerLocked ? lockedFieldCls : editableFieldCls}`}
               />
             </div>
             <div>
@@ -662,20 +1021,67 @@ const PaddyTokenModal: React.FC<PaddyTokenModalProps> = ({
               <input
                 type="text"
                 value={tkBankAcc}
-                onChange={e => setTkBankAcc(e.target.value)}
+                onChange={e => !isFarmerLocked && setTkBankAcc(e.target.value)}
+                readOnly={isFarmerLocked}
                 placeholder="बँक खाते क्रमांक"
-                className="w-full p-2 border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-900 dark:text-white font-mono"
+                className={`w-full p-2 border rounded-lg font-mono ${isFarmerLocked ? lockedFieldCls : editableFieldCls}`}
               />
             </div>
           </div>
 
+          {!editingToken && farmerSeasonTokens.length > 0 && (
+            <div className="px-3 py-2 rounded-xl bg-teal-50/80 dark:bg-teal-950/30 border border-teal-200 dark:border-teal-800 text-[11px] text-teal-900 dark:text-teal-200 flex items-start gap-2">
+              <ShoppingBag size={14} className="shrink-0 mt-0.5 text-teal-600 dark:text-teal-400" />
+              <div>
+                <b>आधीची धान विक्री ({farmerSeasonTokens.length} टोकन):</b>{' '}
+                {farmerSeasonTokens.slice(0, 4).map(t => `#${t.tokenNumber} (${t.bags} पोती)`).join(', ')}
+                {farmerSeasonTokens.length > 4 ? ` व इतर ${farmerSeasonTokens.length - 4}` : ''}. या विक्रीसाठी नवीन युनिक टोकन क्र. टाका.
+              </div>
+            </div>
+          )}
+
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
-              <label className="block text-xs font-bold text-slate-500 mb-1">टोकन क्रमांक *</label>
-              <input type="text" value={tkTokenNo} onChange={e => setTkTokenNo(e.target.value)} required placeholder="उदा. TK-2501" className="w-full p-2 border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-900 dark:text-white font-mono" />
+              <div className="flex items-center justify-between gap-1 mb-1">
+                <label className="block text-xs font-bold text-slate-500">टोकन क्रमांक *</label>
+                <button
+                  type="button"
+                  onClick={() => setTkTokenNo(suggestedNextToken)}
+                  className="inline-flex items-center gap-0.5 text-[10px] font-bold text-blue-600 dark:text-blue-400 hover:underline"
+                  title={`पुढील युनिक टोकन क्र. वापरा (${suggestedNextToken})`}
+                >
+                  <Sparkles size={10} /> युनिक: {suggestedNextToken}
+                </button>
+              </div>
+              <input
+                ref={tokenNoInputRef}
+                type="text"
+                value={tkTokenNo}
+                onChange={e => setTkTokenNo(e.target.value)}
+                required
+                placeholder="उदा. TK-2501"
+                className={`w-full p-2 border rounded-lg font-mono ${
+                  duplicateTokenMatch
+                    ? 'border-red-500 ring-2 ring-red-200 dark:ring-red-900/50 bg-red-50/60 dark:bg-red-950/30 text-red-800 dark:text-red-200 font-bold'
+                    : 'dark:border-slate-600 bg-slate-50 dark:bg-slate-900 dark:text-white'
+                }`}
+              />
               {duplicateTokenMatch && (
-                <div className="mt-1 text-[11px] font-bold text-amber-700 dark:text-amber-400 flex items-center gap-1">
-                  <AlertCircle size={12} /> हंगाम {tkSeason} मध्ये हा टोकन क्र. आधीच आहे!
+                <div className="mt-1.5 p-2 rounded-lg bg-red-50 dark:bg-red-950/50 border border-red-300 dark:border-red-700 text-[11px] text-red-700 dark:text-red-300 space-y-1">
+                  <div className="font-bold flex items-center gap-1">
+                    <ShieldAlert size={13} className="shrink-0" />
+                    हे टोकन आधी वापरले आहे! (Duplicate अवरोधित)
+                  </div>
+                  <div className="text-[10px]">
+                    वापरकर्ता: <b>{duplicateTokenMatch.farmerName}</b> • {duplicateTokenMatch.purchaseDate} • {duplicateTokenMatch.bags} पोती
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setTkTokenNo(suggestedNextToken)}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-red-600 hover:bg-red-700 text-white text-[10px] font-bold shadow-sm"
+                  >
+                    <Sparkles size={10} /> पुढील युनिक टोकन वापरा ({suggestedNextToken})
+                  </button>
                 </div>
               )}
             </div>
@@ -803,6 +1209,7 @@ const PaddyTokenModal: React.FC<PaddyTokenModalProps> = ({
           </div>
 
           {(tkMemberId || lockedMember) &&
+            !isFarmerLocked &&
             (tkGovtFarmerId.trim() ||
               tkPaddyFarmerId.trim() ||
               tkFarmerNameEn.trim() ||

@@ -96,9 +96,9 @@ const PaddyFarmers: React.FC = () => {
     () => (searchParams.get('view') === 'tokens' ? 'tokens' : 'farmers')
   );
   const [tokenSearch, setTokenSearch] = useState(() => searchParams.get('q') || '');
-  const [tokenStatusFilter, setTokenStatusFilter] = useState<'ALL' | 'Pending' | 'Partial' | 'Paid'>(() => {
+  const [tokenStatusFilter, setTokenStatusFilter] = useState<'ALL' | 'Pending' | 'Partial' | 'Paid' | 'ZeroTokens'>(() => {
     const val = searchParams.get('status');
-    return val === 'Pending' || val === 'Partial' || val === 'Paid' ? val : 'ALL';
+    return val === 'Pending' || val === 'Partial' || val === 'Paid' || val === 'ZeroTokens' ? val : 'ALL';
   });
   const [tokenLinkFilter, setTokenLinkFilter] = useState<'ALL' | 'linked' | 'non_member'>(() => {
     const val = searchParams.get('link');
@@ -168,7 +168,10 @@ const PaddyFarmers: React.FC = () => {
   const seasonTokens = useMemo(() => {
     return paddyTokens
       .filter(t => selectedSeason === 'ALL' || t.season === selectedSeason)
-      .filter(t => tokenStatusFilter === 'ALL' || t.paymentStatus === tokenStatusFilter)
+      .filter(t => {
+        if (tokenStatusFilter === 'ZeroTokens') return false;
+        return tokenStatusFilter === 'ALL' || t.paymentStatus === tokenStatusFilter;
+      })
       .filter(t => {
         if (tokenLinkFilter === 'linked') return !!t.memberId;
         if (tokenLinkFilter === 'non_member') return !t.memberId;
@@ -332,6 +335,7 @@ const PaddyFarmers: React.FC = () => {
         return true;
       })
       .filter(f => {
+        if (tokenStatusFilter === 'ZeroTokens') return f.tokenCount === 0;
         if (tokenStatusFilter === 'Pending') return f.totalGross - f.totalPaid > 0 && f.totalPaid === 0;
         if (tokenStatusFilter === 'Partial') return f.totalPaid > 0 && f.totalPaid < f.totalGross;
         if (tokenStatusFilter === 'Paid') return f.totalGross > 0 && f.totalPaid >= f.totalGross;
@@ -1216,13 +1220,18 @@ const PaddyFarmers: React.FC = () => {
               </div>
               <select
                 value={tokenStatusFilter}
-                onChange={e => setTokenStatusFilter(e.target.value as any)}
+                onChange={e => {
+                  const nextStatus = e.target.value as 'ALL' | 'Pending' | 'Partial' | 'Paid' | 'ZeroTokens';
+                  setTokenStatusFilter(nextStatus);
+                  if (nextStatus === 'ZeroTokens') setTokenView('farmers');
+                }}
                 className="px-3 py-1.5 text-xs font-bold border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-900 dark:text-white"
               >
                 <option value="ALL">सर्व पेमेंट स्थिती</option>
                 <option value="Pending">बाकी (Pending)</option>
                 <option value="Partial">अंशतः जमा (Partial)</option>
                 <option value="Paid">जमा पूर्ण (Paid)</option>
+                <option value="ZeroTokens">टोकन बाकी (० टोकन)</option>
               </select>
               <select
                 value={tokenLinkFilter}

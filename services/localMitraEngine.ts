@@ -68,8 +68,9 @@ export interface LocalMitraContext {
 export const APP_FEATURE_GUIDE_SUMMARY = `
 App Navigation & Feature Architecture (Latest):
 1. धान शेतकरी व टोकन ट्रॅकर (/paddy-farmers):
-   - Independent page showing Farmer-wise Summary (शेतकरीनिहाय गोषवारा) by default + Token Entries (टोकन नोंदी) tab.
+   - Independent page showing Farmer-wise Summary (शेतकरीनिहाय गोषवारा) by default + Token Entries (टोकन नोंदी) tab + '० टोकन (नोंद बाकी)' filter.
    - Lists both society-linked farmers and non-member (बिगर-सभासद) farmers using Mahamandal Farmer ID (paddyFarmerId), keeping Govt 7/12 ID (farmerId) intact.
+   - When adding a token for any saved farmer (+ टोकन or via unified search in + नवीन टोकन नोंद), personal info stays visible in Read-Only mode (edits only via Farmer Profile), and Duplicate Token numbers in the same season are blocked with 1-click unique token suggestion for 2nd/3rd repeat sales.
    - Displays farmer names/villages in the language configured in Settings -> Member Names Language (मराठी / English).
    - Supports Mahamandal Excel Template download, Bulk Excel Import (including multiple 7/12 rows per farmer), and Multi-sheet Excel Export.
 2. बिगर-सभासद शेतकरी प्रोफाईल पेज (/paddy-farmer/:season/:farmerKey):
