@@ -91,7 +91,7 @@ import {
 } from '../services/excelExport';
 import { useNavigate } from 'react-router-dom';
 import { format } from 'date-fns';
-import { AppSettings, CustomRegister, Member, PaddyCommissionConfig, ReportHeaders, ThemeMode } from '../types';
+import { AppSettings, CustomRegister, Member, OfficialLetterRecord, PaddyCommissionConfig, ReportHeaders, ThemeMode } from '../types';
 
 
 const INITIAL_GREETING =
@@ -100,6 +100,7 @@ const INITIAL_GREETING =
 const QUICK_PROMPT_CHIPS: Array<{ label: string; prompt: string }> = [
     { label: '📊 धान व टोकन सारांश', prompt: 'एकूण धान व टोकन सारांश दाखव' },
     { label: '⏳ बाकी पेमेंट यादी', prompt: 'कोणाचे धान टोकन पेमेंट बाकी आहे?' },
+    { label: '✍️ पत्र / नोट लिहा', prompt: 'महामंडळाला गोदाम भाड्याचे पैसे मिळणेबाबत अधिकृत पत्र लिहून दे' },
     { label: '📋 नवीन टेबल बनवा', prompt: 'खत वाटप नोंद नावाचे नवीन टेबल बनव — दिनांक, शेतकरी नाव, खत प्रकार, पोती, रक्कम' },
     { label: '🧾 कमिशन व MSP दर', prompt: 'एकूण कमिशन, MSP दर व मर्यादा किती?' },
     { label: '🏛️ सभासद व कर्ज आढावा', prompt: 'एकूण सभासद व कर्ज बाकी किती?' },
@@ -140,6 +141,7 @@ const COMMANDS = [
     { cmd: '/farmers', label: '🌾 धान शेतकरी व टोकन', text: 'Open Paddy Farmers', action: 'NAVIGATE', payload: '/paddy-farmers' },
     { cmd: '/billing', label: '🧾 धान कमिशन व बिले', text: 'Open Paddy Commission Bills', action: 'NAVIGATE', payload: '/paddy-billing' },
     { cmd: '/registers', label: '📋 कस्टम नोंदवही व टेबल्स', text: 'Open Custom Registers', action: 'NAVIGATE', payload: '/custom-registers' },
+    { cmd: '/letter', label: '📝 अधिकृत पत्र / नोट्स', text: 'Open Official Letters', action: 'NAVIGATE', payload: '/meetings?tab=official_letter' },
     { cmd: '/paddy', label: '🛒 धान खरेदी', text: 'Open Paddy Purchase', action: 'NAVIGATE', payload: '/paddy-purchase' },
     { cmd: '/dispatch', label: '🚛 डिस्पॅच / मिल', text: 'Open Dispatch', action: 'NAVIGATE', payload: '/dispatch' },
     { cmd: '/paddysummary', label: '📊 धान व शेतकरी सारांश (Offline)', text: 'Paddy & farmer summary', action: 'AI_FUNCTION', payload: 'paddy_summary' },
@@ -226,7 +228,8 @@ const AIChatWidget = () => {
         customRegisters,
         addCustomRegister,
         updateCustomRegister,
-        upsertPaddyCommissionConfig
+        upsertPaddyCommissionConfig,
+        addOfficialLetter
     } = useApp();
     const { showToast } = useDialog();
     const navigate = useNavigate();
@@ -248,7 +251,8 @@ const AIChatWidget = () => {
         paddyCommissionConfigs,
         nclRecords,
         societyBanks,
-        customRegisters
+        customRegisters,
+        canUseCloudAI: Boolean(navigator.onLine && settings.geminiApiKey)
     };
 
     const [isOpen, setIsOpen] = useState(false);
@@ -615,6 +619,47 @@ const AIChatWidget = () => {
                         role: 'ai',
                         badge: 'App बदल पूर्ण',
                         text: `✅ सेटिंग्ज यशस्वीरित्या बदलल्या: **${summaryMsg}**`
+                    }
+                ]);
+            }
+            else if (type === 'CREATE_OFFICIAL_LETTER') {
+                const validRoles = ['secretary', 'chairman', 'both', 'custom', 'none'] as const;
+                const role = validRoles.includes(payload?.signatoryRole) ? payload.signatoryRole : 'secretary';
+                const subjectText = String(payload?.subject || '').trim();
+                const bodyText = String(payload?.bodyText || '').trim();
+                const newLetter: OfficialLetterRecord = {
+                    id: `plet_${Date.now()}`,
+                    outwardNo: String(payload?.outwardNo || '').trim(),
+                    letterDate: String(payload?.letterDate || format(new Date(), 'yyyy-MM-dd')).trim(),
+                    placeLine: payload?.placeLine ? String(payload.placeLine).trim() : 'ईळदा',
+                    headerTitle: 'आदिवासी विविध कार्यकारी सहकारी संस्था मर्यादित ईळदा र. नं. १४२५',
+                    headerSubtitleLeft: 'ता. अर्जुनी/मोर. जि. गोंदिया',
+                    headerSubtitleRight: 'Email- secretaryilada1425@gmail.com',
+                    recipientText: String(payload?.recipientText || '').trim(),
+                    subject: subjectText || 'कार्यालयीन पत्र / नोट',
+                    referenceText: payload?.referenceText ? String(payload.referenceText).trim() : undefined,
+                    salutation: payload?.salutation !== undefined ? String(payload.salutation) : 'महोदय,',
+                    bodyText: bodyText || subjectText,
+                    signatoryRole: role,
+                    signatoryName: payload?.signatoryName ? String(payload.signatoryName).trim() : undefined,
+                    copyToList: payload?.copyToList ? String(payload.copyToList).trim() : undefined,
+                    category: payload?.category === 'custom_note' ? 'custom_note' : 'official_letter',
+                    createdAt: Date.now(),
+                    updatedAt: Date.now()
+                };
+                addOfficialLetter(newLetter);
+                setLastAction(`अधिकृत पत्र तयार: ${newLetter.subject}`);
+                showToast('अधिकृत पत्र जतन करून लेटरहेडवर उघडले!', 'success', 'पत्र तयार');
+                const letterPath = `/meetings?tab=official_letter&letterId=${newLetter.id}`;
+                navigate(letterPath);
+                if (window.innerWidth < 768) setIsOpen(false);
+                setMessages(prev => [
+                    ...prev,
+                    {
+                        role: 'ai',
+                        badge: 'पत्र तयार व जतन',
+                        text: `✅ **${newLetter.category === 'custom_note' ? 'कस्टम नोट' : 'अधिकृत पत्र'}** ("${newLetter.subject}") जतन करून लेटरहेड प्रिव्ह्यूवर उघडले आहे! आता थेट प्रिंट किंवा A4 PDF डाउनलोड करू शकता.`,
+                        links: [{ label: '📝 पत्र उघडून प्रिंट / PDF पहा', path: letterPath }]
                     }
                 ]);
             }
@@ -1159,11 +1204,13 @@ const AIChatWidget = () => {
                         `• "कोणाचे पेमेंट बाकी आहे?" किंवा शेतकऱ्याचे नाव / Farmer ID\n` +
                         `• "७/१२ कसा जोडायचा?" / "शेतकरी प्रोफाईल कुठे आहे?"\n` +
                         `• "डिलीट Security PIN काय आहे?" / "कमिशन बिल कुठे दिसेल?"\n` +
-                        `• "खत नोंद नावाचे नवीन टेबल बनव — दिनांक, नाव, पोती, रक्कम" / "'गांव' रकान्याचे नाव 'मु.पो.' कर"`,
+                        `• "खत नोंद नावाचे नवीन टेबल बनव — दिनांक, नाव, पोती, रक्कम" / "'गांव' रकान्याचे नाव 'मु.पो.' कर"\n` +
+                        `• "महामंडळाला गोदाम भाड्याचे पैसे मिळणेबाबत पत्र लिहून दे"`,
                     links: [
                         { label: 'धान शेतकरी व टोकन', path: '/paddy-farmers' },
                         { label: 'कमिशन व बिले', path: '/paddy-billing' },
                         { label: 'कस्टम नोंदवही व टेबल्स', path: '/custom-registers' },
+                        { label: 'अधिकृत पत्र / नोट्स', path: '/meetings?tab=official_letter' },
                         { label: 'सभासद यादी', path: '/members' }
                     ]
                 }
@@ -1187,10 +1234,30 @@ const AIChatWidget = () => {
                     activeSeasonCode,
                     customRegisters,
                     columnLabelOverrides: settings.columnLabelOverrides,
+                    societyName: settings.societyName,
                     history: messages
                 },
                 settings.geminiApiKey
             );
+            const isAiErrorText =
+                !responseData.action &&
+                typeof responseData.text === 'string' &&
+                (/^(❌|⏱️|⚠️|Request timed out|Sorry, I processed)/i.test(responseData.text.trim()));
+            if (isAiErrorText) {
+                const offlineFallback = resolveLocalMitraQuery(
+                    userText,
+                    { ...mitraContext, canUseCloudAI: false },
+                    focusedEntity
+                );
+                if (offlineFallback.handled) {
+                    if (offlineFallback.pendingAction) setPendingAction(offlineFallback.pendingAction);
+                    setMessages(prev => [
+                        ...prev,
+                        { role: 'ai', text: offlineFallback.text, links: offlineFallback.links, badge: offlineFallback.badge }
+                    ]);
+                    return;
+                }
+            }
             setMessages(prev => [...prev, { role: 'ai', text: responseData.text || "Processed." }]);
             if (responseData.action) {
                 const { type, payload } = responseData.action;
@@ -1223,9 +1290,14 @@ const AIChatWidget = () => {
                     'ADD_CUSTOM_COLUMN',
                     'RENAME_COLUMN_LABEL',
                     'RESET_COLUMN_LABELS',
-                    'UPDATE_APP_SETTINGS'
+                    'UPDATE_APP_SETTINGS',
+                    'CREATE_OFFICIAL_LETTER'
                 ].includes(type)) {
-                    setPendingAction({ type, payload });
+                    const summary =
+                        type === 'CREATE_OFFICIAL_LETTER'
+                            ? `${payload?.category === 'custom_note' ? 'कस्टम नोट' : 'अधिकृत पत्र'}: "${payload?.subject || 'नवीन मसुदा'}"`
+                            : undefined;
+                    setPendingAction({ type, payload, summary });
                 }
             }
         } catch (e: any) {

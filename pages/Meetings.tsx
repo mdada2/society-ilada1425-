@@ -1,5 +1,6 @@
 
 import React, { useState, useMemo, useRef, useEffect } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useApp } from '../context/AppContext';
 import { format, getDay } from 'date-fns';
 import { Handshake, Calendar, Users, FileText, Plus, Trash2, Save, X, Briefcase, UserPlus, UserMinus, Search, CheckSquare, Square, Edit, AlertTriangle, ShieldCheck, Printer, Download, Banknote, MapPin, Crown, Award, Share2, FileSpreadsheet, Settings2, Check, BellRing, ClipboardList, Mail, Eye, Loader2, Clock, Copy, Sparkles } from 'lucide-react';
@@ -52,7 +53,14 @@ const Meetings = () => {
   const currentViceChairmanIds = viceChairmanIds || [];
 
   // Tab State
-  const [activeTab, setActiveTab] = useState<'records' | 'board' | 'allowance' | 'notice' | 'agm_notice' | 'invitation' | 'official_letter'>('records');
+  const [searchParams] = useSearchParams();
+  const initialUrlTab = searchParams.get('tab');
+  const [activeTab, setActiveTab] = useState<'records' | 'board' | 'allowance' | 'notice' | 'agm_notice' | 'invitation' | 'official_letter'>(
+    initialUrlTab && ['records', 'board', 'allowance', 'notice', 'agm_notice', 'invitation', 'official_letter'].includes(initialUrlTab)
+      ? (initialUrlTab as any)
+      : 'records'
+  );
+  const loadedUrlLetterIdRef = useRef<string | null>(null);
 
   // Modal State
   const [showModal, setShowModal] = useState(false);
@@ -1237,7 +1245,7 @@ const Meetings = () => {
     }
   };
 
-  const handleLoadOfficialLetter = (rec: OfficialLetterRecord, asClone = false) => {
+  const handleLoadOfficialLetter = (rec: OfficialLetterRecord, asClone = false, silent = false) => {
     setEditingLetterId(asClone ? null : rec.id);
     setLetterHeaderTitle(rec.headerTitle || SOCIETY_FULL_NAME);
     setLetterSubtitleLeft(rec.headerSubtitleLeft || DEFAULT_LETTER_SUBTITLE_LEFT);
@@ -1257,8 +1265,25 @@ const Meetings = () => {
     setLetterSignatoryName(rec.signatoryName || '');
     setLetterCopyToList(rec.copyToList || '');
     setLetterCategory(rec.category || 'official_letter');
-    showToast(asClone ? 'जुना नमुना नवीन प्रतीसाठी लोड केला!' : 'पत्र संपादनासाठी लोड केले.', 'info');
+    if (!silent) {
+      showToast(asClone ? 'जुना नमुना नवीन प्रतीसाठी लोड केला!' : 'पत्र संपादनासाठी लोड केले.', 'info');
+    }
   };
+
+  useEffect(() => {
+    const urlTab = searchParams.get('tab');
+    if (urlTab && ['records', 'board', 'allowance', 'notice', 'agm_notice', 'invitation', 'official_letter'].includes(urlTab)) {
+      setActiveTab(urlTab as any);
+    }
+    const urlLetterId = searchParams.get('letterId');
+    if (urlLetterId && loadedUrlLetterIdRef.current !== urlLetterId) {
+      const targetLetter = officialLetters.find(l => l.id === urlLetterId);
+      if (targetLetter) {
+        loadedUrlLetterIdRef.current = urlLetterId;
+        handleLoadOfficialLetter(targetLetter, false, true);
+      }
+    }
+  }, [searchParams, officialLetters]);
 
   const handleDeleteOfficialLetter = async (rec: OfficialLetterRecord) => {
     const confirmed = await showConfirm({

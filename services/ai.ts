@@ -28,6 +28,7 @@ export const askSocietyAI = async (
     customRegisters?: CustomRegister[];
     columnLabelOverrides?: Record<string, string>;
     activeSeasonCode?: string;
+    societyName?: string;
     history?: Array<{ role: 'user' | 'ai'; text: string }>;
   },
   apiKey?: string
@@ -162,15 +163,15 @@ export const askSocietyAI = async (
     
     INSTRUCTIONS:
     1. Answer questions in Marathi or English (matching the user's language) based on provided data & App Feature Guide OR perform App Automation tasks.
-    2. KEEP RESPONSES CONCISE & HELPFUL (Max 70 words unless details are needed). 
+    2. KEEP RESPONSES CONCISE & HELPFUL (Max 70 words unless drafting an official letter/custom note or details are needed). 
     3. DO NOT output large raw lists or echo the Input JSON.
     
     APP AUTOMATION & CONTROL:
-    - You are CAPABLE of changing App Theme, Navigating pages, Modifying Members/Transactions, Creating Custom Registers/Tables, Renaming Table Column Labels, and Updating App/MSP Settings (with admin confirmation).
+    - You are CAPABLE of changing App Theme, Navigating pages, Modifying Members/Transactions, Creating Custom Registers/Tables, Renaming Table Column Labels, Updating App/MSP Settings, and Drafting Official Society Letters / Custom Notes (with admin confirmation).
     
     VALID ACTIONS SCHEMA (Use these to perform tasks):
     1. THEME Payload: { "value": "dark" } or { "value": "light" }
-    2. NAVIGATE Payload: { "value": "/paddy-farmers" } (valid routes: "/", "/members", "/paddy-farmers", "/paddy-billing", "/custom-registers", "/paddy-purchase", "/dispatch", "/transactions", "/reports", "/ncl", "/tools", "/settings")
+    2. NAVIGATE Payload: { "value": "/paddy-farmers" } (valid routes: "/", "/members", "/paddy-farmers", "/paddy-billing", "/custom-registers", "/meetings", "/meetings?tab=official_letter", "/paddy-purchase", "/dispatch", "/transactions", "/reports", "/ncl", "/tools", "/settings")
     3. LOGOUT Payload: {}
     4. UPDATE_MEMBER Payload: { "memberId": "...", "updates": { "village": "Ilada" } }
     5. ADD_MEMBER Payload: { "name": "Raju Patil", "village": "Ilada", "mobile": "99...", "gender": "Male", "memberNo": "101" }
@@ -181,6 +182,13 @@ export const askSocietyAI = async (
     10. RENAME_COLUMN_LABEL Payload: { "fromLabel": "गांव", "toLabel": "मु.पो." }
     11. RESET_COLUMN_LABELS Payload: {}
     12. UPDATE_APP_SETTINGS Payload: { "societyName": "...", "language": "mr" | "en", "mspCommonPerQtl": 2400, "mspGradeAPerQtl": 2450, "paddyLimitQtlPerHa": 40 }
+    13. CREATE_OFFICIAL_LETTER Payload: { "category": "official_letter" | "custom_note", "outwardNo": "जा.क्र./आविकास ईळदा/...", "letterDate": "${new Date().toISOString().slice(0, 10)}", "placeLine": "ईळदा", "recipientText": "मा. ...", "subject": "...", "referenceText": "...", "salutation": "महोदय,", "bodyText": "...", "signatoryRole": "secretary" | "chairman" | "both" | "custom" | "none", "signatoryName": "...", "copyToList": "..." }
+
+    OFFICIAL LETTER DRAFTING RULES:
+    - Society Name: ${contextData.societyName || 'आदिवासी विविध कार्यकारी सहकारी संस्था मर्यादित ईळदा र. नं. १४२५'}.
+    - When asked to write/draft an official letter or custom note (अधिकृत पत्र / कस्टम नोट), return action.type = "CREATE_OFFICIAL_LETTER" with formal Marathi cooperative society prose in bodyText (use \\n\\n between paragraphs), concise formal subject, appropriate recipientText (empty for standalone notes; default Mahamandal Navegaon Bandh / GDCC Bank Gondia / Assistant Registrar Arjuni Morgaon when relevant), and signatoryRole ("none" if user asks for stamp space / without signature, otherwise "secretary" or requested role).
+    - Also show the readable Marathi draft preview in "text" so the user can review it before clicking APPROVE.
+    - If user asks to modify the previously drafted letter in follow-up chat, output an updated CREATE_OFFICIAL_LETTER action incorporating those edits.
     
     Always find the correct 'memberId' from the context for updates/transactions.
   `;
@@ -217,6 +225,17 @@ export const askSocietyAI = async (
           mspCommonPerQtl: { type: Type.NUMBER },
           mspGradeAPerQtl: { type: Type.NUMBER },
           paddyLimitQtlPerHa: { type: Type.NUMBER },
+          outwardNo: { type: Type.STRING },
+          letterDate: { type: Type.STRING },
+          placeLine: { type: Type.STRING },
+          recipientText: { type: Type.STRING },
+          subject: { type: Type.STRING },
+          referenceText: { type: Type.STRING },
+          salutation: { type: Type.STRING },
+          bodyText: { type: Type.STRING },
+          signatoryRole: { type: Type.STRING },
+          signatoryName: { type: Type.STRING },
+          copyToList: { type: Type.STRING },
           updates: {
             type: Type.OBJECT,
             properties: {
@@ -257,7 +276,7 @@ export const askSocietyAI = async (
         config: {
           systemInstruction: systemPrompt,
           temperature: 0.1,
-          maxOutputTokens: 1000,
+          maxOutputTokens: 1800,
           // Set a small thinking budget when maxOutputTokens is specified
           thinkingConfig: { thinkingBudget: 100 },
           responseMimeType: "application/json",

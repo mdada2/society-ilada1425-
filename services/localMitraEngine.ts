@@ -63,6 +63,7 @@ export interface LocalMitraContext {
   nclRecords: NclRecord[];
   societyBanks: SocietyBank[];
   customRegisters?: CustomRegister[];
+  canUseCloudAI?: boolean;
 }
 
 export const APP_FEATURE_GUIDE_SUMMARY = `
@@ -91,6 +92,9 @@ App Navigation & Feature Architecture (Latest):
    - Supported Formula operations: Multiplication (A × B or A × constant), Division (A ÷ B or A ÷ constant), Percentage amount (A * B%), Percentage ratio ((A ÷ B) × 100%), Share of Column Total ((A ÷ Sum) × 100%), Addition (A + B), and Subtraction (A - B).
    - Footer automatically computes BOTH Total (एकूण) and Average (सरासरी), with full Firestore cloud sync and Excel export.
    - Core table & report headers support custom renaming via Settings.columnLabelOverrides (and via Society Mitra chat).
+7. Official Letters & Custom Notes Studio (/meetings?tab=official_letter):
+   - Society letterhead studio with Outward No (जा.क्र.), Place/Date, प्रती, underlined विषय, संदर्भ, महोदय, custom body text, copy-to list, and 1-click ON/OFF rubber-stamp signatory toggle placed 1-2 lines below the body.
+   - Supports ready templates, Cloud archive with PIN delete, A4 print, and PDF download; Society Mitra can draft letters/notes for APPROVE confirmation.
 `;
 
 const norm = (v?: string) =>
@@ -732,6 +736,93 @@ function parseLocalAppMutation(rawQuery: string, ctx: LocalMitraContext): LocalM
     };
   }
 
+  // 6. Local/Offline Official Letter or Custom Note Draft (defer to Gemini when Cloud AI is available unless offline fallback)
+  const isLetterDraftReq =
+    hasAny(q, ['अधिकृत पत्र', 'गोदाम भाडे', 'कस्टम नोट', 'निबंधक पत्र', 'बँक पत्र']) &&
+    hasAny(q, ['लिह', 'बनव', 'तयार', 'दे', 'draft', 'write', 'create']) ||
+    (/पत्र/.test(raw) && hasAny(q, ['लिहून दे', 'लिही', 'बनव', 'तयार कर', 'मसुदा', 'draft letter', 'write letter'])) ||
+    (/नोट/.test(raw) && hasAny(q, ['लिहून दे', 'बनव', 'तयार कर', 'मसुदा']) && !hasAny(q, ['नोंदवही', 'टेबल']));
+
+  if (isLetterDraftReq && !ctx.canUseCloudAI) {
+    const todayIso = new Date().toISOString().slice(0, 10);
+    const shortYr = String(new Date().getFullYear()).slice(-2).replace(/\d/g, d => '०१२३४५६७८९'[Number(d)]);
+    const outwardExtracted = raw.match(/जा\.?\s*क्र\.?\s*[:\-]?\s*([^\s,]+)/i)?.[1] || '';
+    const isCustomNote = hasAny(q, ['कस्टम नोट', 'सामान्य नोट', 'नोट बनव', 'नोट लिह']);
+    const signatoryRole = hasAny(q, ['स्टॅम्प', 'विना सही', 'सही बंद', 'no sign'])
+      ? 'none'
+      : hasAny(q, ['दोन्ही'])
+      ? 'both'
+      : hasAny(q, ['अध्यक्ष']) && !hasAny(q, ['सचिव'])
+      ? 'chairman'
+      : 'secretary';
+
+    let recipientText = 'मा. उपप्रादेशिक व्यवस्थापक साहेब,\nम. रा. सह. आदि. वि. महामंडळ मर्या. नाशिक\nउपप्रादेशिक कार्यालय, नवेगांव बांध.';
+    let subject = 'संस्थेच्या कामकाजासंदर्भात निवेदन / पत्र.';
+    let outwardNo = outwardExtracted ? `जा.क्र./आविकास ईळदा/${outwardExtracted}` : `जा.क्र./आविकास ईळदा/पत्र/ __/${shortYr}`;
+    let bodyText = '';
+
+    if (hasAny(q, ['गोदाम', 'भाडे'])) {
+      outwardNo = outwardExtracted ? `जा.क्र./आविकास ईळदा/${outwardExtracted}` : `जा.क्र./आविकास ईळदा/गोदाम भाडे/ __/${shortYr}`;
+      subject = 'गोदाम भाड्याचे पैसे मिळणेबाबत.';
+      bodyText =
+        'उपरोक्त विषयास अनुसरून सविनय विनंती करण्यात येते की, आमच्या संस्थेच्या गोदामात आधारभूत धान खरेदी योजनेअंतर्गत साठवणूक केलेल्या धानाच्या गोदाम भाड्याची रक्कम अद्याप प्रलंबित आहे.\n\nतरी कृपया गोदाम भाड्याचे देयक मंजूर करून संस्थेच्या बँक खात्यात त्वरित जमा करावे, ही नम्र विनंती.';
+    } else if (hasAny(q, ['कमिशन', 'धान बिल', 'हमाली', 'वाहतूक'])) {
+      outwardNo = outwardExtracted ? `जा.क्र./आविकास ईळदा/${outwardExtracted}` : `जा.क्र./आविकास ईळदा/धान बिल/ __/${shortYr}`;
+      subject = 'आधारभूत धान खरेदी हंगाम कमिशन / हमाली / वाहतूक बिल अदा करणेबाबत.';
+      bodyText =
+        'उपरोक्त विषयास अनुसरून कळविण्यात येते की, संस्थेमार्फत आधारभूत धान खरेदी केंद्रावरील संपूर्ण धान खरेदी व मिल डिलिव्हरी पूर्ण झाली असून कमिशन, हमाली व वाहतूक खर्चाचे देयक सादर करण्यात आले आहे.\n\nतरी सदरचे देयक मंजूर करून संस्थेच्या खात्यावर वर्ग करण्यात यावे, ही विनंती.';
+    } else if (hasAny(q, ['बँक', 'gdcc', 'निबंधक', 'अहवाल', 'कर्ज'])) {
+      recipientText = hasAny(q, ['निबंधक'])
+        ? 'मा. तालुका सहाय्यक निबंधक साहेब,\nसहकारी संस्था, अर्जुनी/मोर.\nजि. गोंदिया.'
+        : 'मा. शाखा व्यवस्थापक / मुख्य कार्यकारी अधिकारी साहेब,\nदि गोंदिया डिस्ट्रिक्ट सेंट्रल को-ऑपरेटिव्ह बँक लि., गोंदिया\nशाखा - केशोरी.';
+      subject = hasAny(q, ['कर्ज'])
+        ? 'संस्थेच्या पीक कर्ज / धान खरेदी कर्ज मर्यादेबाबत.'
+        : 'संस्थेच्या कामकाजासंदर्भात माहिती / अहवाल सादर करणेबाबत.';
+      bodyText =
+        'उपरोक्त विषयास अनुसरून संस्थेचा आवश्यक तपशील व संबंधित कागदपत्रे पुढील कार्यवाहीसाठी सादर करण्यात येत आहेत.\n\nतरी कृपया पुढील योग्य ती कार्यवाही करावी, ही नम्र विनंती.';
+    } else {
+      const customAfterSep = raw.match(/(?:—|–|-|:|विषय\s*[:-]?)\s*(.+)$/i)?.[1]?.trim() || '';
+      if (isCustomNote) recipientText = '';
+      subject = customAfterSep ? customAfterSep.slice(0, 120) : isCustomNote ? 'महत्त्वाची कार्यालयीन सूचना / नोट' : 'कार्यालयीन निवेदन';
+      bodyText = customAfterSep
+        ? `${customAfterSep}\n\nतरी संबंधित सर्वांनी याची नोंद घ्यावी, ही विनंती.`
+        : 'येथे आवश्यक तो अधिकृत मजकूर / सूचना समाविष्ट करून पुढे पाठविण्यात येत आहे.';
+    }
+
+    const letterPayload = {
+      category: isCustomNote ? 'custom_note' : 'official_letter',
+      outwardNo,
+      letterDate: todayIso,
+      placeLine: 'ईळदा',
+      recipientText: isCustomNote && !hasAny(q, ['प्रती', 'महामंडळ', 'बँक', 'निबंधक']) ? '' : recipientText,
+      subject,
+      referenceText: '',
+      salutation: isCustomNote ? '' : 'महोदय,',
+      bodyText,
+      signatoryRole,
+      signatoryName: '',
+      copyToList: ''
+    };
+
+    return {
+      handled: true,
+      badge: 'स्थानिक पत्र मसुदा',
+      text:
+        `📝 **तयार पत्र / नोट मसुदा (Offline):**\n` +
+        `• **जा.क्र.:** \`${outwardNo}\`\n` +
+        `${letterPayload.recipientText ? `• **प्रती:** ${letterPayload.recipientText.split('\n')[0]}\n` : ''}` +
+        `• **विषय:** **${subject}**\n` +
+        `• **मजकूर:** ${bodyText.replace(/\n+/g, ' ')}\n` +
+        `• **सही:** ${signatoryRole === 'none' ? 'बंद (रबर स्टॅम्पसाठी मोकळे)' : signatoryRole === 'chairman' ? 'अध्यक्ष' : signatoryRole === 'both' ? 'सचिव व अध्यक्ष' : 'सचिव'}\n\n` +
+        `हे पत्र जतन करून लेटरहेडवर उघडण्यासाठी खाली **APPROVE** दाबा.`,
+      pendingAction: {
+        type: 'CREATE_OFFICIAL_LETTER',
+        payload: letterPayload,
+        summary: `${isCustomNote ? 'कस्टम नोट' : 'अधिकृत पत्र'}: "${subject}"`
+      }
+    };
+  }
+
   return null;
 }
 
@@ -758,6 +849,7 @@ export function resolveLocalMitraQuery(
         `✨ **Society Mitra — स्थानिक (App-Level) सहाय्यक**\n\n` +
         `इंटरनेट किंवा API Key नसतानाही तुम्ही खालील गोष्टी करू शकता:\n` +
         `• **नवीन कस्टम टेबल तयार करा:** *"खत वाटप नोंद नावाचे नवीन टेबल बनव — दिनांक, नाव, पोती, रक्कम"*\n` +
+        `• **अधिकृत पत्र / नोट लिहून घ्या:** *"गोदाम भाड्याचे पैसे मिळणेबाबत पत्र लिहून दे"*\n` +
         `• **रकान्याचे नाव बदला:** *"'गांव' रकान्याचे नाव 'मु.पो.' कर"* किंवा *"रकाने रिसेट कर"*\n` +
         `• **सेटिंग्ज बदल:** *"नावे English मध्ये दाखव"*, *"सामान्य MSP दर 2400 कर"*\n` +
         `• **लाइव्ह आकडेवारी & शोध:** शेतकऱ्याचे नाव / Farmer ID, *"बाकी पेमेंट यादी"*, *"धान सारांश"*\n\n` +
