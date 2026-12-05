@@ -160,7 +160,10 @@ export const defaultSettings: AppSettings = {
     shedCapacity: 5000
   },
   nclRatePerAcre: 32000,
-  nclRevenueCircleDefault: 'कनेरी'
+  nclRevenueCircleDefault: 'कनेरी',
+  nclBankName: 'दि गोंदिया डिस्ट्रिक्ट सेंट्रल को-ऑपरेटिव्ह बँक लि., गोंदिया',
+  nclSocietySubtitle: 'आदिवासी विविध कार्यकारी सहकारी संस्था मर्यादित ईळदा र. न. १४२५ विकास खंड - अर्जुनी/मोर.',
+  nclYearLabel: 'सन २०२६-२०२७ ते २०२८-२०२९ पावेतो कमाल कर्ज मर्यादा पत्रके (NCL)'
 };
 
 export const defaultLocalSettings: LocalSettings = {

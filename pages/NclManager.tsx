@@ -1,10 +1,16 @@
 import React, { useState, useMemo, useRef } from 'react';
-import { FileText, Search, Plus, Trash2, Edit2, Download, Printer, Settings, Check, X, Calculator, Upload } from 'lucide-react';
+import { FileText, Search, Plus, Trash2, Edit2, Download, Printer, Settings, Check, X, Calculator, Upload, RotateCcw } from 'lucide-react';
 import { useApp } from '../context/AppContext';
+import { useDialog } from '../context/DialogContext';
 import { NclRecord } from '../types';
 import { format } from 'date-fns';
 import { downloadBlob } from '../utils/downloadUtils';
 import * as XLSX from 'xlsx';
+import XLSXStyle from 'xlsx-js-style';
+
+const DEFAULT_NCL_BANK_NAME = 'दि गोंदिया डिस्ट्रिक्ट सेंट्रल को-ऑपरेटिव्ह बँक लि., गोंदिया';
+const DEFAULT_NCL_SOCIETY_SUBTITLE = 'आदिवासी विविध कार्यकारी सहकारी संस्था मर्यादित ईळदा र. न. १४२५ विकास खंड - अर्जुनी/मोर.';
+const DEFAULT_NCL_YEAR_LABEL = 'सन २०२६-२०२७ ते २०२८-२०२९ पावेतो कमाल कर्ज मर्यादा पत्रके (NCL)';
 
 const VILLAGE_SORT_ORDER = [
   'ईळदा',
@@ -35,6 +41,7 @@ export default function NclManager() {
     updateSettings,
     updateMember
   } = useApp();
+  const { showToast } = useDialog();
 
   const [activeTab, setActiveTab] = useState<'manage' | 'print'>('manage');
   const [searchQuery, setSearchQuery] = useState('');
@@ -60,19 +67,39 @@ export default function NclManager() {
   // Global NCL Configuration variables
   const ratePerAcre = settings.nclRatePerAcre || 32000;
   const defaultRevenueCircle = settings.nclRevenueCircleDefault || 'कनेरी';
+  const nclBankName = settings.nclBankName?.trim() || DEFAULT_NCL_BANK_NAME;
+  const nclSocietySubtitle = settings.nclSocietySubtitle?.trim() || DEFAULT_NCL_SOCIETY_SUBTITLE;
+  const nclYearLabel = settings.nclYearLabel?.trim() || DEFAULT_NCL_YEAR_LABEL;
 
   // Config State
   const [rateInput, setRateInput] = useState(ratePerAcre);
   const [circleInput, setCircleInput] = useState(defaultRevenueCircle);
+  const [bankNameInput, setBankNameInput] = useState(nclBankName);
+  const [societySubtitleInput, setSocietySubtitleInput] = useState(nclSocietySubtitle);
+  const [yearLabelInput, setYearLabelInput] = useState(nclYearLabel);
   const [showConfig, setShowConfig] = useState(false);
+  const [showPrintHeaderEditor, setShowPrintHeaderEditor] = useState(false);
+
+  const syncConfigInputs = () => {
+    setRateInput(ratePerAcre);
+    setCircleInput(defaultRevenueCircle);
+    setBankNameInput(nclBankName);
+    setSocietySubtitleInput(nclSocietySubtitle);
+    setYearLabelInput(nclYearLabel);
+  };
 
   // Handle global settings save
   const handleSaveSettings = () => {
     updateSettings({
-      nclRatePerAcre: Number(rateInput),
-      nclRevenueCircleDefault: circleInput
+      nclRatePerAcre: Number(rateInput) || 32000,
+      nclRevenueCircleDefault: circleInput.trim() || 'कनेरी',
+      nclBankName: bankNameInput.trim() || DEFAULT_NCL_BANK_NAME,
+      nclSocietySubtitle: societySubtitleInput.trim() || DEFAULT_NCL_SOCIETY_SUBTITLE,
+      nclYearLabel: yearLabelInput.trim() || DEFAULT_NCL_YEAR_LABEL
     });
     setShowConfig(false);
+    setShowPrintHeaderEditor(false);
+    showToast('NCL शीर्षक, वर्ष व दर सेटिंग्ज जतन केल्या!', 'success', 'सेटिंग्ज अपडेट');
   };
 
   // Sort function to order NCL entries by village using custom order
@@ -222,9 +249,13 @@ export default function NclManager() {
     setEditingRecord(null);
   };
 
-  // Export NCL list to Excel matching official Print format with merged double row headers
+  // Export NCL list to Excel matching official Print View format (Bank, Society, Year + 3-row headers + totals)
   const handleExportExcelOfficial = () => {
-    const headers0 = [
+    const titleRow0 = [nclBankName, ...Array(20).fill('')];
+    const titleRow1 = [nclSocietySubtitle, ...Array(20).fill('')];
+    const titleRow2 = [nclYearLabel, ...Array(20).fill('')];
+
+    const headerRow0 = [
       'अ. क्र.',
       'सभासदाचे नाव',
       'सभा. क्रमांक',
@@ -232,16 +263,25 @@ export default function NclManager() {
       'गाव',
       'महसूल मंडळ',
       'आराजी (एकर)',
-      'धान ओलीत', '',
-      'धान कोरडवाहू', '',
-      'एकूण खरीप', '',
-      'उन्हाळी पिके', '',
-      'एकूण मागणी', '',
-      'संस्था शिफारस', '',
-      'शाखा निरीक्षक शिफारस', ''
+      'सभासदांचे खरीप / रब्बी पिक कर्ज मागणी तपशील', '', '', '', '', '',
+      'बागायती पिके व इतर उन्हाळी पिके', '',
+      'एकूण कर्ज मागणी', '',
+      'संस्थेची कर्ज मर्यादा शिफारस', '',
+      'शाखा निरीक्षकाची शिफारस', ''
     ];
 
-    const headers1 = [
+    const headerRow1 = [
+      '', '', '', '', '', '', '',
+      'धान ओलीत', '',
+      'धान कोरडवाहू', '',
+      'एकूण', '',
+      'उन्हाळी पिके', '',
+      'एकूण मागणी', '',
+      'संस्था', '',
+      'शाखा निरीक्षक', ''
+    ];
+
+    const headerRow2 = [
       '', '', '', '', '', '', '',
       'आराजी', 'नगदी',
       'आराजी', 'नगदी',
@@ -252,7 +292,7 @@ export default function NclManager() {
       'आराजी', 'नगदी'
     ];
 
-    const rows = sortedNclRecords.map((r, idx) => {
+    const rows: Array<Array<string | number>> = sortedNclRecords.map((r, idx) => {
       const m = members.find(mem => mem.id === r.memberId);
       const paddyTotalAcres = r.wetPaddyAcres + r.dryPaddyAcres;
       const paddyTotalCash = paddyTotalAcres * ratePerAcre;
@@ -266,59 +306,184 @@ export default function NclManager() {
         m?.shareBalance || 0,
         m?.village || 'N/A',
         r.revenueCircle,
-        r.landArea,
-        r.wetPaddyAcres,
-        r.wetPaddyAcres * ratePerAcre,
-        r.dryPaddyAcres,
-        r.dryPaddyAcres * ratePerAcre,
-        paddyTotalAcres,
-        paddyTotalCash,
-        r.summerCropAcres,
-        r.summerCropAcres * ratePerAcre,
-        totalDemandAcres,
-        totalDemandCash,
-        totalDemandAcres,
-        totalDemandCash,
-        totalDemandAcres,
-        totalDemandCash
+        Number(r.landArea.toFixed(2)),
+        Number(r.wetPaddyAcres.toFixed(2)),
+        Math.round(r.wetPaddyAcres * ratePerAcre),
+        Number(r.dryPaddyAcres.toFixed(2)),
+        Math.round(r.dryPaddyAcres * ratePerAcre),
+        Number(paddyTotalAcres.toFixed(2)),
+        Math.round(paddyTotalCash),
+        Number(r.summerCropAcres.toFixed(2)),
+        Math.round(r.summerCropAcres * ratePerAcre),
+        Number(totalDemandAcres.toFixed(2)),
+        Math.round(totalDemandCash),
+        Number(totalDemandAcres.toFixed(2)),
+        Math.round(totalDemandCash),
+        Number(totalDemandAcres.toFixed(2)),
+        Math.round(totalDemandCash)
       ];
     });
 
-    if (rows.length > 0) {
+    const hasTotals = rows.length > 0;
+    if (hasTotals) {
       const totals = rows.reduce((acc, curr) => {
         for (let col = 6; col < curr.length; col++) {
-          acc[col] = (acc[col] || 0) + (curr[col] as number);
+          acc[col] = (Number(acc[col]) || 0) + (Number(curr[col]) || 0);
         }
         return acc;
-      }, ['एकूण', '', '', rows.reduce((s, c) => s + (c[3] as number), 0), '', ''] as any[]);
+      }, ['एकूण', '', '', rows.reduce((s, c) => s + (Number(c[3]) || 0), 0), '', '', ...Array(15).fill(0)] as Array<string | number>);
 
+      const areaCols = new Set([6, 7, 9, 11, 13, 15, 17, 19]);
+      for (let col = 6; col < totals.length; col++) {
+        const val = Number(totals[col]) || 0;
+        totals[col] = areaCols.has(col) ? Number(val.toFixed(2)) : Math.round(val);
+      }
       rows.push(totals);
     }
 
-    const ws = XLSX.utils.aoa_to_sheet([headers0, headers1, ...rows]);
-
-    // Apply sheet merge metadata for headers
-    ws['!merges'] = [
-      { s: { r: 0, c: 0 }, e: { r: 1, c: 0 } },
-      { s: { r: 0, c: 1 }, e: { r: 1, c: 1 } },
-      { s: { r: 0, c: 2 }, e: { r: 1, c: 2 } },
-      { s: { r: 0, c: 3 }, e: { r: 1, c: 3 } },
-      { s: { r: 0, c: 4 }, e: { r: 1, c: 4 } },
-      { s: { r: 0, c: 5 }, e: { r: 1, c: 5 } },
-      { s: { r: 0, c: 6 }, e: { r: 1, c: 6 } },
-      { s: { r: 0, c: 7 }, e: { r: 0, c: 8 } },
-      { s: { r: 0, c: 9 }, e: { r: 0, c: 10 } },
-      { s: { r: 0, c: 11 }, e: { r: 0, c: 12 } },
-      { s: { r: 0, c: 13 }, e: { r: 0, c: 14 } },
-      { s: { r: 0, c: 15 }, e: { r: 0, c: 16 } },
-      { s: { r: 0, c: 17 }, e: { r: 0, c: 18 } },
-      { s: { r: 0, c: 19 }, e: { r: 0, c: 20 } }
+    const aoa = [
+      titleRow0,
+      titleRow1,
+      titleRow2,
+      headerRow0,
+      headerRow1,
+      headerRow2,
+      ...rows
     ];
 
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, "NCL Official Sheet");
-    const excelBuffer = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
-    const blob = new Blob([excelBuffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+    const ws = XLSXStyle.utils.aoa_to_sheet(aoa);
+
+    const merges: Array<{ s: { r: number; c: number }; e: { r: number; c: number } }> = [
+      // Top 3 official title rows matching Print View
+      { s: { r: 0, c: 0 }, e: { r: 0, c: 20 } },
+      { s: { r: 1, c: 0 }, e: { r: 1, c: 20 } },
+      { s: { r: 2, c: 0 }, e: { r: 2, c: 20 } },
+      // Vertical merges for columns 0..6 across header rows 3..5
+      { s: { r: 3, c: 0 }, e: { r: 5, c: 0 } },
+      { s: { r: 3, c: 1 }, e: { r: 5, c: 1 } },
+      { s: { r: 3, c: 2 }, e: { r: 5, c: 2 } },
+      { s: { r: 3, c: 3 }, e: { r: 5, c: 3 } },
+      { s: { r: 3, c: 4 }, e: { r: 5, c: 4 } },
+      { s: { r: 3, c: 5 }, e: { r: 5, c: 5 } },
+      { s: { r: 3, c: 6 }, e: { r: 5, c: 6 } },
+      // Header group merges on row 3
+      { s: { r: 3, c: 7 }, e: { r: 3, c: 12 } },
+      { s: { r: 3, c: 13 }, e: { r: 3, c: 14 } },
+      { s: { r: 3, c: 15 }, e: { r: 3, c: 16 } },
+      { s: { r: 3, c: 17 }, e: { r: 3, c: 18 } },
+      { s: { r: 3, c: 19 }, e: { r: 3, c: 20 } },
+      // Sub-header pair merges on row 4
+      { s: { r: 4, c: 7 }, e: { r: 4, c: 8 } },
+      { s: { r: 4, c: 9 }, e: { r: 4, c: 10 } },
+      { s: { r: 4, c: 11 }, e: { r: 4, c: 12 } },
+      { s: { r: 4, c: 13 }, e: { r: 4, c: 14 } },
+      { s: { r: 4, c: 15 }, e: { r: 4, c: 16 } },
+      { s: { r: 4, c: 17 }, e: { r: 4, c: 18 } },
+      { s: { r: 4, c: 19 }, e: { r: 4, c: 20 } }
+    ];
+
+    const totalRowIndex = aoa.length - 1;
+    if (hasTotals) {
+      merges.push(
+        { s: { r: totalRowIndex, c: 0 }, e: { r: totalRowIndex, c: 2 } },
+        { s: { r: totalRowIndex, c: 4 }, e: { r: totalRowIndex, c: 5 } }
+      );
+    }
+    ws['!merges'] = merges;
+
+    const thinBorder = {
+      top: { style: 'thin', color: { rgb: '334155' } },
+      bottom: { style: 'thin', color: { rgb: '334155' } },
+      left: { style: 'thin', color: { rgb: '334155' } },
+      right: { style: 'thin', color: { rgb: '334155' } }
+    };
+    const areaColsSet = new Set([6, 7, 9, 11, 13, 15, 17, 19]);
+    const cashColsSet = new Set([3, 8, 10, 12, 14, 16, 18, 20]);
+
+    for (let r = 0; r < aoa.length; r++) {
+      for (let c = 0; c < 21; c++) {
+        const ref = XLSXStyle.utils.encode_cell({ r, c });
+        if (!ws[ref]) ws[ref] = { t: 's', v: '' };
+
+        if (r === 0) {
+          ws[ref].s = {
+            font: { name: 'Calibri', sz: 14, bold: true, color: { rgb: '0F172A' } },
+            alignment: { horizontal: 'center', vertical: 'center', wrapText: true }
+          };
+        } else if (r === 1) {
+          ws[ref].s = {
+            font: { name: 'Calibri', sz: 11, bold: true, color: { rgb: '1E293B' } },
+            alignment: { horizontal: 'center', vertical: 'center', wrapText: true }
+          };
+        } else if (r === 2) {
+          ws[ref].s = {
+            font: { name: 'Calibri', sz: 10, bold: true, color: { rgb: '334155' } },
+            alignment: { horizontal: 'center', vertical: 'center', wrapText: true },
+            border: { bottom: { style: 'medium', color: { rgb: '334155' } } }
+          };
+        } else if (r >= 3 && r <= 5) {
+          ws[ref].s = {
+            font: { name: 'Calibri', sz: 10, bold: true, color: { rgb: '0F172A' } },
+            fill: { fgColor: { rgb: 'E2E8F0' } },
+            alignment: { horizontal: 'center', vertical: 'center', wrapText: true },
+            border: thinBorder
+          };
+        } else if (hasTotals && r === totalRowIndex) {
+          const isTextTotal = c <= 2;
+          ws[ref].s = {
+            font: { name: 'Calibri', sz: 10, bold: true, color: { rgb: '0F172A' } },
+            fill: { fgColor: { rgb: 'F1F5F9' } },
+            alignment: {
+              horizontal: isTextTotal ? 'center' : 'right',
+              vertical: 'center'
+            },
+            border: thinBorder,
+            ...(areaColsSet.has(c) ? { numFmt: '0.00' } : cashColsSet.has(c) ? { numFmt: '#,##0' } : {})
+          };
+        } else {
+          const horizontal =
+            c === 1 ? 'left' : areaColsSet.has(c) || cashColsSet.has(c) ? 'right' : 'center';
+          ws[ref].s = {
+            font: { name: 'Calibri', sz: 10, bold: c === 1 || c === 6 || c === 15 || c === 16 },
+            alignment: { horizontal, vertical: 'center', wrapText: c === 1 },
+            border: thinBorder,
+            ...(areaColsSet.has(c) ? { numFmt: '0.00' } : cashColsSet.has(c) ? { numFmt: '#,##0' } : {})
+          };
+        }
+      }
+    }
+
+    ws['!rows'] = [
+      { hpt: 24 },
+      { hpt: 20 },
+      { hpt: 18 },
+      { hpt: 28 },
+      { hpt: 20 },
+      { hpt: 18 }
+    ];
+    ws['!cols'] = [
+      { wch: 6 },   // अ.क्र.
+      { wch: 24 },  // सभासदाचे नाव
+      { wch: 10 },  // सभा. क्रमांक
+      { wch: 12 },  // हिस्से जमा रक्कम
+      { wch: 12 },  // गाव
+      { wch: 11 },  // महसूल मंडळ
+      { wch: 10 },  // आराजी (एकर)
+      { wch: 8 }, { wch: 11 }, // धान ओलीत
+      { wch: 8 }, { wch: 11 }, // धान कोरडवाहू
+      { wch: 8 }, { wch: 11 }, // एकूण
+      { wch: 8 }, { wch: 11 }, // उन्हाळी पिके
+      { wch: 9 }, { wch: 12 }, // एकूण मागणी
+      { wch: 9 }, { wch: 12 }, // संस्था
+      { wch: 9 }, { wch: 12 }  // शाखा निरीक्षक
+    ];
+
+    const wb = XLSXStyle.utils.book_new();
+    XLSXStyle.utils.book_append_sheet(wb, ws, 'NCL Official Sheet');
+    const excelBuffer = XLSXStyle.write(wb, { bookType: 'xlsx', type: 'array' });
+    const blob = new Blob([excelBuffer], {
+      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+    });
     downloadBlob(blob, `NCL_Official_Register_${format(new Date(), 'dd-MM-yyyy')}.xlsx`);
   };
 
@@ -503,14 +668,11 @@ export default function NclManager() {
               <div>
                 <div className="flex justify-between items-start mb-2">
                   <h3 className="font-bold text-slate-800 dark:text-white flex items-center gap-2 text-sm">
-                    <Settings className="text-slate-400" size={18} /> NCL दर आणि मंडळ
+                    <Settings className="text-slate-400" size={18} /> NCL दर, मंडळ व वर्ष शीर्षक
                   </h3>
                   <button
                     onClick={() => {
-                      if (!showConfig) {
-                        setRateInput(ratePerAcre);
-                        setCircleInput(defaultRevenueCircle);
-                      }
+                      if (!showConfig) syncConfigInputs();
                       setShowConfig(!showConfig);
                     }}
                     className="text-xs text-blue-600 hover:underline font-bold"
@@ -519,33 +681,79 @@ export default function NclManager() {
                   </button>
                 </div>
                 {!showConfig ? (
-                  <div className="space-y-2 mt-4 text-xs">
+                  <div className="space-y-2 mt-3 text-xs">
                     <div className="border-b dark:border-slate-700/50 pb-2">
                       <span className="text-slate-500 dark:text-slate-400 font-bold">प्रति एकर कर्ज मर्यादा दर:</span>
                       <strong className="text-blue-600 dark:text-blue-400 font-mono text-sm ml-2">₹{Number(ratePerAcre).toLocaleString()}</strong>
                     </div>
-                    <div className="pt-1">
+                    <div className="border-b dark:border-slate-700/50 pb-2">
                       <span className="text-slate-500 dark:text-slate-400 font-bold">डिफॉल्ट महसूल मंडळ:</span>
                       <strong className="text-slate-700 dark:text-slate-200 ml-2">{defaultRevenueCircle}</strong>
                     </div>
+                    <div className="pt-0.5">
+                      <span className="text-slate-500 dark:text-slate-400 font-bold block">पत्रक वर्ष / मथळा:</span>
+                      <strong className="text-slate-700 dark:text-slate-200 text-[11px] leading-snug block mt-0.5">{nclYearLabel}</strong>
+                    </div>
                   </div>
                 ) : (
-                  <div className="space-y-3 mt-3 animate-fade-in">
+                  <div className="space-y-2.5 mt-3 animate-fade-in">
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <label className="block text-[10px] text-slate-400 font-bold mb-1">कर्ज दर प्रति एकर (₹)</label>
+                        <input
+                          type="number"
+                          value={rateInput}
+                          onChange={e => setRateInput(Number(e.target.value))}
+                          className="w-full p-1.5 text-xs border dark:border-slate-700 rounded bg-slate-50 dark:bg-slate-900"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] text-slate-400 font-bold mb-1">महसूल मंडळ नाव</label>
+                        <input
+                          type="text"
+                          value={circleInput}
+                          onChange={e => setCircleInput(e.target.value)}
+                          className="w-full p-1.5 text-xs border dark:border-slate-700 rounded bg-slate-50 dark:bg-slate-900"
+                        />
+                      </div>
+                    </div>
                     <div>
-                      <label className="block text-[10px] text-slate-400 font-bold mb-1">कर्ज दर प्रति एकर (₹)</label>
+                      <label className="block text-[10px] text-slate-400 font-bold mb-1">बँकेचे नाव (ओळ १)</label>
                       <input
-                        type="number"
-                        value={rateInput}
-                        onChange={e => setRateInput(Number(e.target.value))}
+                        type="text"
+                        value={bankNameInput}
+                        onChange={e => setBankNameInput(e.target.value)}
                         className="w-full p-1.5 text-xs border dark:border-slate-700 rounded bg-slate-50 dark:bg-slate-900"
                       />
                     </div>
                     <div>
-                      <label className="block text-[10px] text-slate-400 font-bold mb-1">महसूल मंडळ नाव</label>
+                      <label className="block text-[10px] text-slate-400 font-bold mb-1">संस्थेचे नाव व पत्ता (ओळ २)</label>
                       <input
                         type="text"
-                        value={circleInput}
-                        onChange={e => setCircleInput(e.target.value)}
+                        value={societySubtitleInput}
+                        onChange={e => setSocietySubtitleInput(e.target.value)}
+                        className="w-full p-1.5 text-xs border dark:border-slate-700 rounded bg-slate-50 dark:bg-slate-900"
+                      />
+                    </div>
+                    <div>
+                      <div className="flex items-center justify-between mb-1">
+                        <label className="block text-[10px] text-slate-400 font-bold">वर्ष व मथळा (ओळ ३)</label>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setBankNameInput(DEFAULT_NCL_BANK_NAME);
+                            setSocietySubtitleInput(DEFAULT_NCL_SOCIETY_SUBTITLE);
+                            setYearLabelInput(DEFAULT_NCL_YEAR_LABEL);
+                          }}
+                          className="text-[10px] text-indigo-600 dark:text-indigo-300 hover:underline flex items-center gap-0.5"
+                        >
+                          <RotateCcw size={10} /> मूळ शीर्षक
+                        </button>
+                      </div>
+                      <input
+                        type="text"
+                        value={yearLabelInput}
+                        onChange={e => setYearLabelInput(e.target.value)}
                         className="w-full p-1.5 text-xs border dark:border-slate-700 rounded bg-slate-50 dark:bg-slate-900"
                       />
                     </div>
@@ -718,10 +926,88 @@ export default function NclManager() {
       ) : (
         /* Print Layout preview in application context */
         <div className="bg-white dark:bg-slate-800 rounded-2xl shadow-lg border dark:border-slate-700 overflow-x-auto p-4 md:p-8">
-          <div className="text-center font-bold text-slate-800 dark:text-white mb-6">
-            <h2 className="text-lg">दि गोंदिया डिस्ट्रिक्ट सेंट्रल को-ऑपरेटिव्ह बँक लि., गोंदिया</h2>
-            <h3 className="text-sm mt-1">आदिवासी विविध कार्यकारी सहकारी संस्था मर्यादित ईळदा र. न. १४२५ विकास खंड - अर्जुनी/मोर.</h3>
-            <h4 className="text-xs text-slate-500 dark:text-slate-400 mt-1">सन २०२६-२०२७ ते २०२८-२०२९ पावेतो कमाल कर्ज मर्यादा पत्रके (NCL)</h4>
+          <div className="text-center font-bold text-slate-800 dark:text-white mb-6 relative">
+            <h2 className="text-lg">{nclBankName}</h2>
+            <h3 className="text-sm mt-1">{nclSocietySubtitle}</h3>
+            <div className="mt-1 flex flex-wrap items-center justify-center gap-2">
+              <h4 className="text-xs text-slate-500 dark:text-slate-400">{nclYearLabel}</h4>
+              <button
+                type="button"
+                onClick={() => {
+                  if (!showPrintHeaderEditor) syncConfigInputs();
+                  setShowPrintHeaderEditor(prev => !prev);
+                }}
+                className="no-print inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-blue-50 hover:bg-blue-100 dark:bg-blue-900/40 dark:hover:bg-blue-900/60 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-700 text-[11px] font-bold transition"
+                title="संस्थेचे नाव किंवा वर्ष बदला"
+              >
+                <Edit2 size={11} /> {showPrintHeaderEditor ? 'बंद करा' : 'वर्ष / शीर्षक बदला'}
+              </button>
+            </div>
+
+            {showPrintHeaderEditor && (
+              <div className="no-print mt-4 max-w-2xl mx-auto text-left p-4 rounded-xl bg-slate-50 dark:bg-slate-900/80 border border-slate-200 dark:border-slate-700 space-y-3 shadow-sm">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold text-slate-700 dark:text-slate-200">
+                    पत्रकाचे शीर्षक व वर्ष बदला (Print व Excel दोन्हीवर दिसेल)
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setBankNameInput(DEFAULT_NCL_BANK_NAME);
+                      setSocietySubtitleInput(DEFAULT_NCL_SOCIETY_SUBTITLE);
+                      setYearLabelInput(DEFAULT_NCL_YEAR_LABEL);
+                    }}
+                    className="text-[11px] text-indigo-600 dark:text-indigo-300 hover:underline flex items-center gap-1 font-bold"
+                  >
+                    <RotateCcw size={11} /> मूळ (Default) ठेवा
+                  </button>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-500 mb-1">बँकेचे नाव (ओळ १)</label>
+                  <input
+                    type="text"
+                    value={bankNameInput}
+                    onChange={e => setBankNameInput(e.target.value)}
+                    className="w-full p-2 text-xs border dark:border-slate-600 rounded-lg bg-white dark:bg-slate-800 dark:text-white font-medium"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-500 mb-1">संस्थेचे नाव व विकास खंड (ओळ २)</label>
+                  <input
+                    type="text"
+                    value={societySubtitleInput}
+                    onChange={e => setSocietySubtitleInput(e.target.value)}
+                    className="w-full p-2 text-xs border dark:border-slate-600 rounded-lg bg-white dark:bg-slate-800 dark:text-white font-medium"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-500 mb-1">वर्ष व पत्रकाचा मथळा (ओळ ३)</label>
+                  <input
+                    type="text"
+                    value={yearLabelInput}
+                    onChange={e => setYearLabelInput(e.target.value)}
+                    placeholder="उदा. सन २०२६-२०२७ ते २०२८-२०२९ पावेतो कमाल कर्ज मर्यादा पत्रके (NCL)"
+                    className="w-full p-2 text-xs border dark:border-slate-600 rounded-lg bg-white dark:bg-slate-800 dark:text-white font-bold"
+                  />
+                </div>
+                <div className="flex justify-end gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setShowPrintHeaderEditor(false)}
+                    className="px-3 py-1.5 rounded-lg bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold"
+                  >
+                    रद्द
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleSaveSettings}
+                    className="px-4 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold flex items-center gap-1 shadow-sm"
+                  >
+                    <Check size={13} /> जतन करा
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
 
           <table className="w-full text-[10px] border border-collapse border-slate-300 dark:border-slate-600">
@@ -1093,9 +1379,9 @@ export default function NclManager() {
       {/* Print sheet replica hidden in standard UI, displayed on window.print() */}
       <div className="hidden print:block print-sheet">
         <div className="text-center font-bold text-black mb-4">
-          <h2 className="text-sm">दि गोंदिया डिस्ट्रिक्ट सेंट्रल को-ऑपरेटिव्ह बँक लि., गोंदिया</h2>
-          <h3 className="text-xs mt-0.5">आदिवासी विविध कार्यकारी सहकारी संस्था मर्यादित ईळदा र. न. १४२५ विकास खंड - अर्जुनी/मोर.</h3>
-          <h4 className="text-[10px] mt-0.5">सन २०२६-२०२७ ते २०२८-२०२९ पावेतो कमाल कर्ज मर्यादा पत्रके (NCL)</h4>
+          <h2 className="text-sm">{nclBankName}</h2>
+          <h3 className="text-xs mt-0.5">{nclSocietySubtitle}</h3>
+          <h4 className="text-[10px] mt-0.5">{nclYearLabel}</h4>
         </div>
 
         <table className="w-full border border-collapse border-black text-[8px]">

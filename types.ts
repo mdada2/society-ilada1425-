@@ -425,6 +425,9 @@ export interface AppSettings {
   interestRatesLocked?: boolean;       // Lock to prevent accidental changes to interest rates
   nclRatePerAcre?: number;             // Loan rate per acre (default e.g. 32000)
   nclRevenueCircleDefault?: string;    // Default revenue circle name (e.g. "कनेरी")
+  nclBankName?: string;                // Bank title line for NCL Register & Excel
+  nclSocietySubtitle?: string;         // Society name & block header line for NCL Register & Excel
+  nclYearLabel?: string;               // Year range title line (e.g. "सन २०२६-२०२७ ते २०२८-२०२९ पावेतो कमाल कर्ज मर्यादा पत्रके (NCL)")
 }
 
 export interface LocalSettings {
