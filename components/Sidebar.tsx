@@ -46,7 +46,7 @@ const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose, onOpenSearch }) => {
   return (
     <>
       {/* Mobile Bottom Tab Bar - iOS Style */}
-      <div className="md:hidden fixed bottom-0 left-0 right-0 z-50 safe-bottom">
+      <div className="md:hidden fixed bottom-0 left-0 right-0 z-50 safe-bottom print:hidden no-print">
         <div className="ios-tabbar px-2 py-2">
           <div className="flex items-center justify-around">
             {mainNavItems.map((item) => {
@@ -73,10 +73,10 @@ const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose, onOpenSearch }) => {
 
       {/* Desktop Sidebar - iOS Style */}
       {isOpen && (
-        <div className="fixed inset-0 bg-black/30 z-[60] md:hidden backdrop-blur-sm" onClick={onClose} />
+        <div className="fixed inset-0 bg-black/30 z-[60] md:hidden backdrop-blur-sm print:hidden no-print" onClick={onClose} />
       )}
 
-      <div className={`w-64 bg-ios-gray-950 dark:bg-black text-white h-screen flex flex-col fixed left-0 top-0 z-[70] border-r border-ios-gray-800 transition-transform duration-300 ${isOpen ? 'translate-x-0' : '-translate-x-full md:translate-x-0'}`} style={{ paddingTop: 'env(safe-area-inset-top, 0px)' }}>
+      <div className={`w-64 bg-ios-gray-950 dark:bg-black text-white h-screen flex flex-col fixed left-0 top-0 z-[70] border-r border-ios-gray-800 transition-transform duration-300 print:hidden no-print ${isOpen ? 'translate-x-0' : '-translate-x-full md:translate-x-0'}`} style={{ paddingTop: 'env(safe-area-inset-top, 0px)' }}>
         <div className="p-6 border-b border-ios-gray-800 flex justify-between items-center">
           <div>
             <h1 className="text-2xl font-bold text-ios-blue">Society Ilada</h1>

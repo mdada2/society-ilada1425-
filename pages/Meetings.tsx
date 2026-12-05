@@ -2,8 +2,9 @@
 import React, { useState, useMemo, useRef, useEffect } from 'react';
 import { useApp } from '../context/AppContext';
 import { format, getDay } from 'date-fns';
-import { Handshake, Calendar, Users, FileText, Plus, Trash2, Save, X, Briefcase, UserPlus, UserMinus, Search, CheckSquare, Square, Edit, AlertTriangle, ShieldCheck, Printer, Download, Banknote, MapPin, Crown, Award, Share2, FileSpreadsheet, Settings2, Check, BellRing, ClipboardList, Mail, Eye, Loader2, Clock } from 'lucide-react';
-import { Meeting, Member } from '../types';
+import { Handshake, Calendar, Users, FileText, Plus, Trash2, Save, X, Briefcase, UserPlus, UserMinus, Search, CheckSquare, Square, Edit, AlertTriangle, ShieldCheck, Printer, Download, Banknote, MapPin, Crown, Award, Share2, FileSpreadsheet, Settings2, Check, BellRing, ClipboardList, Mail, Eye, Loader2, Clock, Copy, Sparkles } from 'lucide-react';
+import { Meeting, Member, OfficialLetterRecord } from '../types';
+import { useDialog } from '../context/DialogContext';
 import html2canvas from 'html2canvas';
 import { jsPDF } from 'jspdf';
 import { downloadBlob } from '../utils/downloadUtils';
@@ -11,15 +12,47 @@ import { loadDVOTFont } from '../utils/fontLoader';
 import { Capacitor } from '@capacitor/core';
 
 const MARATHI_DAYS = ['रविवार', 'सोमवार', 'मंगळवार', 'बुधवार', 'गुरुवार', 'शुक्रवार', 'शनिवार'];
+const MARATHI_MONTHS = ['जानेवारी', 'फेब्रुवारी', 'मार्च', 'एप्रिल', 'मे', 'जून', 'जुलै', 'ऑगस्ट', 'सप्टेंबर', 'ऑक्टोबर', 'नोव्हेंबर', 'डिसेंबर'];
 const SOCIETY_FULL_NAME = "आदिवासी विविध कार्यकारी सहकारी संस्था मर्यादित ईळदा र. नं. १४२५";
+const DEFAULT_LETTER_SUBTITLE_LEFT = "ता. अर्जुनी/मोर. जि. गोंदिया";
+const DEFAULT_LETTER_EMAIL = "Email- secretaryilada1425@gmail.com";
+
+const LETTER_RECIPIENT_PRESETS = [
+  {
+    label: 'महामंडळ (नवेगांव बांध)',
+    text: 'मा. उपप्रादेशिक व्यवस्थापक साहेब,\nम. रा. सह. आदि. वि. महामंडळ मर्या. नाशिक\nउपप्रादेशिक कार्यालय, नवेगांव बांध.'
+  },
+  {
+    label: 'GDCC बँक (गोंदिया / केशोरी)',
+    text: 'मा. शाखा व्यवस्थापक / मुख्य कार्यकारी अधिकारी साहेब,\nदि गोंदिया डिस्ट्रिक्ट सेंट्रल को-ऑपरेटिव्ह बँक लि., गोंदिया\nशाखा - केशोरी.'
+  },
+  {
+    label: 'सहा. निबंधक (अर्जुनी/मोर.)',
+    text: 'मा. तालुका सहाय्यक निबंधक साहेब,\nसहकारी संस्था, अर्जुनी/मोर.\nजि. गोंदिया.'
+  }
+];
 
 const Meetings = () => {
-  const { meetings, addMeeting, updateMeeting, deleteMeeting, members, settings, updateSettings, updateMember } = useApp();
+  const {
+    meetings,
+    addMeeting,
+    updateMeeting,
+    deleteMeeting,
+    officialLetters,
+    addOfficialLetter,
+    updateOfficialLetter,
+    deleteOfficialLetter,
+    members,
+    settings,
+    updateSettings,
+    updateMember
+  } = useApp();
+  const { showConfirm, showToast } = useDialog();
   const { chairmanId, viceChairmanIds } = settings;
   const currentViceChairmanIds = viceChairmanIds || [];
 
   // Tab State
-  const [activeTab, setActiveTab] = useState<'records' | 'board' | 'allowance' | 'notice' | 'invitation'>('records');
+  const [activeTab, setActiveTab] = useState<'records' | 'board' | 'allowance' | 'notice' | 'agm_notice' | 'invitation' | 'official_letter'>('records');
 
   // Modal State
   const [showModal, setShowModal] = useState(false);
@@ -35,7 +68,7 @@ const Meetings = () => {
   const [deleteError, setDeleteError] = useState('');
 
   // --- Invitation Card State ---
-  const [inviteType, setInviteType] = useState<'15aug' | '26jan' | 'custom'>('15aug');
+  const [inviteType, setInviteType] = useState<'15aug' | '26jan' | 'custom' | 'general_custom'>('15aug');
   const [inviteEdition, setInviteEdition] = useState('८०');
   const [inviteDate, setInviteDate] = useState(format(new Date(), 'yyyy-08-15'));
   const [inviteTime, setInviteTime] = useState('०८:१०');
@@ -43,6 +76,36 @@ const Meetings = () => {
   const [inviteChiefGuest, setInviteChiefGuest] = useState('');
   const [inviteGuestDesignation, setInviteGuestDesignation] = useState('अध्यक्ष');
   const [customEventName, setCustomEventName] = useState('महाराष्ट्र दिनानिमित्त');
+  const [customInviteHeading, setCustomInviteHeading] = useState('✡ निमंत्रण पत्रिका ✡');
+  const [customInviteShowFlags, setCustomInviteShowFlags] = useState(false);
+  const [customInviteVenue, setCustomInviteVenue] = useState('संस्थेच्या कार्यालयात');
+  const [customInviteBody, setCustomInviteBody] = useState(
+    'आपणास सस्नेह कळविण्यात येते की, संस्थेच्या वतीने आयोजित विशेष कार्यक्रमास / सत्कार समारंभास आपली उपस्थिती प्रार्थनीय आहे.'
+  );
+
+  // --- Official Letter & Custom Notes Studio State ---
+  const [editingLetterId, setEditingLetterId] = useState<string | null>(null);
+  const [letterHeaderTitle, setLetterHeaderTitle] = useState(SOCIETY_FULL_NAME);
+  const [letterSubtitleLeft, setLetterSubtitleLeft] = useState(DEFAULT_LETTER_SUBTITLE_LEFT);
+  const [letterSubtitleRight, setLetterSubtitleRight] = useState(DEFAULT_LETTER_EMAIL);
+  const [letterOutwardNo, setLetterOutwardNo] = useState('जा.क्र./आविकास ईळदा/गोदाम भाडे/ ७०५/२६');
+  const [letterDate, setLetterDate] = useState(format(new Date(), 'yyyy-MM-dd'));
+  const [letterPlacePrefix, setLetterPlacePrefix] = useState('ईळदा');
+  const [letterRecipientText, setLetterRecipientText] = useState(LETTER_RECIPIENT_PRESETS[0].text);
+  const [letterSubject, setLetterSubject] = useState('गोदाम भाड्याचे पैसे मिळणेबाबत.');
+  const [letterReferenceText, setLetterReferenceText] = useState('');
+  const [letterSalutation, setLetterSalutation] = useState('महोदय,');
+  const [letterBodyText, setLetterBodyText] = useState(
+    'उपरोक्त विषयास अनुसरून सविनय विनंती करण्यात येते की, आमच्या संस्थेच्या गोदामात आधारभूत धान खरेदी योजनेअंतर्गत साठवणूक केलेल्या धानाच्या गोदाम भाड्याची रक्कम अद्याप प्रलंबित आहे.\n\nतरी कृपया गोदाम भाड्याचे देयक मंजूर करून संस्थेच्या बँक खात्यात त्वरित जमा करावे, ही नम्र विनंती.'
+  );
+  const [letterSignatoryRole, setLetterSignatoryRole] = useState<OfficialLetterRecord['signatoryRole']>('secretary');
+  const [letterSignatoryName, setLetterSignatoryName] = useState('');
+  const [letterCopyToList, setLetterCopyToList] = useState('');
+  const [letterCategory, setLetterCategory] = useState<'official_letter' | 'custom_note'>('official_letter');
+  const [letterFontSize, setLetterFontSize] = useState<number>(14);
+  const [showLetterHeadConfig, setShowLetterHeadConfig] = useState(false);
+  const [letterSearch, setLetterSearch] = useState('');
+  const [showLetterPreviewMobile, setShowLetterPreviewMobile] = useState(true);
 
   // Meeting Form State
   const [title, setTitle] = useState('');
@@ -737,7 +800,8 @@ const Meetings = () => {
 
     const marathiDate = inviteDate.split('-').reverse().join('.');
     const day = getInviteDay(inviteDate);
-    
+    const isGeneralCustom = inviteType === 'general_custom';
+
     let eventName = '';
     if (inviteType === '15aug') {
       eventName = `${inviteEdition} व्या स्वातंत्र्य दिनानिमित्त`;
@@ -758,6 +822,21 @@ const Meetings = () => {
 
     const isBlank = recipientName.startsWith('___');
     const displayName = isBlank ? '' : recipientName;
+    const showFlags = !isGeneralCustom || customInviteShowFlags;
+    const cardHeading = isGeneralCustom ? (customInviteHeading || '✡ निमंत्रण पत्रिका ✡') : '✡ निमंत्रण पत्रिका ✡';
+    const bodyHtml = isGeneralCustom
+      ? `<p style="text-indent: 40px; margin: 0; text-align: justify; font-weight: bold;">
+           ${String(customInviteBody || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\n/g, '<br/>')}
+         </p>
+         <p style="text-align: center; margin-top: 8px; font-weight: bold; font-size: 15px;">
+           दि. <strong>${toMarathiNumber(marathiDate)}</strong> (${day}) • ${invitePeriod !== 'none' ? invitePeriod + ' ' : ''}${toMarathiNumber(inviteTime)} वा.${customInviteVenue ? ` • स्थळ: ${String(customInviteVenue).replace(/&/g, '&amp;').replace(/</g, '&lt;')}` : ''}
+         </p>`
+      : `<p style="text-indent: 40px; margin: 0; text-align: justify; font-weight: bold;">
+           आपणास कळविण्यात येते की दि. <strong>${toMarathiNumber(marathiDate)}</strong> रोज <strong>${day}</strong> ला ${invitePeriod !== 'none' ? '<strong>' + invitePeriod + '</strong> ' : ''}ठीक <strong>${toMarathiNumber(inviteTime)}</strong> वाजता <strong>${eventName}</strong> ध्वजारोहण मा. श्री. <strong>${inviteChiefGuest}</strong> ${inviteGuestDesignation} ${SOCIETY_FULL_NAME} यांचे शुभ हस्ते होत आहे.
+         </p>
+         <p style="text-align: center; margin-top: 10px; font-weight: bold; font-size: 17px; letter-spacing: 0.5px;">
+           तरी सदर कार्यक्रमास आपली उपस्थिती प्रार्थनीय आहे.
+         </p>`;
 
     el.innerHTML = `
       <div style="text-align: center; border-bottom: 1.5px solid #ccc; padding-bottom: 6px; margin-bottom: 6px;">
@@ -765,10 +844,10 @@ const Meetings = () => {
         <p style="font-size: 13px; margin: 2px 0 0 0; color: #475569; font-weight: bold;">ता. अर्जुनी/मोर. जि. गोंदिया</p>
       </div>
 
-      <div style="display: flex; align-items: center; justify-content: space-between; margin: 6px 0;">
-        <div>${flagSvgStr}</div>
-        <h3 style="font-size: 22px; font-weight: bold; text-decoration: underline; margin: 0; letter-spacing: 1px;">✡ निमंत्रण पत्रिका ✡</h3>
-        <div>${flagSvgStr}</div>
+      <div style="display: flex; align-items: center; justify-content: ${showFlags ? 'space-between' : 'center'}; margin: 6px 0;">
+        ${showFlags ? `<div>${flagSvgStr}</div>` : ''}
+        <h3 style="font-size: 22px; font-weight: bold; text-decoration: underline; margin: 0; letter-spacing: 1px;">${cardHeading}</h3>
+        ${showFlags ? `<div>${flagSvgStr}</div>` : ''}
       </div>
 
       <div style="margin: 8px 0; font-size: 17px; line-height: 1.7; flex: 1; display: flex; flex-direction: column; justify-content: center;">
@@ -776,12 +855,7 @@ const Meetings = () => {
           <p style="margin: 0 0 10px 0; font-weight: bold; font-size: 17.5px;">
             श्री/श्रीमती <span style="border-bottom: 2px solid #000; padding: 0 10px; min-width: 440px; display: inline-block; text-align: center; font-weight: bold; margin: 0 4px;">${displayName}</span> स.न.वि.वि.
           </p>
-          <p style="text-indent: 40px; margin: 0; text-align: justify; font-weight: bold;">
-            आपणास कळविण्यात येते की दि. <strong>${toMarathiNumber(marathiDate)}</strong> रोज <strong>${day}</strong> ला ${invitePeriod !== 'none' ? '<strong>' + invitePeriod + '</strong> ' : ''}ठीक <strong>${toMarathiNumber(inviteTime)}</strong> वाजता <strong>${eventName}</strong> ध्वजारोहण मा. श्री. <strong>${inviteChiefGuest}</strong> ${inviteGuestDesignation} ${SOCIETY_FULL_NAME} यांचे शुभ हस्ते होत आहे.
-          </p>
-          <p style="text-align: center; margin-top: 10px; font-weight: bold; font-size: 17px; letter-spacing: 0.5px;">
-            तरी सदर कार्यक्रमास आपली उपस्थिती प्रार्थनीय आहे.
-          </p>
+          ${bodyHtml}
         </div>
       </div>
 
@@ -1039,8 +1113,306 @@ const Meetings = () => {
     baseFontSize = 16.5;
   }
 
+  // --- Official Letters & Custom Notes Helpers ---
+  const escapeHtml = (str: string) =>
+    String(str || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;');
+
+  const formatMarathiLongDate = (dateStr: string) => {
+    if (!dateStr) return '';
+    const parts = dateStr.split('-');
+    if (parts.length !== 3) return dateStr;
+    const yr = toMarathiNumber(parts[0]);
+    const mIdx = parseInt(parts[1], 10) - 1;
+    const dayNum = toMarathiNumber(parseInt(parts[2], 10));
+    const monthName = MARATHI_MONTHS[mIdx] || parts[1];
+    return `${dayNum} ${monthName} ${yr}`;
+  };
+
+  const letterPlaceDateLine = useMemo(() => {
+    const formatted = formatMarathiLongDate(letterDate);
+    const place = letterPlacePrefix.trim();
+    return place ? `${place}, दि. ${formatted}` : `दि. ${formatted}`;
+  }, [letterDate, letterPlacePrefix]);
+
+  const filteredOfficialLetters = useMemo(() => {
+    const q = letterSearch.trim().toLowerCase();
+    return [...officialLetters]
+      .sort((a, b) => (b.updatedAt || b.createdAt) - (a.updatedAt || a.createdAt))
+      .filter(l => {
+        if (!q) return true;
+        return (
+          (l.outwardNo || '').toLowerCase().includes(q) ||
+          (l.subject || '').toLowerCase().includes(q) ||
+          (l.recipientText || '').toLowerCase().includes(q) ||
+          (l.bodyText || '').toLowerCase().includes(q)
+        );
+      });
+  }, [officialLetters, letterSearch]);
+
+  const applyLetterTemplate = (tplKey: 'godown_rent' | 'paddy_bill' | 'bank_registrar' | 'custom_note') => {
+    setEditingLetterId(null);
+    const shortYr = toMarathiNumber(new Date(letterDate || Date.now()).getFullYear().toString().slice(-2));
+    if (tplKey === 'godown_rent') {
+      setLetterCategory('official_letter');
+      setLetterOutwardNo(`जा.क्र./आविकास ईळदा/गोदाम भाडे/ ७०५/${shortYr}`);
+      setLetterRecipientText(LETTER_RECIPIENT_PRESETS[0].text);
+      setLetterSubject('गोदाम भाड्याचे पैसे मिळणेबाबत.');
+      setLetterReferenceText('');
+      setLetterSalutation('महोदय,');
+      setLetterBodyText(
+        'उपरोक्त विषयास अनुसरून सविनय विनंती करण्यात येते की, आमच्या संस्थेच्या गोदामात आधारभूत धान खरेदी योजनेअंतर्गत साठवणूक केलेल्या धानाच्या गोदाम भाड्याची रक्कम अद्याप प्रलंबित आहे.\n\nतरी कृपया गोदाम भाड्याचे देयक मंजूर करून संस्थेच्या बँक खात्यात त्वरित जमा करावे, ही नम्र विनंती.'
+      );
+      setLetterSignatoryRole('secretary');
+    } else if (tplKey === 'paddy_bill') {
+      setLetterCategory('official_letter');
+      setLetterOutwardNo(`जा.क्र./आविकास ईळदा/धान बिल/ __/${shortYr}`);
+      setLetterRecipientText(LETTER_RECIPIENT_PRESETS[0].text);
+      setLetterSubject('आधारभूत धान खरेदी हंगाम कमिशन / हमाली / वाहतूक बिल अदा करणेबाबत.');
+      setLetterReferenceText('');
+      setLetterSalutation('महोदय,');
+      setLetterBodyText(
+        'उपरोक्त विषयास अनुसरून कळविण्यात येते की, संस्थेमार्फत आधारभूत धान खरेदी केंद्रावरील संपूर्ण धान खरेदी व मिल डिलिव्हरी (डिस्पॅच) पूर्ण झाली असून कमिशन, हमाली व वाहतूक खर्चाचे देयक सादर करण्यात आले आहे.\n\nतरी सदरचे देयक मंजूर करून संस्थेच्या खात्यावर वर्ग करण्यात यावे, ही विनंती.'
+      );
+      setLetterSignatoryRole('secretary');
+    } else if (tplKey === 'bank_registrar') {
+      setLetterCategory('official_letter');
+      setLetterOutwardNo(`जा.क्र./आविकास ईळदा/पत्र/ __/${shortYr}`);
+      setLetterRecipientText(LETTER_RECIPIENT_PRESETS[1].text);
+      setLetterSubject('संस्थेच्या कामकाजासंदर्भात माहिती / अहवाल सादर करणेबाबत.');
+      setLetterReferenceText('');
+      setLetterSalutation('महोदय,');
+      setLetterBodyText(
+        'उपरोक्त विषयास अनुसरून संस्थेचा मासिक / वार्षिक अहवाल व संबंधित कागदपत्रे पुढील कार्यवाहीसाठी सादर करण्यात येत आहेत.\n\nतरी कृपया पुढील योग्य ती कार्यवाही करावी, ही विनंती.'
+      );
+      setLetterSignatoryRole('both');
+    } else {
+      setLetterCategory('custom_note');
+      setLetterOutwardNo(`जा.क्र./आविकास ईळदा/नोट/ __/${shortYr}`);
+      setLetterRecipientText('');
+      setLetterSubject('');
+      setLetterReferenceText('');
+      setLetterSalutation('');
+      setLetterBodyText('');
+      setLetterSignatoryRole('secretary');
+    }
+  };
+
+  const handleSaveOfficialLetter = () => {
+    if (!letterSubject.trim() && !letterBodyText.trim()) {
+      showToast('कृपया किमान विषय किंवा पत्राचा मजकूर भरा.', 'warning', 'माहिती अपूर्ण');
+      return;
+    }
+    const existing = editingLetterId ? officialLetters.find(l => l.id === editingLetterId) : undefined;
+    const record: OfficialLetterRecord = {
+      id: existing?.id || `plet_${Date.now()}`,
+      outwardNo: letterOutwardNo.trim(),
+      letterDate,
+      placeLine: letterPlacePrefix.trim(),
+      headerTitle: letterHeaderTitle.trim() || SOCIETY_FULL_NAME,
+      headerSubtitleLeft: letterSubtitleLeft.trim(),
+      headerSubtitleRight: letterSubtitleRight.trim(),
+      recipientText: letterRecipientText.trim(),
+      subject: letterSubject.trim(),
+      referenceText: letterReferenceText.trim() || undefined,
+      salutation: letterSalutation.trim(),
+      bodyText: letterBodyText,
+      signatoryRole: letterSignatoryRole,
+      signatoryName: letterSignatoryName.trim() || undefined,
+      copyToList: letterCopyToList.trim() || undefined,
+      category: letterCategory,
+      createdAt: existing?.createdAt || Date.now(),
+      updatedAt: Date.now()
+    };
+    if (existing) {
+      updateOfficialLetter(record);
+      showToast('पत्र / नोट अपडेट करून जतन केले!', 'success', 'जतन पूर्ण');
+    } else {
+      addOfficialLetter(record);
+      setEditingLetterId(record.id);
+      showToast('नवीन अधिकृत पत्र रजिस्टरमध्ये जतन झाले!', 'success', 'पत्र जतन');
+    }
+  };
+
+  const handleLoadOfficialLetter = (rec: OfficialLetterRecord, asClone = false) => {
+    setEditingLetterId(asClone ? null : rec.id);
+    setLetterHeaderTitle(rec.headerTitle || SOCIETY_FULL_NAME);
+    setLetterSubtitleLeft(rec.headerSubtitleLeft || DEFAULT_LETTER_SUBTITLE_LEFT);
+    setLetterSubtitleRight(rec.headerSubtitleRight || DEFAULT_LETTER_EMAIL);
+    setLetterOutwardNo(rec.outwardNo || '');
+    setLetterDate(asClone ? format(new Date(), 'yyyy-MM-dd') : rec.letterDate || format(new Date(), 'yyyy-MM-dd'));
+    setLetterPlacePrefix(rec.placeLine ?? 'ईळदा');
+    setLetterRecipientText(rec.recipientText || '');
+    setLetterSubject(rec.subject || '');
+    setLetterReferenceText(rec.referenceText || '');
+    setLetterSalutation(rec.salutation ?? 'महोदय,');
+    setLetterBodyText(rec.bodyText || '');
+    setLetterSignatoryRole(rec.signatoryRole || 'secretary');
+    setLetterSignatoryName(rec.signatoryName || '');
+    setLetterCopyToList(rec.copyToList || '');
+    setLetterCategory(rec.category || 'official_letter');
+    showToast(asClone ? 'जुना नमुना नवीन प्रतीसाठी लोड केला!' : 'पत्र संपादनासाठी लोड केले.', 'info');
+  };
+
+  const handleDeleteOfficialLetter = async (rec: OfficialLetterRecord) => {
+    const confirmed = await showConfirm({
+      title: 'Delete Official Letter',
+      titleMr: 'अधिकृत पत्र काढून टाका',
+      message: `Delete letter "${rec.subject || rec.outwardNo}"?`,
+      messageMr: `पत्र "${rec.subject || rec.outwardNo || 'कस्टम नोट'}" कायमचे काढून टाकायचे का?`,
+      icon: '🗑️',
+      confirmText: 'Delete',
+      confirmTextMr: 'होय, काढा',
+      cancelText: 'Cancel',
+      cancelTextMr: 'रद्द करा',
+      confirmColor: 'red',
+      requirePin: settings.securityPin || '1234',
+      pinLabelMr: 'जतन पत्र काढण्यासाठी Security PIN टाका'
+    });
+    if (!confirmed) return;
+    deleteOfficialLetter(rec.id);
+    if (editingLetterId === rec.id) setEditingLetterId(null);
+    showToast('पत्र रजिस्टरमधून काढून टाकले!', 'success', 'डिलीट पूर्ण');
+  };
+
+  const renderOfficialLetterHtml = () => {
+    const bodyParas = letterBodyText
+      .split(/\n{2,}/)
+      .map(p => p.trim())
+      .filter(Boolean);
+    const sigTitle =
+      letterSignatoryRole === 'chairman'
+        ? 'अध्यक्ष'
+        : letterSignatoryRole === 'both'
+        ? 'सचिव / अध्यक्ष'
+        : letterSignatoryRole === 'custom'
+        ? letterSignatoryName.trim() || 'अधिकृत स्वाक्षरी'
+        : 'सचिव';
+
+    return `
+      <div style="text-align: center; padding-bottom: 8px; border-bottom: 1.5px solid #475569; margin-bottom: 16px;">
+        <h1 style="margin: 0; font-size: 21px; font-weight: bold; color: #1e293b; letter-spacing: 0.3px;">
+          ${escapeHtml(letterHeaderTitle || SOCIETY_FULL_NAME)}
+        </h1>
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-top: 5px; font-size: 13px; font-weight: bold; color: #334155; padding: 0 6px;">
+          <span>${escapeHtml(letterSubtitleLeft)}</span>
+          <span>${escapeHtml(letterSubtitleRight)}</span>
+        </div>
+      </div>
+
+      <div style="text-align: right; font-size: ${letterFontSize}px; line-height: 1.55; margin-bottom: 8px;">
+        ${letterOutwardNo.trim() ? `<div style="font-weight: 600;">${escapeHtml(letterOutwardNo.trim())}</div>` : ''}
+        <div>${escapeHtml(letterPlaceDateLine)}</div>
+      </div>
+
+      ${letterRecipientText.trim() ? `
+        <div style="font-size: ${letterFontSize}px; line-height: 1.55; margin-bottom: 14px;">
+          <div style="font-weight: 600;">प्रती,</div>
+          <div style="margin-left: 34px; white-space: pre-line;">${escapeHtml(letterRecipientText.trim())}</div>
+        </div>
+      ` : ''}
+
+      ${letterSubject.trim() ? `
+        <div style="font-size: ${letterFontSize + 0.5}px; font-weight: bold; margin-bottom: 8px; line-height: 1.5;">
+          <span style="text-decoration: underline;">विषय:- ${escapeHtml(letterSubject.trim())}</span>
+        </div>
+      ` : ''}
+
+      ${letterReferenceText.trim() ? `
+        <div style="font-size: ${letterFontSize}px; font-weight: 600; margin-bottom: 10px; line-height: 1.45;">
+          संदर्भ:- ${escapeHtml(letterReferenceText.trim())}
+        </div>
+      ` : ''}
+
+      ${letterSalutation.trim() ? `
+        <div style="font-size: ${letterFontSize}px; margin-bottom: 8px;">${escapeHtml(letterSalutation.trim())}</div>
+      ` : ''}
+
+      <div style="font-size: ${letterFontSize}px; line-height: 1.8; text-align: justify; margin-bottom: 36px;">
+        ${bodyParas.map(para => `<p style="margin: 0 0 10px 0; text-indent: 38px;">${escapeHtml(para).replace(/\n/g, '<br/>')}</p>`).join('')}
+      </div>
+
+      <div style="margin-top: auto; padding-top: 30px; display: flex; justify-content: space-between; align-items: flex-end; gap: 16px;">
+        <div style="font-size: ${Math.max(11.5, letterFontSize - 1.5)}px; max-width: 55%; white-space: pre-line; line-height: 1.45;">
+          ${letterCopyToList.trim() ? `<div style="font-weight: bold; text-decoration: underline; margin-bottom: 3px;">प्रत माहितीस सादर:-</div>${escapeHtml(letterCopyToList.trim())}` : ''}
+        </div>
+        <div style="text-align: center; min-width: 190px; font-size: ${letterFontSize}px; font-weight: bold; line-height: 1.45;">
+          ${letterSignatoryRole === 'both'
+            ? `<div style="display: flex; gap: 36px; justify-content: flex-end; margin-top: 24px;">
+                 <div><div style="margin-bottom: 2px;">सचिव</div><div style="font-size: 11px; font-weight: normal;">आ. वि. का. स. संस्था, ईळदा</div></div>
+                 <div><div style="margin-bottom: 2px;">अध्यक्ष</div><div style="font-size: 11px; font-weight: normal;">आ. वि. का. स. संस्था, ईळदा</div></div>
+               </div>`
+            : `<div style="margin-bottom: 34px; font-weight: normal; font-size: ${Math.max(12, letterFontSize - 1)}px;">आपला विश्वासू,</div>
+               <div>${escapeHtml(sigTitle)}</div>
+               ${letterSignatoryRole !== 'custom' && letterSignatoryName.trim() ? `<div style="font-size: 12px; font-weight: normal;">(${escapeHtml(letterSignatoryName.trim())})</div>` : ''}
+               <div style="font-size: 11.5px; margin-top: 2px;">${escapeHtml(letterHeaderTitle || SOCIETY_FULL_NAME)}</div>`
+          }
+        </div>
+      </div>
+    `;
+  };
+
+  const handleDownloadLetterPdf = async () => {
+    setIsPrinting(true);
+    try {
+      const pdf = new jsPDF('p', 'mm', 'a4');
+      try {
+        await loadDVOTFont(pdf);
+        pdf.setFont('DVOT SurekhMR', 'normal');
+      } catch (fontError) {
+        console.warn('Could not load DVOT font for letter PDF:', fontError);
+      }
+
+      const wrapper = document.createElement('div');
+      wrapper.style.position = 'fixed';
+      wrapper.style.top = '-10000px';
+      wrapper.style.left = '-10000px';
+
+      const pageEl = document.createElement('div');
+      pageEl.style.width = '210mm';
+      pageEl.style.minHeight = '297mm';
+      pageEl.style.padding = '20mm 18mm';
+      pageEl.style.backgroundColor = '#ffffff';
+      pageEl.style.color = '#000000';
+      pageEl.style.fontFamily = "'DVOT SurekhMR', serif";
+      pageEl.style.boxSizing = 'border-box';
+      pageEl.style.display = 'flex';
+      pageEl.style.flexDirection = 'column';
+      pageEl.innerHTML = renderOfficialLetterHtml();
+
+      wrapper.appendChild(pageEl);
+      document.body.appendChild(wrapper);
+
+      const canvas = await html2canvas(pageEl, {
+        scale: Capacitor.isNativePlatform() ? 1.5 : 2,
+        backgroundColor: '#ffffff',
+        logging: false,
+        useCORS: true
+      });
+      document.body.removeChild(wrapper);
+
+      const imgData = canvas.toDataURL('image/jpeg', 0.92);
+      const pdfWidth = pdf.internal.pageSize.getWidth();
+      const imgHeight = (canvas.height * pdfWidth) / canvas.width;
+      pdf.addImage(imgData, 'JPEG', 0, 0, pdfWidth, Math.min(297, imgHeight));
+
+      const blob = pdf.output('blob');
+      const safeName = (letterSubject || 'Official_Letter').replace(/[^\w\u0900-\u097f]+/g, '_').slice(0, 32);
+      await downloadBlob(blob, `${safeName}_${format(new Date(), 'dd-MM-yyyy')}.pdf`);
+      showToast('अधिकृत पत्राची PDF तयार झाली!', 'success', 'PDF डाउनलोड');
+    } catch (e) {
+      console.error('Official letter PDF error:', e);
+      showToast('PDF तयार करताना अडचण आली.', 'error');
+    } finally {
+      setIsPrinting(false);
+    }
+  };
+
   return (
-    <div className="p-4 md:p-6 pb-24">
+    <>
+    <div className={activeTab === 'official_letter' ? 'p-4 md:p-6 pb-24 print:hidden' : 'p-4 md:p-6 pb-24'}>
       <div className="flex flex-col md:flex-row justify-between items-start md:items-center mb-2 gap-4">
         <h2 className="text-2xl font-bold text-slate-800 dark:text-white flex items-center gap-2">
           <Handshake className="text-blue-600" /> Meetings & Resolutions
@@ -1051,6 +1423,7 @@ const Meetings = () => {
           <button onClick={() => setActiveTab('notice')} className={`px-4 py-2 rounded-md text-sm font-bold flex items-center gap-2 transition whitespace-nowrap ${activeTab === 'notice' ? 'bg-white dark:bg-slate-600 text-purple-600 dark:text-purple-300 shadow-sm' : 'text-slate-500 dark:text-slate-400'}`}><BellRing size={16} /> सभेचे नोटीस</button>
           <button onClick={() => setActiveTab('agm_notice')} className={`px-4 py-2 rounded-md text-sm font-bold flex items-center gap-2 transition whitespace-nowrap ${activeTab === 'agm_notice' ? 'bg-white dark:bg-slate-600 text-teal-600 dark:text-teal-300 shadow-sm' : 'text-slate-500 dark:text-slate-400'}`}><FileText size={16} /> वार्षिक आमसभा नोटीस</button>
           <button onClick={() => setActiveTab('invitation')} className={`px-4 py-2 rounded-md text-sm font-bold flex items-center gap-2 transition whitespace-nowrap ${activeTab === 'invitation' ? 'bg-white dark:bg-slate-600 text-rose-600 dark:text-rose-300 shadow-sm' : 'text-slate-500 dark:text-slate-400'}`}><Mail size={16} /> निमंत्रण पत्रिका</button>
+          <button onClick={() => setActiveTab('official_letter')} className={`px-4 py-2 rounded-md text-sm font-bold flex items-center gap-2 transition whitespace-nowrap ${activeTab === 'official_letter' ? 'bg-white dark:bg-slate-600 text-indigo-600 dark:text-indigo-300 shadow-sm' : 'text-slate-500 dark:text-slate-400'}`}><FileText size={16} /> अधिकृत पत्र / नोट्स</button>
           <button onClick={() => setActiveTab('board')} className={`px-4 py-2 rounded-md text-sm font-bold flex items-center gap-2 transition whitespace-nowrap ${activeTab === 'board' ? 'bg-white dark:bg-slate-600 text-amber-600 dark:text-amber-300 shadow-sm' : 'text-slate-500 dark:text-slate-400'}`}><Briefcase size={16} /> Directors</button>
           <button onClick={() => setActiveTab('allowance')} className={`px-4 py-2 rounded-md text-sm font-bold flex items-center gap-2 transition whitespace-nowrap ${activeTab === 'allowance' ? 'bg-white dark:bg-slate-600 text-green-600 dark:text-green-300 shadow-sm' : 'text-slate-500 dark:text-slate-400'}`}><Banknote size={16} /> Allowance</button>
         </div>
@@ -1531,7 +1904,8 @@ const Meetings = () => {
                   >
                     <option value="15aug">१५ ऑगस्ट (स्वातंत्र्य दिन)</option>
                     <option value="26jan">२६ जानेवारी (प्रजासत्ताक दिन)</option>
-                    <option value="custom">इतर / राष्ट्रीय दिन (Custom)</option>
+                    <option value="custom">इतर / राष्ट्रीय दिन (ध्वजारोहण Custom)</option>
+                    <option value="general_custom">✨ संपूर्ण कस्टम कार्यक्रम निमंत्रण (इतर सोहळा / मेळावा)</option>
                   </select>
                 </div>
 
@@ -1545,6 +1919,49 @@ const Meetings = () => {
                       className="w-full p-2 border dark:border-slate-600 rounded bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-white text-sm font-bold"
                       placeholder="उदा. महाराष्ट्र दिनानिमित्त"
                     />
+                  </div>
+                )}
+
+                {inviteType === 'general_custom' && (
+                  <div className="animate-fade-in space-y-3 p-3 rounded-xl bg-rose-50/70 dark:bg-rose-950/20 border border-rose-200 dark:border-rose-800">
+                    <div>
+                      <label className="block text-xs font-bold text-rose-700 dark:text-rose-300 mb-1">निमंत्रण पत्रिका शीर्षक</label>
+                      <input
+                        type="text"
+                        value={customInviteHeading}
+                        onChange={e => setCustomInviteHeading(e.target.value)}
+                        className="w-full p-2 border dark:border-slate-600 rounded bg-white dark:bg-slate-900 text-slate-900 dark:text-white text-sm font-bold"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-rose-700 dark:text-rose-300 mb-1">संपूर्ण निमंत्रण मजकूर (कार्यक्रम / मेळावा / उद्घाटन / सत्कार)</label>
+                      <textarea
+                        rows={4}
+                        value={customInviteBody}
+                        onChange={e => setCustomInviteBody(e.target.value)}
+                        className="w-full p-2 border dark:border-slate-600 rounded bg-white dark:bg-slate-900 text-slate-900 dark:text-white text-sm"
+                      />
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-center">
+                      <div>
+                        <label className="block text-xs font-bold text-slate-500 mb-1">कार्यक्रम स्थळ (Venue)</label>
+                        <input
+                          type="text"
+                          value={customInviteVenue}
+                          onChange={e => setCustomInviteVenue(e.target.value)}
+                          className="w-full p-2 border dark:border-slate-600 rounded bg-white dark:bg-slate-900 text-slate-900 dark:text-white text-xs font-bold"
+                        />
+                      </div>
+                      <label className="flex items-center gap-2 text-xs font-bold text-slate-700 dark:text-slate-300 pt-4 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={customInviteShowFlags}
+                          onChange={e => setCustomInviteShowFlags(e.target.checked)}
+                          className="accent-rose-600"
+                        />
+                        कार्डवर तिरंगा ध्वज दाखवा
+                      </label>
+                    </div>
                   </div>
                 )}
 
@@ -1603,26 +2020,30 @@ const Meetings = () => {
                   </div>
                 </div>
 
-                <div>
-                  <label className="block text-xs font-bold text-slate-500 mb-1">ध्वजारोहण शुभहस्ते (Chief Guest Name)</label>
-                  <input
-                    type="text"
-                    value={inviteChiefGuest}
-                    onChange={(e) => setInviteChiefGuest(e.target.value)}
-                    className="w-full p-2 border dark:border-slate-600 rounded bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-white text-sm font-bold"
-                    placeholder="उदा. मा. श्री. तानाजी शामराव ताराम"
-                  />
-                </div>
+                {inviteType !== 'general_custom' && (
+                  <>
+                    <div>
+                      <label className="block text-xs font-bold text-slate-500 mb-1">ध्वजारोहण शुभहस्ते (Chief Guest Name)</label>
+                      <input
+                        type="text"
+                        value={inviteChiefGuest}
+                        onChange={(e) => setInviteChiefGuest(e.target.value)}
+                        className="w-full p-2 border dark:border-slate-600 rounded bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-white text-sm font-bold"
+                        placeholder="उदा. मा. श्री. तानाजी शामराव ताराम"
+                      />
+                    </div>
 
-                <div>
-                  <label className="block text-xs font-bold text-slate-500 mb-1">हुद्दा / पद (Designation)</label>
-                  <input
-                    type="text"
-                    value={inviteGuestDesignation}
-                    onChange={(e) => setInviteGuestDesignation(e.target.value)}
-                    className="w-full p-2 border dark:border-slate-600 rounded bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-white text-sm"
-                  />
-                </div>
+                    <div>
+                      <label className="block text-xs font-bold text-slate-500 mb-1">हुद्दा / पद (Designation)</label>
+                      <input
+                        type="text"
+                        value={inviteGuestDesignation}
+                        onChange={(e) => setInviteGuestDesignation(e.target.value)}
+                        className="w-full p-2 border dark:border-slate-600 rounded bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-white text-sm"
+                      />
+                    </div>
+                  </>
+                )}
 
                 <div className="pt-4 border-t dark:border-slate-700 space-y-3">
                   <button
@@ -1657,22 +2078,28 @@ const Meetings = () => {
                 </div>
 
                 {/* Flags and Title Row */}
-                <div className="flex items-center justify-between my-1">
-                  <svg viewBox="0 0 100 24" className="w-14 h-5 opacity-90">
-                    <path d="M 0 6 Q 25 2 50 6 T 100 6 L 100 12 Q 75 12 50 16 T 0 16 Z" fill="#FF9933" />
-                    <path d="M 0 11 Q 25 7 50 11 T 100 11 L 100 17 Q 75 17 50 21 T 0 21 Z" fill="#FFFFFF" />
-                    <path d="M 0 16 Q 25 12 50 16 T 100 16 L 100 22 Q 75 22 50 26 T 0 26 Z" fill="#138808" />
-                    <circle cx="50" cy="13.5" r="2.5" fill="none" stroke="#000080" strokeWidth="0.4" />
-                  </svg>
+                <div className={`flex items-center my-1 ${inviteType === 'general_custom' && !customInviteShowFlags ? 'justify-center' : 'justify-between'}`}>
+                  {(inviteType !== 'general_custom' || customInviteShowFlags) && (
+                    <svg viewBox="0 0 100 24" className="w-14 h-5 opacity-90">
+                      <path d="M 0 6 Q 25 2 50 6 T 100 6 L 100 12 Q 75 12 50 16 T 0 16 Z" fill="#FF9933" />
+                      <path d="M 0 11 Q 25 7 50 11 T 100 11 L 100 17 Q 75 17 50 21 T 0 21 Z" fill="#FFFFFF" />
+                      <path d="M 0 16 Q 25 12 50 16 T 100 16 L 100 22 Q 75 22 50 26 T 0 26 Z" fill="#138808" />
+                      <circle cx="50" cy="13.5" r="2.5" fill="none" stroke="#000080" strokeWidth="0.4" />
+                    </svg>
+                  )}
 
-                  <h3 className="text-xs font-bold text-black text-center underline">✡ निमंत्रण पत्रिका ✡</h3>
+                  <h3 className="text-xs font-bold text-black text-center underline">
+                    {inviteType === 'general_custom' ? (customInviteHeading || '✡ निमंत्रण पत्रिका ✡') : '✡ निमंत्रण पत्रिका ✡'}
+                  </h3>
 
-                  <svg viewBox="0 0 100 24" className="w-14 h-5 opacity-90">
-                    <path d="M 0 6 Q 25 2 50 6 T 100 6 L 100 12 Q 75 12 50 16 T 0 16 Z" fill="#FF9933" />
-                    <path d="M 0 11 Q 25 7 50 11 T 100 11 L 100 17 Q 75 17 50 21 T 0 21 Z" fill="#FFFFFF" />
-                    <path d="M 0 16 Q 25 12 50 16 T 100 16 L 100 22 Q 75 22 50 26 T 0 26 Z" fill="#138808" />
-                    <circle cx="50" cy="13.5" r="2.5" fill="none" stroke="#000080" strokeWidth="0.4" />
-                  </svg>
+                  {(inviteType !== 'general_custom' || customInviteShowFlags) && (
+                    <svg viewBox="0 0 100 24" className="w-14 h-5 opacity-90">
+                      <path d="M 0 6 Q 25 2 50 6 T 100 6 L 100 12 Q 75 12 50 16 T 0 16 Z" fill="#FF9933" />
+                      <path d="M 0 11 Q 25 7 50 11 T 100 11 L 100 17 Q 75 17 50 21 T 0 21 Z" fill="#FFFFFF" />
+                      <path d="M 0 16 Q 25 12 50 16 T 100 16 L 100 22 Q 75 22 50 26 T 0 26 Z" fill="#138808" />
+                      <circle cx="50" cy="13.5" r="2.5" fill="none" stroke="#000080" strokeWidth="0.4" />
+                    </svg>
+                  )}
                 </div>
 
                 {/* Content Block */}
@@ -1680,12 +2107,25 @@ const Meetings = () => {
                   <p className="mb-1.5 font-bold">
                     श्री/श्रीमती <span className="border-b border-dashed border-black px-3 py-0.5 inline-block text-center font-bold text-slate-800 min-w-[120px]">_________________</span> स.न.वि.वि.
                   </p>
-                  <p className="text-justify indent-6">
-                    आपणास कळविण्यात येते की दि. <strong>{inviteDate.split('-').reverse().join('.')}</strong> रोज <strong>{getInviteDay(inviteDate)}</strong> ला {invitePeriod !== 'none' ? <strong>{invitePeriod} </strong> : ''}ठीक <strong>{inviteTime}</strong> वाजता <strong>{inviteType === '15aug' ? `${inviteEdition} व्या स्वातंत्र्य दिनानिमित्त` : inviteType === '26jan' ? `${inviteEdition} व्या प्रजासत्ताक दिनानिमित्त` : (customEventName || 'राष्ट्रीय दिनानिमित्त')}</strong> ध्वजारोहण मा. श्री. <strong>{inviteChiefGuest}</strong> {inviteGuestDesignation} {SOCIETY_FULL_NAME} यांचे शुभ हस्ते होत आहे.
-                  </p>
-                  <p className="text-center font-bold mt-2 text-[11px]">
-                    तरी सदर कार्यक्रमास आपली उपस्थिती प्रार्थनीय आहे.
-                  </p>
+                  {inviteType === 'general_custom' ? (
+                    <>
+                      <p className="text-justify indent-6 whitespace-pre-line font-bold">
+                        {customInviteBody}
+                      </p>
+                      <p className="text-center font-bold mt-2 text-[10px]">
+                        दि. <strong>{inviteDate.split('-').reverse().join('.')}</strong> ({getInviteDay(inviteDate)}) • {invitePeriod !== 'none' ? `${invitePeriod} ` : ''}{inviteTime} वा.{customInviteVenue ? ` • स्थळ: ${customInviteVenue}` : ''}
+                      </p>
+                    </>
+                  ) : (
+                    <>
+                      <p className="text-justify indent-6">
+                        आपणास कळविण्यात येते की दि. <strong>{inviteDate.split('-').reverse().join('.')}</strong> रोज <strong>{getInviteDay(inviteDate)}</strong> ला {invitePeriod !== 'none' ? <strong>{invitePeriod} </strong> : ''}ठीक <strong>{inviteTime}</strong> वाजता <strong>{inviteType === '15aug' ? `${inviteEdition} व्या स्वातंत्र्य दिनानिमित्त` : inviteType === '26jan' ? `${inviteEdition} व्या प्रजासत्ताक दिनानिमित्त` : (customEventName || 'राष्ट्रीय दिनानिमित्त')}</strong> ध्वजारोहण मा. श्री. <strong>{inviteChiefGuest}</strong> {inviteGuestDesignation} {SOCIETY_FULL_NAME} यांचे शुभ हस्ते होत आहे.
+                      </p>
+                      <p className="text-center font-bold mt-2 text-[11px]">
+                        तरी सदर कार्यक्रमास आपली उपस्थिती प्रार्थनीय आहे.
+                      </p>
+                    </>
+                  )}
                 </div>
 
                 {/* Footer Signature Block */}
@@ -1696,6 +2136,387 @@ const Meetings = () => {
                 </div>
               </div>
             </div>
+          </div>
+        </div>
+      )}
+
+      {activeTab === 'official_letter' && (
+        <div className="animate-fade-in space-y-5">
+          {/* Quick Templates Strip */}
+          <div className="bg-white dark:bg-slate-800 p-3 rounded-xl border dark:border-slate-700 shadow-sm flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs font-bold text-indigo-700 dark:text-indigo-300 flex items-center gap-1">
+                <Sparkles size={14} /> तयार नमुने (Templates):
+              </span>
+              <button
+                type="button"
+                onClick={() => applyLetterTemplate('godown_rent')}
+                className="px-2.5 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-900/40 text-indigo-700 dark:text-indigo-200 border border-indigo-200 dark:border-indigo-700 text-xs font-bold transition"
+              >
+                🏢 गोदाम भाडे पत्र (नमुना)
+              </button>
+              <button
+                type="button"
+                onClick={() => applyLetterTemplate('paddy_bill')}
+                className="px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-900/40 text-emerald-700 dark:text-emerald-200 border border-emerald-200 dark:border-emerald-700 text-xs font-bold transition"
+              >
+                🌾 धान बिल पत्र
+              </button>
+              <button
+                type="button"
+                onClick={() => applyLetterTemplate('bank_registrar')}
+                className="px-2.5 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 dark:bg-amber-900/40 text-amber-800 dark:text-amber-200 border border-amber-200 dark:border-amber-700 text-xs font-bold transition"
+              >
+                🏦 बँक / निबंधक पत्र
+              </button>
+              <button
+                type="button"
+                onClick={() => applyLetterTemplate('custom_note')}
+                className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-600 text-xs font-bold transition"
+              >
+                📝 मोकळी कस्टम नोट
+              </button>
+            </div>
+            {editingLetterId && (
+              <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300">
+                संपादन मोड (Editing Saved Letter)
+              </span>
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
+            {/* Left Editor Form */}
+            <div className="xl:col-span-5 bg-white dark:bg-slate-800 p-4 rounded-xl shadow-sm border dark:border-slate-700 space-y-3 text-sm">
+              <div className="flex items-center justify-between border-b dark:border-slate-700 pb-2">
+                <h3 className="font-bold text-base text-slate-800 dark:text-white flex items-center gap-2">
+                  <FileText className="text-indigo-600" size={18} /> अधिकृत पत्र / कस्टम नोट तपशील
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setShowLetterHeadConfig(prev => !prev)}
+                  className="text-xs font-bold text-indigo-600 dark:text-indigo-300 hover:underline flex items-center gap-1"
+                >
+                  <Settings2 size={13} /> {showLetterHeadConfig ? 'लेटरहेड बंद' : 'लेटरहेड बदला'}
+                </button>
+              </div>
+
+              {showLetterHeadConfig && (
+                <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-900 border dark:border-slate-700 space-y-2 text-xs">
+                  <div>
+                    <label className="block text-[10px] font-bold text-slate-500 mb-0.5">संस्थेचे नाव (शीर्षक)</label>
+                    <input
+                      type="text"
+                      value={letterHeaderTitle}
+                      onChange={e => setLetterHeaderTitle(e.target.value)}
+                      className="w-full p-1.5 border dark:border-slate-600 rounded bg-white dark:bg-slate-800 dark:text-white font-bold"
+                    />
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-500 mb-0.5">डावा उपमथळा (पत्ता)</label>
+                      <input
+                        type="text"
+                        value={letterSubtitleLeft}
+                        onChange={e => setLetterSubtitleLeft(e.target.value)}
+                        className="w-full p-1.5 border dark:border-slate-600 rounded bg-white dark:bg-slate-800 dark:text-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-500 mb-0.5">उजवा उपमथळा (Email / फोन)</label>
+                      <input
+                        type="text"
+                        value={letterSubtitleRight}
+                        onChange={e => setLetterSubtitleRight(e.target.value)}
+                        className="w-full p-1.5 border dark:border-slate-600 rounded bg-white dark:bg-slate-800 dark:text-white"
+                      />
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              <div>
+                <label className="block text-xs font-bold text-slate-500 mb-1">जावक क्रमांक (जा.क्र.)</label>
+                <input
+                  type="text"
+                  value={letterOutwardNo}
+                  onChange={e => setLetterOutwardNo(e.target.value)}
+                  placeholder="उदा. जा.क्र./आविकास ईळदा/गोदाम भाडे/ ७०५/२६"
+                  className="w-full p-2 border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-900 dark:text-white text-xs font-bold"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-500 mb-1">ठिकाण</label>
+                  <input
+                    type="text"
+                    value={letterPlacePrefix}
+                    onChange={e => setLetterPlacePrefix(e.target.value)}
+                    placeholder="उदा. ईळदा"
+                    className="w-full p-2 border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-900 dark:text-white text-xs font-bold"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-500 mb-1">दिनांक</label>
+                  <input
+                    type="date"
+                    value={letterDate}
+                    onChange={e => setLetterDate(e.target.value)}
+                    className="w-full p-2 border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-900 dark:text-white text-xs font-bold"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <div className="flex flex-wrap items-center justify-between gap-1 mb-1">
+                  <label className="block text-xs font-bold text-slate-500">प्रती, पत्ता (रिकामे ठेवल्यास कस्टम नोट)</label>
+                </div>
+                <div className="flex flex-wrap gap-1 mb-1.5">
+                  {LETTER_RECIPIENT_PRESETS.map(p => (
+                    <button
+                      key={p.label}
+                      type="button"
+                      onClick={() => setLetterRecipientText(p.text)}
+                      className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 hover:bg-indigo-100 dark:bg-slate-700 dark:hover:bg-indigo-900/50 text-slate-700 dark:text-slate-200 border dark:border-slate-600 transition"
+                    >
+                      + {p.label}
+                    </button>
+                  ))}
+                </div>
+                <textarea
+                  rows={3}
+                  value={letterRecipientText}
+                  onChange={e => setLetterRecipientText(e.target.value)}
+                  placeholder="मा. उपप्रादेशिक व्यवस्थापक साहेब, ..."
+                  className="w-full p-2 border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-900 dark:text-white text-xs"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-500 mb-1">विषय:- *</label>
+                <input
+                  type="text"
+                  value={letterSubject}
+                  onChange={e => setLetterSubject(e.target.value)}
+                  placeholder="उदा. गोदाम भाड्याचे पैसे मिळणेबाबत."
+                  className="w-full p-2 border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-900 dark:text-white text-xs font-bold"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-500 mb-1">संदर्भ:- (ऐच्छिक)</label>
+                  <input
+                    type="text"
+                    value={letterReferenceText}
+                    onChange={e => setLetterReferenceText(e.target.value)}
+                    placeholder="उदा. शासन पत्र क्र. ..."
+                    className="w-full p-2 border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-900 dark:text-white text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-500 mb-1">अभिवादन</label>
+                  <input
+                    type="text"
+                    value={letterSalutation}
+                    onChange={e => setLetterSalutation(e.target.value)}
+                    placeholder="उदा. महोदय, / महोदया,"
+                    className="w-full p-2 border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-900 dark:text-white text-xs font-bold"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-500 mb-1">पत्राचा मजकूर / कस्टम नोट्स</label>
+                <textarea
+                  rows={6}
+                  value={letterBodyText}
+                  onChange={e => setLetterBodyText(e.target.value)}
+                  placeholder="येथे तुमचा संपूर्ण मजकूर लिहा (दोन ओळी सोडल्यास नवीन परिच्छेद तयार होतो)..."
+                  className="w-full p-2.5 border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-900 dark:text-white text-xs leading-relaxed"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-500 mb-1">सही / पदनाम</label>
+                  <select
+                    value={letterSignatoryRole}
+                    onChange={e => setLetterSignatoryRole(e.target.value as OfficialLetterRecord['signatoryRole'])}
+                    className="w-full p-2 border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-900 dark:text-white text-xs font-bold"
+                  >
+                    <option value="secretary">सचिव</option>
+                    <option value="chairman">अध्यक्ष</option>
+                    <option value="both">सचिव व अध्यक्ष दोन्ही</option>
+                    <option value="custom">कस्टम नाव / पदनाम</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-500 mb-1">सही खालील नाव (ऐच्छिक)</label>
+                  <input
+                    type="text"
+                    value={letterSignatoryName}
+                    onChange={e => setLetterSignatoryName(e.target.value)}
+                    placeholder="उदा. श्री. सी. बी. बागडेरिया"
+                    className="w-full p-2 border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-900 dark:text-white text-xs"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-center">
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-bold text-slate-500 mb-1">प्रत माहितीस सादर (ऐच्छिक)</label>
+                  <textarea
+                    rows={2}
+                    value={letterCopyToList}
+                    onChange={e => setLetterCopyToList(e.target.value)}
+                    placeholder="१) मा. अध्यक्ष साहेब..."
+                    className="w-full p-1.5 border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-900 dark:text-white text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-500 mb-1">फॉन्ट साईज: {letterFontSize}px</label>
+                  <input
+                    type="range"
+                    min={12}
+                    max={17}
+                    step={0.5}
+                    value={letterFontSize}
+                    onChange={e => setLetterFontSize(Number(e.target.value))}
+                    className="w-full accent-indigo-600"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-2 border-t dark:border-slate-700">
+                <button
+                  type="button"
+                  onClick={handleSaveOfficialLetter}
+                  className="py-2.5 px-3 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold flex items-center justify-center gap-1.5 shadow-sm transition"
+                >
+                  <Save size={15} /> {editingLetterId ? 'अपडेट जतन करा' : 'जतन करा'}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleDownloadLetterPdf}
+                  disabled={isPrinting}
+                  className="py-2.5 px-3 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold flex items-center justify-center gap-1.5 shadow-sm transition disabled:opacity-60"
+                >
+                  {isPrinting ? <Loader2 size={15} className="animate-spin" /> : <Download size={15} />}
+                  A4 PDF डाउनलोड
+                </button>
+                <button
+                  type="button"
+                  onClick={() => window.print()}
+                  className="py-2.5 px-3 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold flex items-center justify-center gap-1.5 shadow-sm transition"
+                >
+                  <Printer size={15} /> प्रिंट करा
+                </button>
+              </div>
+            </div>
+
+            {/* Right Live A4 Letterhead Preview */}
+            <div className="xl:col-span-7 bg-slate-100 dark:bg-slate-950 p-3 sm:p-5 rounded-xl border-2 border-dashed border-slate-300 dark:border-slate-700 flex flex-col items-center overflow-x-auto">
+              <div className="w-full flex items-center justify-between mb-2">
+                <span className="text-xs font-bold text-slate-500 uppercase tracking-wider">
+                  Live A4 लेटरहेड प्रिव्ह्यू
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setShowLetterPreviewMobile(p => !p)}
+                  className="xl:hidden text-xs font-bold text-indigo-600 dark:text-indigo-300"
+                >
+                  {showLetterPreviewMobile ? 'लपवा' : 'दाखवा'}
+                </button>
+              </div>
+
+              {showLetterPreviewMobile && (
+                <div
+                  className="bg-white text-black shadow-2xl border border-slate-300 w-full max-w-[210mm] min-h-[260mm] p-8 sm:p-12 flex flex-col"
+                  style={{ fontFamily: "'DVOT SurekhMR', serif" }}
+                  dangerouslySetInnerHTML={{ __html: renderOfficialLetterHtml() }}
+                />
+              )}
+            </div>
+          </div>
+
+          {/* Saved Official Letters Register */}
+          <div className="bg-white dark:bg-slate-800 p-4 rounded-xl border dark:border-slate-700 shadow-sm space-y-3">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <h3 className="font-bold text-base text-slate-800 dark:text-white flex items-center gap-2">
+                <ClipboardList className="text-indigo-600" size={18} />
+                जतन केलेली अधिकृत पत्रे व कस्टम नोट्स ({officialLetters.length})
+              </h3>
+              <div className="relative w-full sm:w-64">
+                <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                <input
+                  type="text"
+                  value={letterSearch}
+                  onChange={e => setLetterSearch(e.target.value)}
+                  placeholder="जा.क्र., विषय किंवा नावाने शोधा..."
+                  className="w-full pl-8 pr-3 py-1.5 text-xs border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-900 dark:text-white outline-none"
+                />
+              </div>
+            </div>
+
+            {filteredOfficialLetters.length === 0 ? (
+              <div className="p-6 text-center text-xs text-slate-400">
+                अद्याप कोणतेही जतन पत्र नाही. वरून नवीन पत्र तयार करून &quot;जतन करा&quot; दाबा.
+              </div>
+            ) : (
+              <div className="divide-y dark:divide-slate-700">
+                {filteredOfficialLetters.map(rec => (
+                  <div key={rec.id} className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-mono text-xs font-bold text-indigo-700 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-900/40 px-2 py-0.5 rounded">
+                          {rec.outwardNo || 'कस्टम नोट'}
+                        </span>
+                        <span className="text-xs text-slate-500">{formatMarathiLongDate(rec.letterDate)}</span>
+                        {rec.category === 'custom_note' && (
+                          <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300">
+                            नोट
+                          </span>
+                        )}
+                      </div>
+                      <div className="font-bold text-sm text-slate-800 dark:text-white truncate">
+                        {rec.subject || '(विषय नाही)'}
+                      </div>
+                      {rec.recipientText && (
+                        <div className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                          प्रती: {rec.recipientText.split('\n')[0]}
+                        </div>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => handleLoadOfficialLetter(rec, false)}
+                        className="px-2.5 py-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300 text-xs font-bold flex items-center gap-1"
+                      >
+                        <Edit size={13} /> उघडा
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleLoadOfficialLetter(rec, true)}
+                        className="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 dark:bg-slate-700 dark:text-slate-200 text-xs font-bold flex items-center gap-1"
+                        title="याच फॉरमॅटमध्ये नवीन प्रत बनवा"
+                      >
+                        <Copy size={13} /> प्रत
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteOfficialLetter(rec)}
+                        className="p-1.5 rounded-lg text-red-500 hover:bg-red-50 dark:hover:bg-red-900/30"
+                        title="पत्र काढा"
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -1920,6 +2741,15 @@ const Meetings = () => {
         <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-[60] backdrop-blur-sm p-4"><div className="bg-white dark:bg-slate-800 rounded-xl p-3 w-full max-w-sm shadow-2xl border border-red-100 dark:border-red-900 animate-fade-in-up"><div className="text-center mb-2"><div className="w-16 h-16 bg-red-100 dark:bg-red-900/30 rounded-full flex items-center justify-center mx-auto mb-2 text-red-600"><ShieldCheck size={32} /></div><h3 className="text-xl font-bold text-slate-800 dark:text-white">Security Check</h3><p className="text-slate-500 dark:text-slate-400 mt-2 text-sm">Enter Security PIN to delete this record.</p></div><div className="space-y-4"><input type="password" autoFocus className="w-full p-3 text-center text-2xl tracking-widest border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-700 text-slate-900 dark:text-white focus:ring-2 focus:ring-red-500 outline-none" placeholder="PIN" maxLength={4} value={deletePin} onChange={e => setDeletePin(e.target.value)} />{deleteError && <p className="text-red-500 text-center text-sm font-medium">{deleteError}</p>}<div className="flex gap-3"><button onClick={() => setShowDeleteModal(false)} className="flex-1 py-2 border dark:border-slate-600 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700">Cancel</button><button onClick={confirmDeleteMeeting} className="flex-1 py-2 bg-red-600 text-white rounded-lg hover:bg-red-700 font-bold">Delete</button></div></div></div></div>
       )}
     </div>
+
+    {activeTab === 'official_letter' && (
+      <div
+        className="hidden print:block bg-white text-black p-[18mm] min-h-[297mm]"
+        style={{ fontFamily: "'DVOT SurekhMR', serif" }}
+        dangerouslySetInnerHTML={{ __html: renderOfficialLetterHtml() }}
+      />
+    )}
+    </>
   );
 };
 

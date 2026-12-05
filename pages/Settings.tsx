@@ -106,7 +106,8 @@ const Settings = () => {
         'paddyFarmerProfiles',
         'paddyTokens',
         'nclRecords',
-        'customRegisters'
+        'customRegisters',
+        'officialLetters'
     ] as const;
 
     const applyBackupToLocalStorage = (data: Record<string, any>) => {

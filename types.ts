@@ -86,6 +86,27 @@ export interface Meeting {
   timestamp: number;
 }
 
+export interface OfficialLetterRecord {
+  id: string;
+  outwardNo: string;
+  letterDate: string;
+  placeLine?: string;
+  headerTitle: string;
+  headerSubtitleLeft: string;
+  headerSubtitleRight: string;
+  recipientText: string;
+  subject: string;
+  referenceText?: string;
+  salutation: string;
+  bodyText: string;
+  signatoryRole: 'secretary' | 'chairman' | 'both' | 'custom';
+  signatoryName?: string;
+  copyToList?: string;
+  category?: 'official_letter' | 'custom_note';
+  createdAt: number;
+  updatedAt?: number;
+}
+
 export interface PaddySeason {
   id: string;
   code: string;          // e.g., "25K", "26R"
