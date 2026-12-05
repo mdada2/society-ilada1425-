@@ -1320,7 +1320,7 @@ const Meetings = () => {
 
       ${letterSubject.trim() ? `
         <div style="font-size: ${letterFontSize + 0.5}px; font-weight: bold; margin-bottom: 8px; line-height: 1.5;">
-          <span style="text-decoration: underline;">विषय:- ${escapeHtml(letterSubject.trim())}</span>
+          <span style="text-decoration: underline;">विषय</span>:- ${escapeHtml(letterSubject.trim())}
         </div>
       ` : ''}
 
