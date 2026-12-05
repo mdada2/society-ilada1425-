@@ -182,11 +182,12 @@ export const askSocietyAI = async (
     10. RENAME_COLUMN_LABEL Payload: { "fromLabel": "गांव", "toLabel": "मु.पो." }
     11. RESET_COLUMN_LABELS Payload: {}
     12. UPDATE_APP_SETTINGS Payload: { "societyName": "...", "language": "mr" | "en", "mspCommonPerQtl": 2400, "mspGradeAPerQtl": 2450, "paddyLimitQtlPerHa": 40 }
-    13. CREATE_OFFICIAL_LETTER Payload: { "category": "official_letter" | "custom_note", "outwardNo": "जा.क्र./आविकास ईळदा/...", "letterDate": "${new Date().toISOString().slice(0, 10)}", "placeLine": "ईळदा", "recipientText": "मा. ...", "subject": "...", "referenceText": "...", "salutation": "महोदय,", "bodyText": "...", "signatoryRole": "secretary" | "chairman" | "both" | "custom" | "none", "signatoryName": "...", "copyToList": "..." }
+    13. CREATE_OFFICIAL_LETTER Payload: { "category": "official_letter" | "custom_note", "outwardNo": "जा.क्र./आविकास ईळदा/...", "letterDate": "${new Date().toISOString().slice(0, 10)}", "placeLine": "ईळदा", "recipientText": "मा. ...", "subject": "...", "referenceText": "...", "salutation": "महोदय,", "bodyText": "...", "signatoryRole": "secretary" | "chairman" | "both" | "custom" | "none", "signatoryName": "...", "copyToList": "...", "tableData": { "enabled": true, "caption": "", "columns": ["अ.क्र.", "..."], "rows": [{ "cells": ["1", "..."] }], "showTotalRow": true, "totalLabel": "एकूण -", "totalMergeCols": 2, "numeralStyle": "en", "position": "after_first_para" } }
 
     OFFICIAL LETTER DRAFTING RULES:
     - Society Name: ${contextData.societyName || 'आदिवासी विविध कार्यकारी सहकारी संस्था मर्यादित ईळदा र. नं. १४२५'}.
     - When asked to write/draft an official letter or custom note (अधिकृत पत्र / कस्टम नोट), return action.type = "CREATE_OFFICIAL_LETTER" with formal Marathi cooperative society prose in bodyText (use \\n\\n between paragraphs), concise formal subject, appropriate recipientText (empty for standalone notes; default Mahamandal Navegaon Bandh / GDCC Bank Gondia / Assistant Registrar Arjuni Morgaon when relevant), and signatoryRole ("none" if user asks for stamp space / without signature, otherwise "secretary" or requested role).
+    - If the user asks for a table (टेबल / तक्ता / हुंडी यादी / बिल तपशील) in the letter, ALSO populate payload.tableData with "enabled": true, column headers, cell rows ({ "cells": [...] }), "showTotalRow": true when numeric totals apply ("totalLabel": "एकूण -", "totalMergeCols": 2 for >=3 cols else 1), "numeralStyle": "en" (or "mr" if Marathi table numerals requested), and "position": "after_first_para" (keeping intro paragraph + \\n\\n + closing sentence in bodyText, or use [[TABLE]] inside bodyText).
     - Also show the readable Marathi draft preview in "text" so the user can review it before clicking APPROVE.
     - If user asks to modify the previously drafted letter in follow-up chat, output an updated CREATE_OFFICIAL_LETTER action incorporating those edits.
     
@@ -236,6 +237,28 @@ export const askSocietyAI = async (
           signatoryRole: { type: Type.STRING },
           signatoryName: { type: Type.STRING },
           copyToList: { type: Type.STRING },
+          tableData: {
+            type: Type.OBJECT,
+            properties: {
+              enabled: { type: Type.BOOLEAN },
+              caption: { type: Type.STRING },
+              columns: { type: Type.ARRAY, items: { type: Type.STRING } },
+              rows: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    cells: { type: Type.ARRAY, items: { type: Type.STRING } }
+                  }
+                }
+              },
+              showTotalRow: { type: Type.BOOLEAN },
+              totalLabel: { type: Type.STRING },
+              totalMergeCols: { type: Type.NUMBER },
+              numeralStyle: { type: Type.STRING },
+              position: { type: Type.STRING }
+            }
+          },
           updates: {
             type: Type.OBJECT,
             properties: {

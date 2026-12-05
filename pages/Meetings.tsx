@@ -4,7 +4,17 @@ import { useSearchParams } from 'react-router-dom';
 import { useApp } from '../context/AppContext';
 import { format, getDay } from 'date-fns';
 import { Handshake, Calendar, Users, FileText, Plus, Trash2, Save, X, Briefcase, UserPlus, UserMinus, Search, CheckSquare, Square, Edit, AlertTriangle, ShieldCheck, Printer, Download, Banknote, MapPin, Crown, Award, Share2, FileSpreadsheet, Settings2, Check, BellRing, ClipboardList, Mail, Eye, Loader2, Clock, Copy, Sparkles } from 'lucide-react';
-import { Meeting, Member, OfficialLetterRecord } from '../types';
+import { Meeting, Member, OfficialLetterRecord, OfficialLetterTable } from '../types';
+import {
+  computeOfficialLetterTableTotals,
+  createEmptyLetterTable,
+  createHundiSampleLetterTable,
+  LETTER_TABLE_PRESETS,
+  normalizeOfficialLetterTable,
+  renderDvotHtmlPreservingEmailsAndCodes,
+  renderLetterBodyWithOptionalTableHtml,
+  sanitizeTableForSave
+} from '../utils/officialLetterTableUtils';
 import { useDialog } from '../context/DialogContext';
 import html2canvas from 'html2canvas';
 import { jsPDF } from 'jspdf';
@@ -112,6 +122,7 @@ const Meetings = () => {
   const [letterCopyToList, setLetterCopyToList] = useState('');
   const [letterCategory, setLetterCategory] = useState<'official_letter' | 'custom_note'>('official_letter');
   const [letterFontSize, setLetterFontSize] = useState<number>(14);
+  const [letterTable, setLetterTable] = useState<OfficialLetterTable>(() => createEmptyLetterTable(false));
   const [showLetterHeadConfig, setShowLetterHeadConfig] = useState(false);
   const [letterSearch, setLetterSearch] = useState('');
   const [showLetterPreviewMobile, setShowLetterPreviewMobile] = useState(true);
@@ -1123,35 +1134,89 @@ const Meetings = () => {
   }
 
   // --- Official Letters & Custom Notes Helpers ---
-  const escapeHtml = (str: string) =>
-    String(str || '')
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;');
+  const letterTableTotals = useMemo(() => computeOfficialLetterTableTotals(letterTable), [letterTable]);
 
-  // DVOT SurekhMR maps ASCII 0-9 glyphs to Devanagari (०-९) and Unicode ०-९ glyphs to Latin (0-9).
-  // Normalize text digits to ASCII for Marathi rendering under DVOT, while keeping email digits in serif English.
-  const toDvotMarathiHtml = (str: string) =>
-    escapeHtml(normalizeMarathiDigits(String(str || '')));
+  const makeTableRowId = () => `lrow_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
 
-  const renderDvotHtmlPreservingEmails = (str: string) => {
-    const raw = String(str || '');
-    const emailRegex = /[A-Za-z0-9._%+\-०-९]+@[A-Za-z0-9.\-०-९]+\.[A-Za-z]{2,}/g;
-    let out = '';
-    let lastIndex = 0;
-    for (const match of raw.matchAll(emailRegex)) {
-      const idx = match.index ?? 0;
-      if (idx > lastIndex) {
-        out += toDvotMarathiHtml(raw.slice(lastIndex, idx));
+  const handleToggleLetterTable = () => {
+    setLetterTable(prev => {
+      if (prev.enabled) {
+        return { ...prev, enabled: false };
       }
-      const normalizedEmail = normalizeMarathiDigits(match[0]);
-      out += `<span style="font-family: Georgia, 'Times New Roman', serif;">${escapeHtml(normalizedEmail)}</span>`;
-      lastIndex = idx + match[0].length;
+      if (prev.columns.length > 0 && prev.rows.length > 0) {
+        return { ...prev, enabled: true };
+      }
+      return createEmptyLetterTable(true);
+    });
+  };
+
+  const handleAddTableColumn = () => {
+    setLetterTable(prev => {
+      const nextCols = [...prev.columns, `स्तंभ ${prev.columns.length + 1}`];
+      const nextRows = prev.rows.map(r => ({ ...r, cells: [...r.cells, ''] }));
+      return {
+        ...prev,
+        columns: nextCols,
+        rows: nextRows,
+        totalMergeCols: Math.min(prev.totalMergeCols ?? 2, Math.max(1, nextCols.length - 1))
+      };
+    });
+  };
+
+  const handleRemoveTableColumn = (colIdx: number) => {
+    setLetterTable(prev => {
+      if (prev.columns.length <= 1) return prev;
+      const nextCols = prev.columns.filter((_, idx) => idx !== colIdx);
+      const nextRows = prev.rows.map(r => ({ ...r, cells: r.cells.filter((_, idx) => idx !== colIdx) }));
+      const prevOverrides: Record<string, string> = prev.totalOverrides || {};
+      const nextOverrides: Record<string, string> = {};
+      Object.entries(prevOverrides).forEach(([k, v]) => {
+        const oldIdx = Number(k);
+        if (oldIdx < colIdx) nextOverrides[String(oldIdx)] = String(v);
+        else if (oldIdx > colIdx) nextOverrides[String(oldIdx - 1)] = String(v);
+      });
+      return {
+        ...prev,
+        columns: nextCols,
+        rows: nextRows,
+        totalMergeCols: Math.min(prev.totalMergeCols ?? 1, Math.max(1, nextCols.length - 1)),
+        totalOverrides: nextOverrides
+      };
+    });
+  };
+
+  const handleAddTableRow = () => {
+    setLetterTable(prev => {
+      const firstHeader = (prev.columns[0] || '').trim();
+      const autoSerial = /^(अ\.?\s*क्र\.?|क्र\.?|sr)/i.test(firstHeader) ? String(prev.rows.length + 1) : '';
+      const newCells = prev.columns.map((_, idx) => (idx === 0 ? autoSerial : ''));
+      return {
+        ...prev,
+        rows: [...prev.rows, { id: makeTableRowId(), cells: newCells }]
+      };
+    });
+  };
+
+  const handleRemoveTableRow = (rowId: string) => {
+    setLetterTable(prev => {
+      if (prev.rows.length <= 1) return prev;
+      return {
+        ...prev,
+        rows: prev.rows.filter(r => r.id !== rowId)
+      };
+    });
+  };
+
+  const handleInsertTableMarker = () => {
+    if (/\[\[\s*TABLE\s*\]\]|\[\s*TABLE\s*\]|\{\{\s*TABLE\s*\}\}/i.test(letterBodyText)) {
+      showToast('मजकुरात आधीच [[TABLE]] टॅग जोडलेला आहे.', 'info');
+      return;
     }
-    if (lastIndex < raw.length) {
-      out += toDvotMarathiHtml(raw.slice(lastIndex));
-    }
-    return out;
+    setLetterBodyText(prev => {
+      const trimmed = prev.trimEnd();
+      return trimmed ? `${trimmed}\n\n[[TABLE]]\n\n` : '[[TABLE]]\n\n';
+    });
+    showToast('जिथे [[TABLE]] ठेवला आहे तिथे टेबल दिसेल!', 'info', 'टेबल जागा सेट');
   };
 
   const formatMarathiLongDate = (dateStr: string) => {
@@ -1186,7 +1251,7 @@ const Meetings = () => {
       });
   }, [officialLetters, letterSearch]);
 
-  const applyLetterTemplate = (tplKey: 'godown_rent' | 'paddy_bill' | 'bank_registrar' | 'custom_note') => {
+  const applyLetterTemplate = (tplKey: 'godown_rent' | 'paddy_bill' | 'hundi_table' | 'bank_registrar' | 'custom_note') => {
     setEditingLetterId(null);
     const shortYr = toMarathiNumber(new Date(letterDate || Date.now()).getFullYear().toString().slice(-2));
     if (tplKey === 'godown_rent') {
@@ -1200,6 +1265,7 @@ const Meetings = () => {
         'उपरोक्त विषयास अनुसरून सविनय विनंती करण्यात येते की, आमच्या संस्थेच्या गोदामात आधारभूत धान खरेदी योजनेअंतर्गत साठवणूक केलेल्या धानाच्या गोदाम भाड्याची रक्कम अद्याप प्रलंबित आहे.\n\nतरी कृपया गोदाम भाड्याचे देयक मंजूर करून संस्थेच्या बँक खात्यात त्वरित जमा करावे, ही नम्र विनंती.'
       );
       setLetterSignatoryRole('secretary');
+      setLetterTable(createEmptyLetterTable(false));
     } else if (tplKey === 'paddy_bill') {
       setLetterCategory('official_letter');
       setLetterOutwardNo(`जा.क्र./आविकास ईळदा/धान बिल/ __/${shortYr}`);
@@ -1211,6 +1277,19 @@ const Meetings = () => {
         'उपरोक्त विषयास अनुसरून कळविण्यात येते की, संस्थेमार्फत आधारभूत धान खरेदी केंद्रावरील संपूर्ण धान खरेदी व मिल डिलिव्हरी (डिस्पॅच) पूर्ण झाली असून कमिशन, हमाली व वाहतूक खर्चाचे देयक सादर करण्यात आले आहे.\n\nतरी सदरचे देयक मंजूर करून संस्थेच्या खात्यावर वर्ग करण्यात यावे, ही विनंती.'
       );
       setLetterSignatoryRole('secretary');
+      setLetterTable(createEmptyLetterTable(false));
+    } else if (tplKey === 'hundi_table') {
+      setLetterCategory('official_letter');
+      setLetterOutwardNo(`जा.क्र./आविकास ईळदा/हुंडी/ __/${shortYr}`);
+      setLetterRecipientText(LETTER_RECIPIENT_PRESETS[0].text);
+      setLetterSubject('खरीप हंगाम २०२४-२५ ची हुंडी क्रमांक EELA24K10136 आणि EELA24K10138 सादर करीत असलेबाबत.');
+      setLetterReferenceText('');
+      setLetterSalutation('महोदय,');
+      setLetterBodyText(
+        'सविनय विनंती करण्यात येते की, खरेदी केंद्र ईळदा येथे आधारभूत धान खरेदी हंगाम २०२४-२५ मधील दिनांक २९/०१/२०२५ ते ३०/०१/२०२५ आणि ०१/०२/२०२५ ते ०६/०२/२०२५ पर्यंतची हुंडी आपल्या कार्यालयात सादर करीत आहे.\n\nकरीता आपल्या माहितीस सविनय सादर.'
+      );
+      setLetterSignatoryRole('secretary');
+      setLetterTable(createHundiSampleLetterTable());
     } else if (tplKey === 'bank_registrar') {
       setLetterCategory('official_letter');
       setLetterOutwardNo(`जा.क्र./आविकास ईळदा/पत्र/ __/${shortYr}`);
@@ -1222,6 +1301,7 @@ const Meetings = () => {
         'उपरोक्त विषयास अनुसरून संस्थेचा मासिक / वार्षिक अहवाल व संबंधित कागदपत्रे पुढील कार्यवाहीसाठी सादर करण्यात येत आहेत.\n\nतरी कृपया पुढील योग्य ती कार्यवाही करावी, ही विनंती.'
       );
       setLetterSignatoryRole('both');
+      setLetterTable(createEmptyLetterTable(false));
     } else {
       setLetterCategory('custom_note');
       setLetterOutwardNo(`जा.क्र./आविकास ईळदा/नोट/ __/${shortYr}`);
@@ -1231,15 +1311,17 @@ const Meetings = () => {
       setLetterSalutation('');
       setLetterBodyText('');
       setLetterSignatoryRole('secretary');
+      setLetterTable(createEmptyLetterTable(false));
     }
   };
 
   const handleSaveOfficialLetter = () => {
-    if (!letterSubject.trim() && !letterBodyText.trim()) {
-      showToast('कृपया किमान विषय किंवा पत्राचा मजकूर भरा.', 'warning', 'माहिती अपूर्ण');
+    if (!letterSubject.trim() && !letterBodyText.trim() && !letterTable.enabled) {
+      showToast('कृपया किमान विषय, पत्राचा मजकूर किंवा टेबल भरा.', 'warning', 'माहिती अपूर्ण');
       return;
     }
     const existing = editingLetterId ? officialLetters.find(l => l.id === editingLetterId) : undefined;
+    const cleanTable = sanitizeTableForSave(letterTable);
     const record: OfficialLetterRecord = {
       id: existing?.id || `plet_${Date.now()}`,
       outwardNo: letterOutwardNo.trim(),
@@ -1253,6 +1335,7 @@ const Meetings = () => {
       referenceText: letterReferenceText.trim() || undefined,
       salutation: letterSalutation.trim(),
       bodyText: letterBodyText,
+      tableData: cleanTable,
       signatoryRole: letterSignatoryRole,
       signatoryName: letterSignatoryName.trim() || undefined,
       copyToList: letterCopyToList.trim() || undefined,
@@ -1283,6 +1366,11 @@ const Meetings = () => {
     setLetterReferenceText(rec.referenceText || '');
     setLetterSalutation(rec.salutation ?? 'महोदय,');
     setLetterBodyText(rec.bodyText || '');
+    setLetterTable(
+      rec.tableData
+        ? normalizeOfficialLetterTable(rec.tableData) || createEmptyLetterTable(false)
+        : createEmptyLetterTable(false)
+    );
     setLetterSignatoryRole(rec.signatoryRole || 'secretary');
     if (rec.signatoryRole && rec.signatoryRole !== 'none') {
       setLastActiveSignatoryRole(rec.signatoryRole);
@@ -1332,10 +1420,6 @@ const Meetings = () => {
   };
 
   const renderOfficialLetterHtml = () => {
-    const bodyParas = letterBodyText
-      .split(/\n{2,}/)
-      .map(p => p.trim())
-      .filter(Boolean);
     const sigTitle =
       letterSignatoryRole === 'chairman'
         ? 'अध्यक्ष'
@@ -1348,45 +1432,43 @@ const Meetings = () => {
     return `
       <div style="text-align: center; padding-bottom: 8px; border-bottom: 1.5px solid #475569; margin-bottom: 16px;">
         <h1 style="margin: 0; font-size: 21px; font-weight: bold; color: #1e293b; letter-spacing: 0.3px;">
-          ${renderDvotHtmlPreservingEmails(letterHeaderTitle || SOCIETY_FULL_NAME)}
+          ${renderDvotHtmlPreservingEmailsAndCodes(letterHeaderTitle || SOCIETY_FULL_NAME)}
         </h1>
         <div style="display: flex; justify-content: space-between; align-items: center; margin-top: 5px; font-size: 13px; font-weight: bold; color: #334155; padding: 0 6px;">
-          <span>${renderDvotHtmlPreservingEmails(letterSubtitleLeft)}</span>
-          <span>${renderDvotHtmlPreservingEmails(letterSubtitleRight)}</span>
+          <span>${renderDvotHtmlPreservingEmailsAndCodes(letterSubtitleLeft)}</span>
+          <span>${renderDvotHtmlPreservingEmailsAndCodes(letterSubtitleRight)}</span>
         </div>
       </div>
 
       <div style="text-align: right; font-size: ${letterFontSize}px; line-height: 1.55; margin-bottom: 8px;">
-        ${letterOutwardNo.trim() ? `<div style="font-weight: 600;">${renderDvotHtmlPreservingEmails(letterOutwardNo.trim())}</div>` : ''}
-        <div>${renderDvotHtmlPreservingEmails(letterPlaceDateLine)}</div>
+        ${letterOutwardNo.trim() ? `<div style="font-weight: 600;">${renderDvotHtmlPreservingEmailsAndCodes(letterOutwardNo.trim())}</div>` : ''}
+        <div>${renderDvotHtmlPreservingEmailsAndCodes(letterPlaceDateLine)}</div>
       </div>
 
       ${letterRecipientText.trim() ? `
         <div style="font-size: ${letterFontSize}px; line-height: 1.55; margin-bottom: 14px;">
           <div style="font-weight: 600;">प्रती,</div>
-          <div style="margin-left: 34px; white-space: pre-line;">${renderDvotHtmlPreservingEmails(letterRecipientText.trim())}</div>
+          <div style="margin-left: 34px; white-space: pre-line;">${renderDvotHtmlPreservingEmailsAndCodes(letterRecipientText.trim())}</div>
         </div>
       ` : ''}
 
       ${letterSubject.trim() ? `
         <div style="font-size: ${letterFontSize + 0.5}px; font-weight: bold; margin-bottom: 8px; line-height: 1.5;">
-          <span style="text-decoration: underline;">विषय</span>:- ${renderDvotHtmlPreservingEmails(letterSubject.trim())}
+          <span style="text-decoration: underline;">विषय</span>:- ${renderDvotHtmlPreservingEmailsAndCodes(letterSubject.trim())}
         </div>
       ` : ''}
 
       ${letterReferenceText.trim() ? `
         <div style="font-size: ${letterFontSize}px; font-weight: 600; margin-bottom: 10px; line-height: 1.45;">
-          संदर्भ:- ${renderDvotHtmlPreservingEmails(letterReferenceText.trim())}
+          संदर्भ:- ${renderDvotHtmlPreservingEmailsAndCodes(letterReferenceText.trim())}
         </div>
       ` : ''}
 
       ${letterSalutation.trim() ? `
-        <div style="font-size: ${letterFontSize}px; margin-bottom: 8px;">${renderDvotHtmlPreservingEmails(letterSalutation.trim())}</div>
+        <div style="font-size: ${letterFontSize}px; margin-bottom: 8px;">${renderDvotHtmlPreservingEmailsAndCodes(letterSalutation.trim())}</div>
       ` : ''}
 
-      <div style="font-size: ${letterFontSize}px; line-height: 1.8; text-align: justify; margin-bottom: 18px;">
-        ${bodyParas.map(para => `<p style="margin: 0 0 10px 0; text-indent: 38px;">${renderDvotHtmlPreservingEmails(para).replace(/\n/g, '<br/>')}</p>`).join('')}
-      </div>
+      ${renderLetterBodyWithOptionalTableHtml(letterBodyText, letterTable, letterFontSize)}
 
       ${letterSignatoryRole !== 'none' ? `
         <div style="margin-top: 12px; display: flex; justify-content: flex-end;">
@@ -1397,9 +1479,9 @@ const Meetings = () => {
                    <div><div style="margin-bottom: 2px;">अध्यक्ष</div><div style="font-size: 11px; font-weight: normal;">आ. वि. का. स. संस्था, ईळदा</div></div>
                  </div>`
               : `<div style="margin-bottom: 34px; font-weight: normal; font-size: ${Math.max(12, letterFontSize - 1)}px;">आपला विश्वासू,</div>
-                 <div>${renderDvotHtmlPreservingEmails(sigTitle)}</div>
-                 ${letterSignatoryRole !== 'custom' && letterSignatoryName.trim() ? `<div style="font-size: 12px; font-weight: normal;">(${renderDvotHtmlPreservingEmails(letterSignatoryName.trim())})</div>` : ''}
-                 <div style="font-size: 11.5px; margin-top: 2px;">${renderDvotHtmlPreservingEmails(letterHeaderTitle || SOCIETY_FULL_NAME)}</div>`
+                 <div>${renderDvotHtmlPreservingEmailsAndCodes(sigTitle)}</div>
+                 ${letterSignatoryRole !== 'custom' && letterSignatoryName.trim() ? `<div style="font-size: 12px; font-weight: normal;">(${renderDvotHtmlPreservingEmailsAndCodes(letterSignatoryName.trim())})</div>` : ''}
+                 <div style="font-size: 11.5px; margin-top: 2px;">${renderDvotHtmlPreservingEmailsAndCodes(letterHeaderTitle || SOCIETY_FULL_NAME)}</div>`
             }
           </div>
         </div>
@@ -1407,7 +1489,7 @@ const Meetings = () => {
 
       ${letterCopyToList.trim() ? `
         <div style="margin-top: 20px; font-size: ${Math.max(11.5, letterFontSize - 1.5)}px; max-width: 65%; white-space: pre-line; line-height: 1.45;">
-          <div style="font-weight: bold; text-decoration: underline; margin-bottom: 3px;">प्रत माहितीस सादर:-</div>${renderDvotHtmlPreservingEmails(letterCopyToList.trim())}
+          <div style="font-weight: bold; text-decoration: underline; margin-bottom: 3px;">प्रत माहितीस सादर:-</div>${renderDvotHtmlPreservingEmailsAndCodes(letterCopyToList.trim())}
         </div>
       ` : ''}
     `;
@@ -2223,6 +2305,13 @@ const Meetings = () => {
               </button>
               <button
                 type="button"
+                onClick={() => applyLetterTemplate('hundi_table')}
+                className="px-2.5 py-1 rounded-lg bg-cyan-50 hover:bg-cyan-100 dark:bg-cyan-900/40 text-cyan-800 dark:text-cyan-200 border border-cyan-200 dark:border-cyan-700 text-xs font-bold transition"
+              >
+                📑 हुंडी सादर पत्र (टेबलसह)
+              </button>
+              <button
+                type="button"
                 onClick={() => applyLetterTemplate('bank_registrar')}
                 className="px-2.5 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 dark:bg-amber-900/40 text-amber-800 dark:text-amber-200 border border-amber-200 dark:border-amber-700 text-xs font-bold transition"
               >
@@ -2386,7 +2475,19 @@ const Meetings = () => {
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-slate-500 mb-1">पत्राचा मजकूर / कस्टम नोट्स</label>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="block text-xs font-bold text-slate-500">पत्राचा मजकूर / कस्टम नोट्स</label>
+                  {letterTable.enabled && (
+                    <button
+                      type="button"
+                      onClick={handleInsertTableMarker}
+                      className="text-[10px] font-bold px-2 py-0.5 rounded bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-900/40 text-indigo-700 dark:text-indigo-200 border border-indigo-200 dark:border-indigo-700 transition"
+                      title="पत्रात हव्या त्या ठिकाणी [[TABLE]] टाकण्यासाठी"
+                    >
+                      + मजकुरात [[TABLE]] टाका
+                    </button>
+                  )}
+                </div>
                 <textarea
                   rows={6}
                   value={letterBodyText}
@@ -2394,6 +2495,306 @@ const Meetings = () => {
                   placeholder="येथे तुमचा संपूर्ण मजकूर लिहा (दोन ओळी सोडल्यास नवीन परिच्छेद तयार होतो)..."
                   className="w-full p-2.5 border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-900 dark:text-white text-xs leading-relaxed"
                 />
+              </div>
+
+              {/* Optional Embedded Table Builder */}
+              <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border dark:border-slate-700 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <div className="text-xs font-bold text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
+                      <FileSpreadsheet size={14} className="text-cyan-600 dark:text-cyan-400" />
+                      पत्रातील टेबल / तक्ता (ऐच्छिक)
+                    </div>
+                    <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                      हुंडी, धान बिल किंवा देयक तपशील पत्रात बॉर्डरसह जोडण्यासाठी
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleToggleLetterTable}
+                    className={`shrink-0 px-3 py-1 rounded-full text-xs font-bold transition border ${
+                      letterTable.enabled
+                        ? 'bg-cyan-600 text-white border-cyan-600'
+                        : 'bg-white dark:bg-slate-800 text-cyan-700 dark:text-cyan-300 border-cyan-300 dark:border-cyan-700 hover:bg-cyan-50'
+                    }`}
+                  >
+                    {letterTable.enabled ? 'चालू (बंद करा)' : '+ टेबल जोडा'}
+                  </button>
+                </div>
+
+                {letterTable.enabled && (
+                  <div className="space-y-2.5 pt-2 border-t dark:border-slate-700">
+                    {/* Quick Table Presets */}
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-[10px] font-bold text-slate-500">तयार टेबल:</span>
+                      {LETTER_TABLE_PRESETS.map(p => (
+                        <button
+                          key={p.key}
+                          type="button"
+                          onClick={() => setLetterTable(p.build())}
+                          className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-white dark:bg-slate-800 hover:bg-cyan-50 dark:hover:bg-cyan-900/30 text-slate-700 dark:text-slate-200 border dark:border-slate-600 transition"
+                        >
+                          {p.label}
+                        </button>
+                      ))}
+                    </div>
+
+                    {/* Placement + Numeral Style + Optional Caption */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <div>
+                        <label className="block text-[10px] font-bold text-slate-500 mb-0.5">पत्रातील टेबलची जागा</label>
+                        <select
+                          value={letterTable.position || 'after_first_para'}
+                          onChange={e =>
+                            setLetterTable(prev => ({
+                              ...prev,
+                              position: e.target.value as OfficialLetterTable['position']
+                            }))
+                          }
+                          className="w-full p-1.5 border dark:border-slate-600 rounded bg-white dark:bg-slate-800 dark:text-white text-[11px] font-bold"
+                        >
+                          <option value="after_first_para">१ल्या परिच्छेदानंतर (मधे)</option>
+                          <option value="after_body">संपूर्ण मजकुराखाली</option>
+                          <option value="before_body">मजकुराच्या वर</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-bold text-slate-500 mb-0.5">टेबलमधील अंक</label>
+                        <div className="grid grid-cols-2 gap-1">
+                          <button
+                            type="button"
+                            onClick={() => setLetterTable(prev => ({ ...prev, numeralStyle: 'en' }))}
+                            className={`py-1 px-1.5 rounded border text-[10px] font-bold transition ${
+                              letterTable.numeralStyle !== 'mr'
+                                ? 'bg-indigo-600 text-white border-indigo-600'
+                                : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-300 dark:border-slate-600'
+                            }`}
+                          >
+                            इंग्रजी (16, 526.00)
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setLetterTable(prev => ({ ...prev, numeralStyle: 'mr' }))}
+                            className={`py-1 px-1.5 rounded border text-[10px] font-bold transition ${
+                              letterTable.numeralStyle === 'mr'
+                                ? 'bg-indigo-600 text-white border-indigo-600'
+                                : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-300 dark:border-slate-600'
+                            }`}
+                          >
+                            मराठी (१६, ५२६.००)
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div>
+                      <input
+                        type="text"
+                        value={letterTable.caption || ''}
+                        onChange={e => setLetterTable(prev => ({ ...prev, caption: e.target.value }))}
+                        placeholder="टेबल मथळा (ऐच्छिक — उदा. हुंडी सादर गोषवारा)"
+                        className="w-full p-1.5 border dark:border-slate-600 rounded bg-white dark:bg-slate-800 dark:text-white text-[11px]"
+                      />
+                    </div>
+
+                    {/* Editable Mini Spreadsheet */}
+                    <div className="overflow-x-auto border dark:border-slate-700 rounded-lg bg-white dark:bg-slate-800">
+                      <table className="w-full border-collapse text-[11px]">
+                        <thead>
+                          <tr className="bg-slate-100 dark:bg-slate-700/70">
+                            {letterTable.columns.map((col, colIdx) => (
+                              <th key={colIdx} className="p-1 border-b border-r dark:border-slate-600 min-w-[74px]">
+                                <div className="flex items-center gap-0.5">
+                                  <input
+                                    type="text"
+                                    value={col}
+                                    onChange={e =>
+                                      setLetterTable(prev => ({
+                                        ...prev,
+                                        columns: prev.columns.map((c, i) => (i === colIdx ? e.target.value : c))
+                                      }))
+                                    }
+                                    className="w-full px-1 py-0.5 bg-white dark:bg-slate-900 border dark:border-slate-600 rounded text-[11px] font-bold text-center text-slate-800 dark:text-white"
+                                  />
+                                  {letterTable.columns.length > 1 && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleRemoveTableColumn(colIdx)}
+                                      className="p-0.5 text-red-500 hover:bg-red-50 dark:hover:bg-red-900/30 rounded shrink-0"
+                                      title="स्तंभ काढा"
+                                    >
+                                      <X size={11} />
+                                    </button>
+                                  )}
+                                </div>
+                              </th>
+                            ))}
+                            <th className="p-1 border-b dark:border-slate-600 w-7 text-center">
+                              <button
+                                type="button"
+                                onClick={handleAddTableColumn}
+                                className="p-1 rounded bg-cyan-600 hover:bg-cyan-700 text-white"
+                                title="नवीन स्तंभ (Column) जोडा"
+                              >
+                                <Plus size={12} />
+                              </button>
+                            </th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {letterTable.rows.map((row, rIdx) => (
+                            <tr key={row.id} className="border-b dark:border-slate-700/80">
+                              {letterTable.columns.map((_, colIdx) => (
+                                <td key={colIdx} className="p-1 border-r dark:border-slate-700/80">
+                                  <input
+                                    type="text"
+                                    value={row.cells[colIdx] ?? ''}
+                                    onChange={e => {
+                                      const val = e.target.value;
+                                      setLetterTable(prev => ({
+                                        ...prev,
+                                        rows: prev.rows.map((r, ri) =>
+                                          ri === rIdx
+                                            ? {
+                                                ...r,
+                                                cells: prev.columns.map((_, ci) =>
+                                                  ci === colIdx ? val : (r.cells[ci] ?? '')
+                                                )
+                                              }
+                                            : r
+                                        )
+                                      }));
+                                    }}
+                                    className="w-full px-1.5 py-0.5 bg-slate-50 dark:bg-slate-900 border dark:border-slate-700 rounded text-[11px] text-center text-slate-800 dark:text-white"
+                                  />
+                                </td>
+                              ))}
+                              <td className="p-1 text-center">
+                                <button
+                                  type="button"
+                                  onClick={() => handleRemoveTableRow(row.id)}
+                                  disabled={letterTable.rows.length <= 1}
+                                  className="p-1 text-red-500 hover:bg-red-50 dark:hover:bg-red-900/30 rounded disabled:opacity-30"
+                                  title="ओळ काढा"
+                                >
+                                  <Trash2 size={12} />
+                                </button>
+                              </td>
+                            </tr>
+                          ))}
+                          {letterTable.showTotalRow && letterTable.columns.length > 1 && (
+                            <tr className="bg-amber-50/70 dark:bg-amber-900/20 font-bold">
+                              {(() => {
+                                const mergeCols = Math.max(
+                                  1,
+                                  Math.min(
+                                    letterTable.totalMergeCols ?? (letterTable.columns.length >= 3 ? 2 : 1),
+                                    letterTable.columns.length - 1
+                                  )
+                                );
+                                return (
+                                  <>
+                                    <td
+                                      colSpan={mergeCols}
+                                      className="p-1 border-r dark:border-slate-700 text-center text-[11px] text-slate-700 dark:text-amber-200"
+                                    >
+                                      {letterTable.totalLabel || 'एकूण -'}
+                                    </td>
+                                    {letterTable.columns.slice(mergeCols).map((_, offset) => {
+                                      const colIdx = mergeCols + offset;
+                                      return (
+                                        <td key={colIdx} className="p-1 border-r dark:border-slate-700">
+                                          <input
+                                            type="text"
+                                            value={letterTable.totalOverrides?.[String(colIdx)] ?? ''}
+                                            onChange={e => {
+                                              const val = e.target.value;
+                                              setLetterTable(prev => {
+                                                const nextOverrides = { ...(prev.totalOverrides || {}) };
+                                                if (val === '') delete nextOverrides[String(colIdx)];
+                                                else nextOverrides[String(colIdx)] = val;
+                                                return { ...prev, totalOverrides: nextOverrides };
+                                              });
+                                            }}
+                                            placeholder={letterTableTotals[colIdx] || '-'}
+                                            className="w-full px-1 py-0.5 bg-white dark:bg-slate-900 border border-amber-300 dark:border-amber-700/70 rounded text-[11px] font-bold text-center text-slate-800 dark:text-amber-100 placeholder:text-emerald-700 dark:placeholder:text-emerald-300"
+                                            title="रिकामे ठेवल्यास वरील अंकांची ऑटो बेरीज दिसेल"
+                                          />
+                                        </td>
+                                      );
+                                    })}
+                                    <td className="p-1 text-center text-[10px] text-slate-400">∑</td>
+                                  </>
+                                );
+                              })()}
+                            </tr>
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
+
+                    {/* Row Add + Total Row Config Bar */}
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <button
+                        type="button"
+                        onClick={handleAddTableRow}
+                        className="px-2.5 py-1 rounded-lg bg-cyan-600 hover:bg-cyan-700 text-white text-[11px] font-bold flex items-center gap-1 shadow-sm"
+                      >
+                        <Plus size={13} /> नवीन ओळ जोडा
+                      </button>
+
+                      <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                        <label className="flex items-center gap-1 cursor-pointer font-bold text-slate-700 dark:text-slate-200">
+                          <input
+                            type="checkbox"
+                            checked={Boolean(letterTable.showTotalRow)}
+                            onChange={e =>
+                              setLetterTable(prev => ({ ...prev, showTotalRow: e.target.checked }))
+                            }
+                            className="accent-cyan-600 rounded"
+                          />
+                          एकूण ओळ
+                        </label>
+                        {letterTable.showTotalRow && letterTable.columns.length > 1 && (
+                          <>
+                            <input
+                              type="text"
+                              value={letterTable.totalLabel ?? 'एकूण -'}
+                              onChange={e =>
+                                setLetterTable(prev => ({ ...prev, totalLabel: e.target.value }))
+                              }
+                              className="w-20 px-1.5 py-0.5 border dark:border-slate-600 rounded bg-white dark:bg-slate-800 text-[11px] font-bold text-slate-800 dark:text-white"
+                              title="एकूण ओळीचे लेबल"
+                            />
+                            <select
+                              value={Math.max(
+                                1,
+                                Math.min(
+                                  letterTable.totalMergeCols ?? (letterTable.columns.length >= 3 ? 2 : 1),
+                                  letterTable.columns.length - 1
+                                )
+                              )}
+                              onChange={e =>
+                                setLetterTable(prev => ({
+                                  ...prev,
+                                  totalMergeCols: Number(e.target.value)
+                                }))
+                              }
+                              className="px-1.5 py-0.5 border dark:border-slate-600 rounded bg-white dark:bg-slate-800 text-[10px] font-bold text-slate-700 dark:text-slate-200"
+                              title="पहिले किती कॉलम मर्ज करायचे"
+                            >
+                              {Array.from({ length: letterTable.columns.length - 1 }, (_, i) => i + 1).map(n => (
+                                <option key={n} value={n}>
+                                  {n} स्तंभ मर्ज
+                                </option>
+                              ))}
+                            </select>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                )}
               </div>
 
               <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border dark:border-slate-700 space-y-2.5">
@@ -2572,6 +2973,11 @@ const Meetings = () => {
                         {rec.category === 'custom_note' && (
                           <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300">
                             नोट
+                          </span>
+                        )}
+                        {rec.tableData?.enabled && (
+                          <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-cyan-50 dark:bg-cyan-900/40 text-cyan-700 dark:text-cyan-300">
+                            📊 टेबल ({rec.tableData.rows?.length || 0} ओळी)
                           </span>
                         )}
                       </div>

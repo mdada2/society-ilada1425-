@@ -3,6 +3,7 @@ import {
   DispatchRecord,
   Member,
   NclRecord,
+  OfficialLetterTable,
   PaddyCommissionConfig,
   PaddyFarmerProfile,
   PaddyPurchaseRecord,
@@ -13,6 +14,7 @@ import {
   AppSettings,
   Transaction
 } from '../types';
+import { createHundiSampleLetterTable, LETTER_TABLE_PRESETS } from '../utils/officialLetterTableUtils';
 import { computeSatbaraTotals, formatHaRDisplay, getLocalizedText } from '../utils/paddySatbara';
 
 export interface LocalMitraActionLink {
@@ -539,8 +541,8 @@ const isLetterOrNoteDraftQuery = (q: string, raw: string): boolean => {
   return (
     (hasAny(q, ['अधिकृत पत्र', 'गोदाम भाडे', 'कस्टम नोट', 'निबंधक पत्र', 'बँक पत्र']) &&
       hasAny(q, ['लिह', 'बनव', 'तयार', 'दे', 'draft', 'write', 'create'])) ||
-    (/पत्र/.test(raw) && hasAny(q, ['लिह', 'बनव', 'तयार', 'मसुदा', 'ड्राफ्ट', 'draft', 'write'])) ||
-    (/नोट/.test(raw) && hasAny(q, ['लिह', 'बनव', 'तयार', 'मसुदा', 'ड्राफ्ट']) && !hasAny(q, ['नोंदवही', 'टेबल']))
+    (/पत्र|हुंडी/.test(raw) && hasAny(q, ['लिह', 'बनव', 'तयार', 'मसुदा', 'ड्राफ्ट', 'draft', 'write'])) ||
+    (/नोट/.test(raw) && hasAny(q, ['लिह', 'बनव', 'तयार', 'मसुदा', 'ड्राफ्ट']) && !hasAny(q, ['नोंदवही']))
   );
 };
 
@@ -642,6 +644,7 @@ function parseLocalAppMutation(rawQuery: string, ctx: LocalMitraContext): LocalM
 
   // 4. Create new Custom Table / Register
   if (
+    !isLetterOrNoteDraftQuery(q, raw) &&
     hasAny(q, ['नवीन टेबल', 'टेबल बनव', 'टेबल तयार', 'नोंदवही बनव', 'नोंदवही तयार', 'कस्टम टेबल', 'create table', 'new table', 'new register'])
   ) {
     let title = '';
@@ -772,16 +775,27 @@ function parseLocalAppMutation(rawQuery: string, ctx: LocalMitraContext): LocalM
     let outwardNo = outwardExtracted ? `जा.क्र./आविकास ईळदा/${outwardExtracted}` : `जा.क्र./आविकास ईळदा/पत्र/ __/${shortYr}`;
     let bodyText = '';
 
-    if (hasAny(q, ['गोदाम', 'भाडे'])) {
+    const wantsTable = hasAny(q, ['टेबल', 'तक्ता', 'सारणी', 'table', 'हुंडी', 'hundi']);
+    let tableData: OfficialLetterTable | undefined;
+
+    if (hasAny(q, ['हुंडी', 'hundi'])) {
+      outwardNo = outwardExtracted ? `जा.क्र./आविकास ईळदा/${outwardExtracted}` : `जा.क्र./आविकास ईळदा/हुंडी/ __/${shortYr}`;
+      subject = 'खरीप हंगाम २०२४-२५ ची हुंडी सादर करीत असलेबाबत.';
+      bodyText =
+        'सविनय विनंती करण्यात येते की, खरेदी केंद्र ईळदा येथे आधारभूत धान खरेदी हंगामातील खालीलप्रमाणे हुंडी आपल्या कार्यालयात सादर करीत आहे.\n\nकरीता आपल्या माहितीस सविनय सादर.';
+      tableData = createHundiSampleLetterTable();
+    } else if (hasAny(q, ['गोदाम', 'भाडे'])) {
       outwardNo = outwardExtracted ? `जा.क्र./आविकास ईळदा/${outwardExtracted}` : `जा.क्र./आविकास ईळदा/गोदाम भाडे/ __/${shortYr}`;
       subject = 'गोदाम भाड्याचे पैसे मिळणेबाबत.';
       bodyText =
         'उपरोक्त विषयास अनुसरून सविनय विनंती करण्यात येते की, आमच्या संस्थेच्या गोदामात आधारभूत धान खरेदी योजनेअंतर्गत साठवणूक केलेल्या धानाच्या गोदाम भाड्याची रक्कम अद्याप प्रलंबित आहे.\n\nतरी कृपया गोदाम भाड्याचे देयक मंजूर करून संस्थेच्या बँक खात्यात त्वरित जमा करावे, ही नम्र विनंती.';
+      if (wantsTable) tableData = LETTER_TABLE_PRESETS[1].build();
     } else if (hasAny(q, ['कमिशन', 'धान बिल', 'हमाली', 'वाहतूक'])) {
       outwardNo = outwardExtracted ? `जा.क्र./आविकास ईळदा/${outwardExtracted}` : `जा.क्र./आविकास ईळदा/धान बिल/ __/${shortYr}`;
       subject = 'आधारभूत धान खरेदी हंगाम कमिशन / हमाली / वाहतूक बिल अदा करणेबाबत.';
       bodyText =
         'उपरोक्त विषयास अनुसरून कळविण्यात येते की, संस्थेमार्फत आधारभूत धान खरेदी केंद्रावरील संपूर्ण धान खरेदी व मिल डिलिव्हरी पूर्ण झाली असून कमिशन, हमाली व वाहतूक खर्चाचे देयक सादर करण्यात आले आहे.\n\nतरी सदरचे देयक मंजूर करून संस्थेच्या खात्यावर वर्ग करण्यात यावे, ही विनंती.';
+      if (wantsTable) tableData = LETTER_TABLE_PRESETS[1].build();
     } else if (hasAny(q, ['बँक', 'gdcc', 'निबंधक', 'अहवाल', 'कर्ज'])) {
       recipientText = hasAny(q, ['निबंधक'])
         ? 'मा. तालुका सहाय्यक निबंधक साहेब,\nसहकारी संस्था, अर्जुनी/मोर.\nजि. गोंदिया.'
@@ -791,6 +805,7 @@ function parseLocalAppMutation(rawQuery: string, ctx: LocalMitraContext): LocalM
         : 'संस्थेच्या कामकाजासंदर्भात माहिती / अहवाल सादर करणेबाबत.';
       bodyText =
         'उपरोक्त विषयास अनुसरून संस्थेचा आवश्यक तपशील व संबंधित कागदपत्रे पुढील कार्यवाहीसाठी सादर करण्यात येत आहेत.\n\nतरी कृपया पुढील योग्य ती कार्यवाही करावी, ही नम्र विनंती.';
+      if (wantsTable) tableData = LETTER_TABLE_PRESETS[2].build();
     } else {
       const customAfterSep = raw.match(/(?:—|–|-|:|विषय\s*[:-]?)\s*(.+)$/i)?.[1]?.trim() || '';
       if (isCustomNote) recipientText = '';
@@ -798,9 +813,10 @@ function parseLocalAppMutation(rawQuery: string, ctx: LocalMitraContext): LocalM
       bodyText = customAfterSep
         ? `${customAfterSep}\n\nतरी संबंधित सर्वांनी याची नोंद घ्यावी, ही विनंती.`
         : 'येथे आवश्यक तो अधिकृत मजकूर / सूचना समाविष्ट करून पुढे पाठविण्यात येत आहे.';
+      if (wantsTable) tableData = LETTER_TABLE_PRESETS[2].build();
     }
 
-    const letterPayload = {
+    const letterPayload: Record<string, any> = {
       category: isCustomNote ? 'custom_note' : 'official_letter',
       outwardNo,
       letterDate: todayIso,
@@ -814,6 +830,9 @@ function parseLocalAppMutation(rawQuery: string, ctx: LocalMitraContext): LocalM
       signatoryName: '',
       copyToList: ''
     };
+    if (tableData) {
+      letterPayload.tableData = tableData;
+    }
 
     return {
       handled: true,
@@ -824,12 +843,13 @@ function parseLocalAppMutation(rawQuery: string, ctx: LocalMitraContext): LocalM
         `${letterPayload.recipientText ? `• **प्रती:** ${letterPayload.recipientText.split('\n')[0]}\n` : ''}` +
         `• **विषय:** **${subject}**\n` +
         `• **मजकूर:** ${bodyText.replace(/\n+/g, ' ')}\n` +
+        `${tableData ? `• **टेबल समाविष्ट:** ${tableData.columns.join(' | ')} (${tableData.rows.length} ओळी)\n` : ''}` +
         `• **सही:** ${signatoryRole === 'none' ? 'बंद (रबर स्टॅम्पसाठी मोकळे)' : signatoryRole === 'chairman' ? 'अध्यक्ष' : signatoryRole === 'both' ? 'सचिव व अध्यक्ष' : 'सचिव'}\n\n` +
         `हे पत्र जतन करून लेटरहेडवर उघडण्यासाठी खाली **APPROVE** दाबा.`,
       pendingAction: {
         type: 'CREATE_OFFICIAL_LETTER',
         payload: letterPayload,
-        summary: `${isCustomNote ? 'कस्टम नोट' : 'अधिकृत पत्र'}: "${subject}"`
+        summary: `${isCustomNote ? 'कस्टम नोट' : 'अधिकृत पत्र'}: "${subject}"${tableData ? ' (+ टेबल)' : ''}`
       }
     };
   }

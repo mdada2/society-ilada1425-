@@ -92,6 +92,7 @@ import {
 import { useNavigate } from 'react-router-dom';
 import { format } from 'date-fns';
 import { AppSettings, CustomRegister, Member, OfficialLetterRecord, PaddyCommissionConfig, ReportHeaders, ThemeMode } from '../types';
+import { normalizeOfficialLetterTable, sanitizeTableForSave } from '../utils/officialLetterTableUtils';
 
 
 const INITIAL_GREETING =
@@ -627,6 +628,13 @@ const AIChatWidget = () => {
                 const role = validRoles.includes(payload?.signatoryRole) ? payload.signatoryRole : 'secretary';
                 const subjectText = String(payload?.subject || '').trim();
                 const bodyText = String(payload?.bodyText || '').trim();
+                const normalizedTable = payload?.tableData
+                    ? normalizeOfficialLetterTable({
+                          enabled: payload.tableData.enabled !== false,
+                          ...payload.tableData
+                      })
+                    : undefined;
+                const cleanTable = normalizedTable ? sanitizeTableForSave(normalizedTable) : undefined;
                 const newLetter: OfficialLetterRecord = {
                     id: `plet_${Date.now()}`,
                     outwardNo: String(payload?.outwardNo || '').trim(),
@@ -640,6 +648,7 @@ const AIChatWidget = () => {
                     referenceText: payload?.referenceText ? String(payload.referenceText).trim() : undefined,
                     salutation: payload?.salutation !== undefined ? String(payload.salutation) : 'महोदय,',
                     bodyText: bodyText || subjectText,
+                    tableData: cleanTable,
                     signatoryRole: role,
                     signatoryName: payload?.signatoryName ? String(payload.signatoryName).trim() : undefined,
                     copyToList: payload?.copyToList ? String(payload.copyToList).trim() : undefined,
@@ -658,7 +667,7 @@ const AIChatWidget = () => {
                     {
                         role: 'ai',
                         badge: 'पत्र तयार व जतन',
-                        text: `✅ **${newLetter.category === 'custom_note' ? 'कस्टम नोट' : 'अधिकृत पत्र'}** ("${newLetter.subject}") जतन करून लेटरहेड प्रिव्ह्यूवर उघडले आहे! आता थेट प्रिंट किंवा A4 PDF डाउनलोड करू शकता.`,
+                        text: `✅ **${newLetter.category === 'custom_note' ? 'कस्टम नोट' : 'अधिकृत पत्र'}** ("${newLetter.subject}"${cleanTable ? ` + 📊 टेबल (${cleanTable.rows.length} ओळी)` : ''}) जतन करून लेटरहेड प्रिव्ह्यूवर उघडले आहे! आता थेट प्रिंट किंवा A4 PDF डाउनलोड करू शकता.`,
                         links: [{ label: '📝 पत्र उघडून प्रिंट / PDF पहा', path: letterPath }]
                     }
                 ]);
@@ -1295,7 +1304,7 @@ const AIChatWidget = () => {
                 ].includes(type)) {
                     const summary =
                         type === 'CREATE_OFFICIAL_LETTER'
-                            ? `${payload?.category === 'custom_note' ? 'कस्टम नोट' : 'अधिकृत पत्र'}: "${payload?.subject || 'नवीन मसुदा'}"`
+                            ? `${payload?.category === 'custom_note' ? 'कस्टम नोट' : 'अधिकृत पत्र'}: "${payload?.subject || 'नवीन मसुदा'}"${payload?.tableData?.enabled !== false && payload?.tableData?.columns?.length ? ' (+ टेबल)' : ''}`
                             : undefined;
                     setPendingAction({ type, payload, summary });
                 }

@@ -86,6 +86,24 @@ export interface Meeting {
   timestamp: number;
 }
 
+export interface OfficialLetterTableRow {
+  id: string;
+  cells: string[];
+}
+
+export interface OfficialLetterTable {
+  enabled: boolean;
+  caption?: string;
+  columns: string[];
+  rows: OfficialLetterTableRow[];
+  showTotalRow?: boolean;
+  totalLabel?: string;
+  totalMergeCols?: number;
+  totalOverrides?: Record<string, string>;
+  numeralStyle?: 'en' | 'mr';
+  position?: 'after_first_para' | 'after_body' | 'before_body';
+}
+
 export interface OfficialLetterRecord {
   id: string;
   outwardNo: string;
@@ -99,6 +117,7 @@ export interface OfficialLetterRecord {
   referenceText?: string;
   salutation: string;
   bodyText: string;
+  tableData?: OfficialLetterTable;
   signatoryRole: 'secretary' | 'chairman' | 'both' | 'custom' | 'none';
   signatoryName?: string;
   copyToList?: string;
