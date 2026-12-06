@@ -72,18 +72,13 @@ const Meetings = () => {
   );
   const loadedUrlLetterIdRef = useRef<string | null>(null);
 
-  // Modal State
+  // Modal & Print State
   const [showModal, setShowModal] = useState(false);
   const [editingMeetingId, setEditingMeetingId] = useState<string | null>(null);
+  const [printingMeeting, setPrintingMeeting] = useState<Meeting | null>(null);
   const [showPreview, setShowPreview] = useState(false);
   const [isPrinting, setIsPrinting] = useState(false);
   const [printProgress, setPrintProgress] = useState({ current: 0, total: 0 });
-
-  // Delete Security State
-  const [showDeleteModal, setShowDeleteModal] = useState(false);
-  const [meetingToDelete, setMeetingToDelete] = useState<string | null>(null);
-  const [deletePin, setDeletePin] = useState('');
-  const [deleteError, setDeleteError] = useState('');
 
   // --- Invitation Card State ---
   const [inviteType, setInviteType] = useState<'15aug' | '26jan' | 'custom' | 'general_custom'>('15aug');
@@ -196,12 +191,12 @@ const Meetings = () => {
   const agmNoticePrintRef = useRef<HTMLDivElement>(null);
   const allowanceRef = useRef<HTMLDivElement>(null);
 
-  // Helper for Marathi Numbers
+  // Helper for Marathi Numbers (preserves 0 -> ०)
   const toMarathiNumber = (n: any) => {
-    if (!n) return '';
+    if (n === null || n === undefined || n === '') return '';
     const marathiDigits = ['०', '१', '२', '३', '४', '५', '६', '७', '८', '९'];
     return n.toString().split('').map((digit: string) => {
-      const idx = parseInt(digit);
+      const idx = parseInt(digit, 10);
       return isNaN(idx) ? digit : marathiDigits[idx];
     }).join('');
   };
@@ -278,12 +273,22 @@ const Meetings = () => {
   };
 
   const handleRoleUpdate = (role: 'chairman' | 'viceChairman1' | 'viceChairman2', id: string) => {
-    if (role === 'chairman') updateSettings({ chairmanId: id });
-    else {
-      const newIds = [...currentViceChairmanIds];
-      if (role === 'viceChairman1') newIds[0] = id;
-      if (role === 'viceChairman2') newIds[1] = id;
-      updateSettings({ viceChairmanIds: newIds.filter(Boolean) });
+    if (role === 'chairman') {
+      const filteredVices = currentViceChairmanIds.filter(vId => vId && vId !== id);
+      updateSettings({
+        chairmanId: id,
+        ...(filteredVices.length !== currentViceChairmanIds.length ? { viceChairmanIds: filteredVices } : {}),
+      });
+    } else {
+      const nextChairmanId = id && id === chairmanId ? '' : chairmanId;
+      let vc1 = role === 'viceChairman1' ? id : (currentViceChairmanIds[0] || '');
+      let vc2 = role === 'viceChairman2' ? id : (currentViceChairmanIds[1] || '');
+      if (role === 'viceChairman1' && id && id === vc2) vc2 = '';
+      if (role === 'viceChairman2' && id && id === vc1) vc1 = '';
+      updateSettings({
+        ...(nextChairmanId !== chairmanId ? { chairmanId: nextChairmanId } : {}),
+        viceChairmanIds: [vc1, vc2].filter(Boolean),
+      });
     }
   };
 
@@ -322,10 +327,25 @@ const Meetings = () => {
     }
   }, [chairmanId, activeTab]);
 
+  const parseLocalIsoDate = (dateStr: string): Date | null => {
+    const parts = String(dateStr || '').split('-');
+    if (parts.length === 3) {
+      const y = Number(parts[0]);
+      const m = Number(parts[1]);
+      const d = Number(parts[2]);
+      if (!isNaN(y) && !isNaN(m) && !isNaN(d)) {
+        const dt = new Date(y, m - 1, d);
+        if (!isNaN(dt.getTime())) return dt;
+      }
+    }
+    const fallback = new Date(dateStr);
+    return isNaN(fallback.getTime()) ? null : fallback;
+  };
+
   useEffect(() => {
     if (noticeMeetingDate) {
-      const dateObj = new Date(noticeMeetingDate);
-      if (!isNaN(dateObj.getTime())) {
+      const dateObj = parseLocalIsoDate(noticeMeetingDate);
+      if (dateObj) {
         const dayIndex = getDay(dateObj);
         setNoticeMeetingDay(MARATHI_DAYS[dayIndex]);
       }
@@ -493,7 +513,7 @@ const Meetings = () => {
 
   const handlePrintAllNotices = async () => {
     if (currentDirectors.length === 0) {
-      alert("कृपया प्रथम 'Directors' टॅबमध्ये जाऊन संचालक निवडा.");
+      showToast("कृपया प्रथम 'Directors' टॅबमध्ये जाऊन संचालक निवडा.", 'warning', 'संचालक निवड आवश्यक');
       return;
     }
 
@@ -598,7 +618,7 @@ const Meetings = () => {
 
     } catch (e) {
       console.error('Print all notices error:', e);
-      alert("प्रिंट प्रक्रिया अयशस्वी झाली. कृपया पुन्हा प्रयत्न करा.");
+      showToast("प्रिंट प्रक्रिया अयशस्वी झाली. कृपया पुन्हा प्रयत्न करा.", 'error', 'प्रिंट त्रुटी');
     } finally {
       setIsPrinting(false);
       setPrintProgress({ current: 0, total: 0 });
@@ -802,7 +822,7 @@ const Meetings = () => {
 
     } catch (e) {
       console.error('Print AGM notice error:', e);
-      alert("प्रिंट प्रक्रिया अयशस्वी झाली. कृपया पुन्हा प्रयत्न करा.");
+      showToast("प्रिंट प्रक्रिया अयशस्वी झाली. कृपया पुन्हा प्रयत्न करा.", 'error', 'प्रिंट त्रुटी');
     } finally {
       setIsPrinting(false);
       setPrintProgress({ current: 0, total: 0 });
@@ -893,8 +913,8 @@ const Meetings = () => {
 
   const getInviteDay = (dateStr: string) => {
     try {
-      const dateObj = new Date(dateStr);
-      if (isNaN(dateObj.getTime())) return '';
+      const dateObj = parseLocalIsoDate(dateStr);
+      if (!dateObj) return '';
       return MARATHI_DAYS[getDay(dateObj)];
     } catch (e) {
       return '';
@@ -981,7 +1001,7 @@ const Meetings = () => {
       await downloadBlob(blob, filename);
     } catch (err) {
       console.error(err);
-      alert('प्रिंट करताना अडचण आली!');
+      showToast('प्रिंट करताना अडचण आली!', 'error', 'प्रिंट त्रुटी');
     } finally {
       setIsPrinting(false);
       setPrintProgress({ current: 0, total: 0 });
@@ -1064,6 +1084,7 @@ const Meetings = () => {
   const handleSaveDefaultRates = () => {
     updateSettings({ allowanceSettings: { travelAllowance: rates.travel, incidentalExpenses: rates.incidental, meetingFee: rates.fee } });
     setIsEditingRates(false);
+    showToast('भत्ता दर यशस्वीरित्या जतन केले!', 'success', 'Allowance Rates');
   };
 
   const handlePrintAllowance = async () => {
@@ -1092,35 +1113,71 @@ const Meetings = () => {
         pdf.addImage(imgData, 'JPEG', 0, 10, pdfWidth, imgHeight);
         const itemBlob = pdf.output('blob');
         downloadBlob(itemBlob, `Allowance_Report_${formatDateMarathi(meetings.find(m => m.id === allowanceMeetingId)?.date || '')}.pdf`);
-      } catch (e) { alert("Print failed"); }
+      } catch (e) {
+        showToast("भत्ता व्हाउचर PDF तयार करताना त्रुटी आली.", 'error', 'Print Failed');
+      }
     }
   };
 
   const handleSubmitMeeting = (e: React.FormEvent) => {
     e.preventDefault();
+    const trimmedTitle = title.trim();
+    const trimmedResolutions = resolutions.trim();
+    if (!trimmedTitle || !trimmedResolutions) {
+      showToast('कृपया सभेचे शीर्षक आणि ठराव (इतिवृत्त) भरा.', 'warning', 'माहिती अपूर्ण');
+      return;
+    }
+
     const attendeesList: string[] = (currentDirectors.filter(d => selectedAttendees.has(d.name)).map(d => d.name) as string[]);
     const manualAttendees: string[] = Array.from(selectedAttendees as Set<string>).filter((name: string) => !currentDirectors.some(d => d.name === name));
     attendeesList.push(...manualAttendees);
 
     const meetingData: Meeting = {
       id: editingMeetingId || Date.now().toString(),
-      title, date, venue, type,
+      title: trimmedTitle,
+      date,
+      venue: venue.trim() || 'संस्थेच्या कार्यालयात',
+      type,
       attendeesCount: attendeesList.length > 0 ? attendeesList.length : attendeesCount,
-      attendees: attendeesList, resolutions,
+      attendees: attendeesList,
+      resolutions: trimmedResolutions,
       timestamp: editingMeetingId ? (meetings.find(m => m.id === editingMeetingId)?.timestamp || Date.now()) : Date.now()
     };
-    if (editingMeetingId) updateMeeting(meetingData); else addMeeting(meetingData);
+    if (editingMeetingId) {
+      updateMeeting(meetingData);
+      showToast('सभेचा तपशील अपडेट केला!', 'success', 'Meeting Updated');
+    } else {
+      addMeeting(meetingData);
+      showToast('नवीन सभेचा तपशील जतन केला!', 'success', 'Meeting Saved');
+    }
     setShowModal(false);
   };
 
-  const confirmDeleteMeeting = () => {
-    if (deletePin === settings.securityPin && meetingToDelete) {
-      deleteMeeting(meetingToDelete); setShowDeleteModal(false); setMeetingToDelete(null);
-    } else setDeleteError("Incorrect PIN");
+  const initiateDeleteMeeting = async (meeting: Meeting) => {
+    const confirmed = await showConfirm({
+      title: 'Delete Meeting Record',
+      titleMr: 'सभेचा तपशील हटवायचा?',
+      message: `Delete "${meeting.title}" (${formatDateMarathi(meeting.date)})? This cannot be undone.`,
+      messageMr: `"${meeting.title}" (${formatDateMarathi(meeting.date)}) ही नोंद कायमची हटवायची का?`,
+      confirmTextMr: 'कायमचे हटवा',
+      cancelTextMr: 'रद्द करा',
+      confirmColor: 'red',
+      requirePin: settings.securityPin || '1234',
+    });
+    if (!confirmed) return;
+    deleteMeeting(meeting.id);
+    if (allowanceMeetingId === meeting.id) setAllowanceMeetingId('');
+    if (printingMeeting?.id === meeting.id) setPrintingMeeting(null);
+    showToast('सभेचा तपशील यशस्वीरित्या हटवला!', 'success');
   };
 
-  const initiateDeleteMeeting = (id: string) => {
-    setMeetingToDelete(id); setDeletePin(''); setDeleteError(''); setShowDeleteModal(true);
+  const handlePrintMeetingRecord = (meeting: Meeting) => {
+    setPrintingMeeting(meeting);
+    requestAnimationFrame(() => {
+      setTimeout(() => {
+        window.print();
+      }, 60);
+    });
   };
 
   const totalLength = agmAgenda.length + agmTips.length + agmForwardList.length;
@@ -1553,20 +1610,20 @@ const Meetings = () => {
 
   return (
     <>
-    <div className={activeTab === 'official_letter' ? 'p-4 md:p-6 pb-24 print:hidden' : 'p-4 md:p-6 pb-24'}>
-      <div className="flex flex-col md:flex-row justify-between items-start md:items-center mb-2 gap-4">
-        <h2 className="text-2xl font-bold text-slate-800 dark:text-white flex items-center gap-2">
-          <Handshake className="text-blue-600" /> Meetings & Resolutions
+    <div className="w-full min-w-0 p-3 sm:p-4 md:p-6 pb-32 overflow-x-hidden print:hidden no-print">
+      <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center mb-4 gap-3">
+        <h2 className="text-xl sm:text-2xl font-bold text-slate-800 dark:text-white flex items-center gap-2 shrink-0">
+          <Handshake className="text-blue-600 shrink-0" /> Meetings & Resolutions
         </h2>
 
-        <div className="flex bg-slate-200 dark:bg-slate-700 p-1 rounded-lg overflow-x-auto no-scrollbar max-w-full">
-          <button onClick={() => setActiveTab('records')} className={`px-4 py-2 rounded-md text-sm font-bold flex items-center gap-2 transition whitespace-nowrap ${activeTab === 'records' ? 'bg-white dark:bg-slate-600 text-blue-600 dark:text-blue-300 shadow-sm' : 'text-slate-500 dark:text-slate-400'}`}><FileText size={16} /> Records</button>
-          <button onClick={() => setActiveTab('notice')} className={`px-4 py-2 rounded-md text-sm font-bold flex items-center gap-2 transition whitespace-nowrap ${activeTab === 'notice' ? 'bg-white dark:bg-slate-600 text-purple-600 dark:text-purple-300 shadow-sm' : 'text-slate-500 dark:text-slate-400'}`}><BellRing size={16} /> सभेचे नोटीस</button>
-          <button onClick={() => setActiveTab('agm_notice')} className={`px-4 py-2 rounded-md text-sm font-bold flex items-center gap-2 transition whitespace-nowrap ${activeTab === 'agm_notice' ? 'bg-white dark:bg-slate-600 text-teal-600 dark:text-teal-300 shadow-sm' : 'text-slate-500 dark:text-slate-400'}`}><FileText size={16} /> वार्षिक आमसभा नोटीस</button>
-          <button onClick={() => setActiveTab('invitation')} className={`px-4 py-2 rounded-md text-sm font-bold flex items-center gap-2 transition whitespace-nowrap ${activeTab === 'invitation' ? 'bg-white dark:bg-slate-600 text-rose-600 dark:text-rose-300 shadow-sm' : 'text-slate-500 dark:text-slate-400'}`}><Mail size={16} /> निमंत्रण पत्रिका</button>
-          <button onClick={() => setActiveTab('official_letter')} className={`px-4 py-2 rounded-md text-sm font-bold flex items-center gap-2 transition whitespace-nowrap ${activeTab === 'official_letter' ? 'bg-white dark:bg-slate-600 text-indigo-600 dark:text-indigo-300 shadow-sm' : 'text-slate-500 dark:text-slate-400'}`}><FileText size={16} /> अधिकृत पत्र / नोट्स</button>
-          <button onClick={() => setActiveTab('board')} className={`px-4 py-2 rounded-md text-sm font-bold flex items-center gap-2 transition whitespace-nowrap ${activeTab === 'board' ? 'bg-white dark:bg-slate-600 text-amber-600 dark:text-amber-300 shadow-sm' : 'text-slate-500 dark:text-slate-400'}`}><Briefcase size={16} /> Directors</button>
-          <button onClick={() => setActiveTab('allowance')} className={`px-4 py-2 rounded-md text-sm font-bold flex items-center gap-2 transition whitespace-nowrap ${activeTab === 'allowance' ? 'bg-white dark:bg-slate-600 text-green-600 dark:text-green-300 shadow-sm' : 'text-slate-500 dark:text-slate-400'}`}><Banknote size={16} /> Allowance</button>
+        <div className="flex flex-wrap bg-slate-200/80 dark:bg-slate-700/80 p-1 rounded-xl gap-1 w-full lg:w-auto">
+          <button onClick={() => setActiveTab('records')} className={`px-2.5 sm:px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-bold flex items-center gap-1.5 transition whitespace-nowrap ${activeTab === 'records' ? 'bg-white dark:bg-slate-600 text-blue-600 dark:text-blue-300 shadow-sm' : 'text-slate-600 dark:text-slate-300 hover:bg-white/40'}`}><FileText size={15} /> Records</button>
+          <button onClick={() => setActiveTab('notice')} className={`px-2.5 sm:px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-bold flex items-center gap-1.5 transition whitespace-nowrap ${activeTab === 'notice' ? 'bg-white dark:bg-slate-600 text-purple-600 dark:text-purple-300 shadow-sm' : 'text-slate-600 dark:text-slate-300 hover:bg-white/40'}`}><BellRing size={15} /> सभेचे नोटीस</button>
+          <button onClick={() => setActiveTab('agm_notice')} className={`px-2.5 sm:px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-bold flex items-center gap-1.5 transition whitespace-nowrap ${activeTab === 'agm_notice' ? 'bg-white dark:bg-slate-600 text-teal-600 dark:text-teal-300 shadow-sm' : 'text-slate-600 dark:text-slate-300 hover:bg-white/40'}`}><FileText size={15} /> वार्षिक आमसभा नोटीस</button>
+          <button onClick={() => setActiveTab('invitation')} className={`px-2.5 sm:px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-bold flex items-center gap-1.5 transition whitespace-nowrap ${activeTab === 'invitation' ? 'bg-white dark:bg-slate-600 text-rose-600 dark:text-rose-300 shadow-sm' : 'text-slate-600 dark:text-slate-300 hover:bg-white/40'}`}><Mail size={15} /> निमंत्रण पत्रिका</button>
+          <button onClick={() => setActiveTab('official_letter')} className={`px-2.5 sm:px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-bold flex items-center gap-1.5 transition whitespace-nowrap ${activeTab === 'official_letter' ? 'bg-white dark:bg-slate-600 text-indigo-600 dark:text-indigo-300 shadow-sm' : 'text-slate-600 dark:text-slate-300 hover:bg-white/40'}`}><FileText size={15} /> अधिकृत पत्र / नोट्स</button>
+          <button onClick={() => setActiveTab('board')} className={`px-2.5 sm:px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-bold flex items-center gap-1.5 transition whitespace-nowrap ${activeTab === 'board' ? 'bg-white dark:bg-slate-600 text-amber-600 dark:text-amber-300 shadow-sm' : 'text-slate-600 dark:text-slate-300 hover:bg-white/40'}`}><Briefcase size={15} /> Directors</button>
+          <button onClick={() => setActiveTab('allowance')} className={`px-2.5 sm:px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-bold flex items-center gap-1.5 transition whitespace-nowrap ${activeTab === 'allowance' ? 'bg-white dark:bg-slate-600 text-green-600 dark:text-green-300 shadow-sm' : 'text-slate-600 dark:text-slate-300 hover:bg-white/40'}`}><Banknote size={15} /> Allowance</button>
         </div>
       </div>
 
@@ -1596,7 +1653,7 @@ const Meetings = () => {
                 </div>
                 <div>
                   <label className="block text-xs font-bold text-slate-500 mb-1">नोटीस दिनांक</label>
-                  <input type="date" value={noticeDate} onChange={e => setNoticeDate(e.target.value)} className="w-full p-2 border dark:border-slate-600 rounded dark:bg-slate-700 dark:text-white" />
+                  <input type="date" value={noticeDate} onChange={e => setNoticeDate(e.target.value)} className="w-full p-2 border dark:border-slate-600 rounded dark:bg-slate-700 dark:text-white [color-scheme:light] dark:[color-scheme:dark]" />
                 </div>
               </div>
 
@@ -1619,7 +1676,7 @@ const Meetings = () => {
                 </div>
                 <div>
                   <label className="block text-xs font-bold text-slate-500 mb-1">सभेचा दिनांक</label>
-                  <input type="date" value={noticeMeetingDate} onChange={e => setNoticeMeetingDate(e.target.value)} className="w-full p-2 border dark:border-slate-600 rounded dark:bg-slate-700 dark:text-white" />
+                  <input type="date" value={noticeMeetingDate} onChange={e => setNoticeMeetingDate(e.target.value)} className="w-full p-2 border dark:border-slate-600 rounded dark:bg-slate-700 dark:text-white [color-scheme:light] dark:[color-scheme:dark]" />
                 </div>
                 <div>
                   <label className="block text-xs font-bold text-slate-500 mb-1">दिवस / वार</label>
@@ -1741,7 +1798,7 @@ const Meetings = () => {
                 </div>
                 <div>
                   <label className="block text-xs font-bold text-slate-500 mb-1">नोटीस दिनांक</label>
-                  <input type="date" value={agmNoticeDate} onChange={e => setAgmNoticeDate(e.target.value)} className="w-full p-2 border dark:border-slate-600 rounded dark:bg-slate-700 dark:text-white text-xs" />
+                  <input type="date" value={agmNoticeDate} onChange={e => setAgmNoticeDate(e.target.value)} className="w-full p-2 border dark:border-slate-600 rounded dark:bg-slate-700 dark:text-white text-xs [color-scheme:light] dark:[color-scheme:dark]" />
                 </div>
               </div>
 
@@ -1752,7 +1809,7 @@ const Meetings = () => {
                 </div>
                 <div>
                   <label className="block text-xs font-bold text-slate-500 mb-1">सभेचा दिनांक</label>
-                  <input type="date" value={agmMeetingDate} onChange={e => setAgmMeetingDate(e.target.value)} className="w-full p-2 border dark:border-slate-600 rounded dark:bg-slate-700 dark:text-white text-xs" />
+                  <input type="date" value={agmMeetingDate} onChange={e => setAgmMeetingDate(e.target.value)} className="w-full p-2 border dark:border-slate-600 rounded dark:bg-slate-700 dark:text-white text-xs [color-scheme:light] dark:[color-scheme:dark]" />
                 </div>
               </div>
 
@@ -2113,7 +2170,7 @@ const Meetings = () => {
                       type="date"
                       value={inviteDate}
                       onChange={(e) => setInviteDate(e.target.value)}
-                      className="w-full p-2 border dark:border-slate-600 rounded bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-white text-sm"
+                      className="w-full p-2 border dark:border-slate-600 rounded bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-white text-sm [color-scheme:light] dark:[color-scheme:dark]"
                     />
                   </div>
                   <div>
@@ -3040,21 +3097,21 @@ const Meetings = () => {
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
                   <label className="block text-xs font-bold mb-1 text-slate-600 dark:text-slate-400">Chairman (अध्यक्ष)</label>
-                  <select value={chairmanId || ''} onChange={(e) => handleRoleUpdate('chairman', e.target.value)} className="w-full p-2 text-sm border dark:border-slate-600 rounded bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-white font-bold">
+                  <select value={chairmanId || ''} onChange={(e) => handleRoleUpdate('chairman', e.target.value)} className="w-full h-10 px-2 text-sm border dark:border-slate-600 rounded bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-white font-bold">
                     <option value="">-- Select --</option>
                     {currentDirectors.map(d => <option key={d.id} value={d.id}>{d.name}</option>)}
                   </select>
                 </div>
                 <div>
                   <label className="block text-xs font-bold mb-1 text-slate-600 dark:text-slate-400">Vice-Chair 1 (उपाध्यक्ष)</label>
-                  <select value={currentViceChairmanIds[0] || ''} onChange={(e) => handleRoleUpdate('viceChairman1', e.target.value)} className="w-full p-2 text-sm border dark:border-slate-600 rounded bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-white">
+                  <select value={currentViceChairmanIds[0] || ''} onChange={(e) => handleRoleUpdate('viceChairman1', e.target.value)} className="w-full h-10 px-2 text-sm border dark:border-slate-600 rounded bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-white">
                     <option value="">-- Select --</option>
                     {currentDirectors.map(d => <option key={d.id} value={d.id}>{d.name}</option>)}
                   </select>
                 </div>
                 <div>
                   <label className="block text-xs font-bold mb-1 text-slate-600 dark:text-slate-400">Vice-Chair 2 (उपाध्यक्ष)</label>
-                  <select value={currentViceChairmanIds[1] || ''} onChange={(e) => handleRoleUpdate('viceChairman2', e.target.value)} className="w-full p-2 text-sm border dark:border-slate-600 rounded bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-white">
+                  <select value={currentViceChairmanIds[1] || ''} onChange={(e) => handleRoleUpdate('viceChairman2', e.target.value)} className="w-full h-10 px-2 text-sm border dark:border-slate-600 rounded bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-white">
                     <option value="">-- Select --</option>
                     {currentDirectors.map(d => <option key={d.id} value={d.id}>{d.name}</option>)}
                   </select>
@@ -3063,10 +3120,10 @@ const Meetings = () => {
             </div>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 h-[550px]">
-            <div className="bg-white dark:bg-slate-800 rounded-xl shadow-sm border dark:border-slate-700 flex flex-col overflow-hidden">
-              <div className="p-4 border-b dark:border-slate-700 bg-slate-50 dark:bg-slate-700/50">
-                <h4 className="font-bold text-slate-700 dark:text-slate-300 mb-2">Select From Members</h4>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 md:h-[550px]">
+            <div className="bg-white dark:bg-slate-800 rounded-xl shadow-sm border dark:border-slate-700 flex flex-col overflow-hidden max-h-[340px] md:max-h-none">
+              <div className="p-3.5 sm:p-4 border-b dark:border-slate-700 bg-slate-50 dark:bg-slate-700/50">
+                <h4 className="font-bold text-slate-700 dark:text-slate-300 mb-2 text-sm sm:text-base">Select From Members</h4>
                 <div className="relative">
                   <Search size={16} className="absolute left-3 top-2.5 text-slate-400" />
                   <input type="text" placeholder="Search by name..." value={boardSearch} onChange={e => setBoardSearch(e.target.value)} className="w-full pl-9 p-2 rounded border dark:border-slate-600 bg-white dark:bg-slate-800 text-sm text-slate-900 dark:text-white" />
@@ -3075,19 +3132,19 @@ const Meetings = () => {
               <div className="overflow-y-auto flex-1 p-2 space-y-1">
                 {members.filter(m => !boardMemberIds.has(m.id) && (m.name.toLowerCase().includes(boardSearch.toLowerCase()) || (m.nameEn && m.nameEn.toLowerCase().includes(boardSearch.toLowerCase())) || m.memberNo.includes(boardSearch))).slice(0, 50).map(m => (
                   <div key={m.id} className="flex justify-between items-center p-2 hover:bg-slate-50 dark:hover:bg-slate-700 rounded transition border border-transparent hover:border-slate-200">
-                    <div><p className="text-sm font-bold text-slate-700 dark:text-slate-200">{m.name}</p><p className="text-xs text-slate-500">#{m.memberNo} | {m.village}</p></div>
-                    <button onClick={() => toggleDirectorStatus(m.id)} className="p-1.5 bg-green-100 dark:bg-green-900/30 text-green-700 dark:text-green-400 rounded hover:bg-green-200 transition"><UserPlus size={18} /></button>
+                    <div className="min-w-0 pr-2"><p className="text-sm font-bold text-slate-700 dark:text-slate-200 break-words">{m.name}</p><p className="text-xs text-slate-500">#{m.memberNo} | {m.village}</p></div>
+                    <button onClick={() => toggleDirectorStatus(m.id)} className="p-1.5 bg-green-100 dark:bg-green-900/30 text-green-700 dark:text-green-400 rounded hover:bg-green-200 transition shrink-0"><UserPlus size={18} /></button>
                   </div>
                 ))}
               </div>
             </div>
-            <div className="bg-white dark:bg-slate-800 rounded-xl shadow-sm border dark:border-slate-700 flex flex-col overflow-hidden">
-              <div className="p-4 border-b dark:border-slate-700 bg-amber-50 dark:bg-amber-900/20"><h4 className="font-bold text-amber-800 dark:text-amber-400">Current Board Members ({currentDirectors.length})</h4></div>
+            <div className="bg-white dark:bg-slate-800 rounded-xl shadow-sm border dark:border-slate-700 flex flex-col overflow-hidden max-h-[340px] md:max-h-none">
+              <div className="p-3.5 sm:p-4 border-b dark:border-slate-700 bg-amber-50 dark:bg-amber-900/20"><h4 className="font-bold text-amber-800 dark:text-amber-400 text-sm sm:text-base">Current Board Members ({currentDirectors.length})</h4></div>
               <div className="overflow-y-auto flex-1 p-2 space-y-1">
                 {currentDirectors.length === 0 ? <p className="text-center text-slate-400 text-sm py-8">No directors selected yet.</p> : currentDirectors.map(m => (
                   <div key={m.id} className={`flex justify-between items-center p-2 rounded border dark:border-slate-700 ${m.id === chairmanId ? 'bg-amber-100 border-amber-300 dark:bg-amber-900/40' : 'bg-slate-50 dark:bg-slate-700/30'}`}>
-                    <div><p className="text-sm font-bold text-slate-700 dark:text-slate-200 flex items-center gap-1">{m.name}{m.id === chairmanId && <Crown size={14} className="text-amber-600" />}{currentViceChairmanIds.includes(m.id) && <Award size={14} className="text-blue-600" />}</p><p className="text-xs text-slate-500">#{m.memberNo} | {m.village}</p></div>
-                    <button onClick={() => toggleDirectorStatus(m.id)} className="p-1.5 bg-red-100 dark:bg-red-900/30 text-red-700 dark:text-red-400 rounded hover:bg-red-200 transition"><UserMinus size={18} /></button>
+                    <div className="min-w-0 pr-2"><p className="text-sm font-bold text-slate-700 dark:text-slate-200 flex items-center gap-1 flex-wrap">{m.name}{m.id === chairmanId && <Crown size={14} className="text-amber-600 shrink-0" />}{currentViceChairmanIds.includes(m.id) && <Award size={14} className="text-blue-600 shrink-0" />}</p><p className="text-xs text-slate-500">#{m.memberNo} | {m.village}</p></div>
+                    <button onClick={() => toggleDirectorStatus(m.id)} className="p-1.5 bg-red-100 dark:bg-red-900/30 text-red-700 dark:text-red-400 rounded hover:bg-red-200 transition shrink-0"><UserMinus size={18} /></button>
                   </div>
                 ))}
               </div>
@@ -3098,128 +3155,183 @@ const Meetings = () => {
 
       {activeTab === 'allowance' && (
         <div className="animate-fade-in">
-          <div className="bg-white dark:bg-slate-800 p-4 rounded-xl shadow-sm border dark:border-slate-700 mb-2">
-            <div className="flex justify-between items-center mb-2">
-              <h3 className="font-bold text-lg text-slate-800 dark:text-white flex items-center gap-2"><Banknote className="text-green-600" /> बैठक भत्ता (Meeting Allowance)</h3>
+          <div className="bg-white dark:bg-slate-800 p-3.5 sm:p-4 rounded-xl shadow-sm border dark:border-slate-700 mb-3">
+            <div className="flex flex-wrap justify-between items-center gap-2 mb-3">
+              <h3 className="font-bold text-base sm:text-lg text-slate-800 dark:text-white flex items-center gap-2"><Banknote className="text-green-600 shrink-0" /> बैठक भत्ता (Meeting Allowance)</h3>
               <div className="flex gap-2">
                 {isEditingRates ? (
-                  <button onClick={handleSaveDefaultRates} className="flex items-center gap-2 bg-green-600 text-white px-4 py-2 rounded-lg hover:bg-green-700 transition font-bold text-sm shadow-md"><Check size={16} /> Save Rates</button>
+                  <button onClick={handleSaveDefaultRates} className="flex items-center gap-1.5 bg-green-600 text-white px-3 py-1.5 rounded-lg hover:bg-green-700 transition font-bold text-xs sm:text-sm shadow-md"><Check size={15} /> Save Rates</button>
                 ) : (
-                  <button onClick={() => setIsEditingRates(true)} className="flex items-center gap-2 bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200 px-4 py-2 rounded-lg hover:bg-slate-200 transition font-bold text-sm border"><Settings2 size={16} /> Edit Rates</button>
+                  <button onClick={() => setIsEditingRates(true)} className="flex items-center gap-1.5 bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200 px-3 py-1.5 rounded-lg hover:bg-slate-200 transition font-bold text-xs sm:text-sm border dark:border-slate-600"><Settings2 size={15} /> Edit Rates</button>
                 )}
               </div>
             </div>
-            <div className="grid grid-cols-1 md:grid-cols-4 gap-4 items-end">
+            <div className="grid grid-cols-1 md:grid-cols-4 gap-3 sm:gap-4 items-end">
               <div className="md:col-span-1">
-                <label className="block text-sm font-medium mb-1 text-slate-700 dark:text-slate-300">Select Meeting</label>
-                <select value={allowanceMeetingId} onChange={e => setAllowanceMeetingId(e.target.value)} className="w-full p-2 border dark:border-slate-600 rounded bg-slate-50 dark:bg-slate-700 text-slate-900 dark:text-white">
+                <label className="block text-xs sm:text-sm font-medium mb-1 text-slate-700 dark:text-slate-300">Select Meeting</label>
+                <select value={allowanceMeetingId} onChange={e => setAllowanceMeetingId(e.target.value)} className="w-full p-2 border dark:border-slate-600 rounded bg-slate-50 dark:bg-slate-700 text-slate-900 dark:text-white text-sm">
                   <option value="">-- Select Meeting --</option>
-                  {meetings.map(m => (<option key={m.id} value={m.id}>{m.title} ({formatDateMarathi(m.date)})</option>))}
+                  {[...meetings].sort((a, b) => b.timestamp - a.timestamp).map(m => (<option key={m.id} value={m.id}>{m.title} ({formatDateMarathi(m.date)})</option>))}
                 </select>
               </div>
-              <div>
-                <label className="block text-xs font-bold mb-1 text-slate-600 dark:text-slate-400">Travel (प्रवास)</label>
-                <input type="number" disabled={!isEditingRates} value={rates.travel} onChange={e => setRates({ ...rates, travel: Number(e.target.value) })} className="w-full p-2 border rounded font-bold dark:bg-slate-900 dark:text-white" />
-              </div>
-              <div>
-                <label className="block text-xs font-bold mb-1 text-slate-600 dark:text-slate-400">Incidental (प्रासंगीक)</label>
-                <input type="number" disabled={!isEditingRates} value={rates.incidental} onChange={e => setRates({ ...rates, incidental: Number(e.target.value) })} className="w-full p-2 border rounded font-bold dark:bg-slate-900 dark:text-white" />
-              </div>
-              <div>
-                <label className="block text-xs font-bold mb-1 text-slate-600 dark:text-slate-400">Meeting Fee (फी)</label>
-                <input type="number" disabled={!isEditingRates} value={rates.fee} onChange={e => setRates({ ...rates, fee: Number(e.target.value) })} className="w-full p-2 border rounded font-bold dark:bg-slate-900 dark:text-white" />
+              <div className="grid grid-cols-3 gap-2 md:col-span-3 items-end">
+                <div className="flex flex-col justify-end">
+                  <label className="block text-[11px] sm:text-xs font-bold mb-1 text-slate-600 dark:text-slate-400">Travel (प्रवास)</label>
+                  <input type="number" min="0" disabled={!isEditingRates} value={rates.travel} onChange={e => setRates({ ...rates, travel: Number(e.target.value) })} className="w-full p-2 border dark:border-slate-600 rounded font-bold text-sm dark:bg-slate-900 dark:text-white" />
+                </div>
+                <div className="flex flex-col justify-end">
+                  <label className="block text-[11px] sm:text-xs font-bold mb-1 text-slate-600 dark:text-slate-400">Incidental (प्रासंगीक)</label>
+                  <input type="number" min="0" disabled={!isEditingRates} value={rates.incidental} onChange={e => setRates({ ...rates, incidental: Number(e.target.value) })} className="w-full p-2 border dark:border-slate-600 rounded font-bold text-sm dark:bg-slate-900 dark:text-white" />
+                </div>
+                <div className="flex flex-col justify-end">
+                  <label className="block text-[11px] sm:text-xs font-bold mb-1 text-slate-600 dark:text-slate-400">Meeting Fee (फी)</label>
+                  <input type="number" min="0" disabled={!isEditingRates} value={rates.fee} onChange={e => setRates({ ...rates, fee: Number(e.target.value) })} className="w-full p-2 border dark:border-slate-600 rounded font-bold text-sm dark:bg-slate-900 dark:text-white" />
+                </div>
               </div>
             </div>
             {allowanceMeetingId && (
-              <div className="mt-6 flex justify-end gap-2 pt-4 border-t dark:border-slate-700">
-                <button onClick={handlePrintAllowance} className="flex items-center gap-2 bg-blue-600 text-white px-4 py-2 rounded hover:bg-blue-700 transition font-bold text-sm"><Printer size={16} /> Print Voucher</button>
+              <div className="mt-4 flex justify-end gap-2 pt-3 border-t dark:border-slate-700">
+                <button onClick={handlePrintAllowance} className="w-full sm:w-auto flex items-center justify-center gap-2 bg-blue-600 text-white px-4 py-2 rounded-lg hover:bg-blue-700 transition font-bold text-sm"><Printer size={16} /> Print Voucher (A4 PDF)</button>
               </div>
             )}
           </div>
           {allowanceMeetingId ? (
-            <div className="bg-white dark:bg-slate-800 rounded-xl shadow-sm border dark:border-slate-700 overflow-x-auto">
-              <div ref={allowanceRef} className="bg-white dark:bg-slate-800 p-8 min-w-[900px] text-black dark:text-white">
-                <div className="text-center mb-2 border-b pb-4">
-                  <h2 className="text-xl font-bold mb-1">{SOCIETY_FULL_NAME}</h2>
-                  <h3 className="text-lg font-bold underline">Meeting Allowance Voucher (बैठक भत्ता बिल)</h3>
-                  <p className="text-sm text-slate-500 mt-2">Meeting: {meetings.find(m => m.id === allowanceMeetingId)?.title} | Date: {formatDateMarathi(meetings.find(m => m.id === allowanceMeetingId)?.date || '')}</p>
+            <>
+              {/* Mobile Allowance Cards (< md) */}
+              <div className="md:hidden bg-white dark:bg-slate-800 rounded-xl shadow-sm border dark:border-slate-700 overflow-hidden mb-3">
+                <div className="p-3 bg-slate-50 dark:bg-slate-900/60 border-b dark:border-slate-700 flex items-center justify-between text-xs">
+                  <span className="font-bold text-slate-700 dark:text-slate-200">{allowanceData.length} उपस्थित संचालक</span>
+                  <span className="font-black text-emerald-600 dark:text-emerald-400">एकूण: ₹{toMarathiNumber(allowanceTotal)}</span>
                 </div>
-                <table className="w-full text-center border-collapse text-sm">
-                  <thead>
-                    <tr className="bg-slate-100 dark:bg-slate-700">
-                      <th className="border p-2">अ. क्र.</th>
-                      <th className="border p-2 text-left">संचालकाचे नाव</th>
-                      <th className="border p-2">पद</th>
-                      <th className="border p-2">प्रवास भत्ता</th>
-                      <th className="border p-2">प्रासंगीक खर्च</th>
-                      <th className="border p-2">बैठक भत्ता</th>
-                      <th className="border p-2 font-bold">एकूण</th>
-                      <th className="border p-2 w-32">स्वाक्षरी</th>
-                    </tr>
-                  </thead>
-                  <tbody>
+                {allowanceData.length === 0 ? (
+                  <p className="p-6 text-center text-xs text-slate-400">या सभेसाठी उपस्थित संचालक नोंदलेले नाहीत.</p>
+                ) : (
+                  <div className="divide-y divide-slate-200 dark:divide-slate-700">
                     {allowanceData.map((row, idx) => (
-                      <tr key={idx}>
-                        <td className="border p-2">{toMarathiNumber(idx + 1)}</td>
-                        <td className="border p-2 text-left font-medium">{row.name}</td>
-                        <td className="border p-2">{row.designation}</td>
-                        <td className="border p-2">{toMarathiNumber(row.travel)}</td>
-                        <td className="border p-2">{toMarathiNumber(row.incidental)}</td>
-                        <td className="border p-2">{toMarathiNumber(row.fee)}</td>
-                        <td className="border p-2 font-bold">{toMarathiNumber(row.total)}</td>
+                      <div key={idx} className="p-3 space-y-1.5">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <p className="font-bold text-sm text-slate-800 dark:text-white break-words">
+                              {toMarathiNumber(idx + 1)}. {row.name}
+                            </p>
+                            <span className="inline-block text-[10px] font-bold px-2 py-0.5 rounded bg-amber-50 dark:bg-amber-900/30 text-amber-700 dark:text-amber-300 mt-0.5">
+                              {row.designation}
+                            </span>
+                          </div>
+                          <span className="font-black text-sm text-emerald-600 dark:text-emerald-400 shrink-0">
+                            ₹{toMarathiNumber(row.total)}
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-3 gap-1.5 text-[11px] bg-slate-50 dark:bg-slate-900/50 p-2 rounded-lg text-slate-600 dark:text-slate-300">
+                          <div>प्रवास: <strong className="text-slate-800 dark:text-white">₹{toMarathiNumber(row.travel)}</strong></div>
+                          <div>प्रासंगीक: <strong className="text-slate-800 dark:text-white">₹{toMarathiNumber(row.incidental)}</strong></div>
+                          <div>फी: <strong className="text-slate-800 dark:text-white">₹{toMarathiNumber(row.fee)}</strong></div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Printable / Desktop Voucher Sheet (stays mounted off-screen on <md so html2canvas captures clean A4) */}
+              <div className="fixed -left-[9999px] top-0 w-[900px] md:static md:w-auto bg-white dark:bg-slate-800 rounded-xl shadow-sm border dark:border-slate-700 overflow-x-auto">
+                <div ref={allowanceRef} className="bg-white dark:bg-slate-800 p-8 min-w-[900px] text-black dark:text-white">
+                  <div className="text-center mb-2 border-b pb-4">
+                    <h2 className="text-xl font-bold mb-1">{SOCIETY_FULL_NAME}</h2>
+                    <h3 className="text-lg font-bold underline">Meeting Allowance Voucher (बैठक भत्ता बिल)</h3>
+                    <p className="text-sm text-slate-500 mt-2">Meeting: {meetings.find(m => m.id === allowanceMeetingId)?.title} | Date: {formatDateMarathi(meetings.find(m => m.id === allowanceMeetingId)?.date || '')} | Venue: {meetings.find(m => m.id === allowanceMeetingId)?.venue || 'संस्थेच्या कार्यालयात'}</p>
+                  </div>
+                  <table className="w-full text-center border-collapse text-sm">
+                    <thead>
+                      <tr className="bg-slate-100 dark:bg-slate-700">
+                        <th className="border p-2">अ. क्र.</th>
+                        <th className="border p-2 text-left">संचालकाचे नाव</th>
+                        <th className="border p-2">पद</th>
+                        <th className="border p-2">प्रवास भत्ता</th>
+                        <th className="border p-2">प्रासंगीक खर्च</th>
+                        <th className="border p-2">बैठक भत्ता</th>
+                        <th className="border p-2 font-bold">एकूण</th>
+                        <th className="border p-2 w-32">स्वाक्षरी</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {allowanceData.map((row, idx) => (
+                        <tr key={idx}>
+                          <td className="border p-2">{toMarathiNumber(idx + 1)}</td>
+                          <td className="border p-2 text-left font-medium">{row.name}</td>
+                          <td className="border p-2">{row.designation}</td>
+                          <td className="border p-2">{toMarathiNumber(row.travel)}</td>
+                          <td className="border p-2">{toMarathiNumber(row.incidental)}</td>
+                          <td className="border p-2">{toMarathiNumber(row.fee)}</td>
+                          <td className="border p-2 font-bold">{toMarathiNumber(row.total)}</td>
+                          <td className="border p-2"></td>
+                        </tr>
+                      ))}
+                      <tr className="font-bold bg-slate-50 dark:bg-slate-900">
+                        <td className="border p-2" colSpan={6}>एकूण (Total)</td>
+                        <td className="border p-2">{toMarathiNumber(allowanceTotal)}</td>
                         <td className="border p-2"></td>
                       </tr>
-                    ))}
-                    <tr className="font-bold bg-slate-50 dark:bg-slate-900">
-                      <td className="border p-2" colSpan={6}>एकूण (Total)</td>
-                      <td className="border p-2">{toMarathiNumber(allowanceTotal)}</td>
-                      <td className="border p-2"></td>
-                    </tr>
-                  </tbody>
-                </table>
-                <div className="mt-16 flex justify-between px-8 text-center font-bold">
-                  <div className="w-[45%]">
-                    <p>सचिव</p>
-                    <p className="mt-8">___________</p>
-                    <p className="text-[10px] mt-1 text-slate-500">{SOCIETY_FULL_NAME}</p>
-                  </div>
-                  <div className="w-[45%]">
-                    <p>अध्यक्ष</p>
-                    <p className="mt-8">___________</p>
-                    <p className="text-[10px] mt-1 text-slate-500">{SOCIETY_FULL_NAME}</p>
+                    </tbody>
+                  </table>
+                  <div className="mt-16 flex justify-between px-8 text-center font-bold">
+                    <div className="w-[45%]">
+                      <p>सचिव</p>
+                      <p className="mt-8">___________</p>
+                      <p className="text-[10px] mt-1 text-slate-500">{SOCIETY_FULL_NAME}</p>
+                    </div>
+                    <div className="w-[45%]">
+                      <p>अध्यक्ष</p>
+                      <p className="mt-8">___________</p>
+                      <p className="text-[10px] mt-1 text-slate-500">{SOCIETY_FULL_NAME}</p>
+                    </div>
                   </div>
                 </div>
               </div>
-            </div>
+            </>
           ) : (<div className="text-center py-12 text-slate-500 bg-slate-50 dark:bg-slate-800/50 rounded-xl border-dashed border-2">कृपया सभेची निवड करा.</div>)}
         </div>
       )}
 
       {activeTab === 'records' && (
         <div className="animate-fade-in">
-          <div className="flex justify-end mb-2">
-            <button onClick={() => { setEditingMeetingId(null); setTitle(''); setDate(format(new Date(), 'yyyy-MM-dd')); setVenue(''); setType('Monthly'); setAttendeesCount(0); setSelectedAttendees(new Set()); setResolutions(''); setShowModal(true); }} className="bg-blue-600 text-white px-4 py-2 rounded-lg flex items-center gap-2 hover:bg-blue-700 transition shadow-sm font-bold text-sm"><Plus size={18} /> Record New Meeting</button>
+          <div className="flex justify-end mb-3">
+            <button onClick={() => { setEditingMeetingId(null); setTitle(''); setDate(format(new Date(), 'yyyy-MM-dd')); setVenue('संस्थेच्या कार्यालयात'); setType('Monthly'); setAttendeesCount(0); setSelectedAttendees(new Set()); setResolutions(''); setShowModal(true); }} className="w-full sm:w-auto bg-blue-600 text-white px-4 py-2.5 rounded-lg flex items-center justify-center gap-2 hover:bg-blue-700 transition shadow-sm font-bold text-sm"><Plus size={18} /> Record New Meeting</button>
           </div>
           {meetings.length === 0 ? (
             <div className="text-center py-12 bg-white dark:bg-slate-800 rounded-xl border dark:border-slate-700"><Handshake size={48} className="mx-auto text-slate-300 mb-2" /><p className="text-slate-500 dark:text-slate-400">No meeting records found.</p></div>
           ) : (
             <div className="grid grid-cols-1 gap-3">
-              {meetings.sort((a, b) => b.timestamp - a.timestamp).map(meeting => (
+              {[...meetings].sort((a, b) => b.timestamp - a.timestamp).map(meeting => (
                 <div key={meeting.id} className="bg-white dark:bg-slate-800 rounded-xl shadow-sm border dark:border-slate-700 overflow-hidden group">
-                  <div className="p-4 border-b dark:border-slate-700 bg-slate-50 dark:bg-slate-700/50 flex justify-between items-center">
-                    <div><h3 className="font-bold text-lg text-slate-800 dark:text-white">{meeting.title}</h3><p className="text-sm text-slate-500 dark:text-slate-400 flex items-center gap-2"><Calendar size={14} /> {formatDateMarathi(meeting.date)}<span className="px-2 py-0.5 rounded-full bg-blue-100 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300 text-xs font-bold">{meeting.type}</span></p></div>
-                    <div className="flex gap-2"><button onClick={() => { setEditingMeetingId(meeting.id); setTitle(meeting.title); setDate(meeting.date); setVenue(meeting.venue || ''); setType(meeting.type); setAttendeesCount(meeting.attendeesCount); setResolutions(meeting.resolutions); setSelectedAttendees(new Set(meeting.attendees || [])); setShowModal(true); }} className="p-2 text-slate-500 hover:text-blue-600 rounded transition"><Edit size={18} /></button><button onClick={() => initiateDeleteMeeting(meeting.id)} className="p-2 text-slate-500 hover:text-red-600 rounded transition"><Trash2 size={18} /></button></div>
+                  <div className="p-3.5 sm:p-4 border-b dark:border-slate-700 bg-slate-50 dark:bg-slate-700/50 flex justify-between items-start gap-2">
+                    <div className="min-w-0 flex-1">
+                      <h3 className="font-bold text-base sm:text-lg text-slate-800 dark:text-white break-words">{meeting.title}</h3>
+                      <div className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 flex flex-wrap items-center gap-2 mt-1">
+                        <span className="inline-flex items-center gap-1"><Calendar size={13} /> {formatDateMarathi(meeting.date)}</span>
+                        <span className="px-2 py-0.5 rounded-full bg-blue-100 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300 text-[11px] font-bold">{meeting.type}</span>
+                        {meeting.venue && (
+                          <span className="inline-flex items-center gap-1 text-xs"><MapPin size={12} /> {meeting.venue}</span>
+                        )}
+                        <span className="inline-flex items-center gap-1 text-xs"><Users size={12} /> {toMarathiNumber(meeting.attendees?.length || meeting.attendeesCount || 0)} उपस्थित</span>
+                      </div>
+                    </div>
+                    <div className="flex gap-1 shrink-0">
+                      <button onClick={() => { setEditingMeetingId(meeting.id); setTitle(meeting.title); setDate(meeting.date); setVenue(meeting.venue || ''); setType(meeting.type); setAttendeesCount(meeting.attendeesCount); setResolutions(meeting.resolutions); setSelectedAttendees(new Set(meeting.attendees || [])); setShowModal(true); }} className="p-2 text-blue-600 hover:bg-blue-50 dark:hover:bg-slate-600 rounded-lg transition" title="Edit"><Edit size={17} /></button>
+                      <button onClick={() => initiateDeleteMeeting(meeting)} className="p-2 text-red-500 hover:bg-red-50 dark:hover:bg-slate-600 rounded-lg transition" title="Delete"><Trash2 size={17} /></button>
+                    </div>
                   </div>
-                  <div className="p-4"><div className="bg-slate-50 dark:bg-slate-900 p-4 rounded-lg border dark:border-slate-700"><p className="text-xs font-bold text-slate-500 dark:text-slate-400 uppercase mb-2">ठराव (Resolutions)</p><p className="text-slate-800 dark:text-white whitespace-pre-wrap text-sm">{meeting.resolutions}</p></div>
-                    <div className="flex justify-end gap-2 mt-4 print:hidden">
+                  <div className="p-3.5 sm:p-4">
+                    <div className="bg-slate-50 dark:bg-slate-900 p-3 sm:p-4 rounded-lg border dark:border-slate-700">
+                      <p className="text-xs font-bold text-slate-500 dark:text-slate-400 uppercase mb-1.5">ठराव (Resolutions)</p>
+                      <p className="text-slate-800 dark:text-white whitespace-pre-wrap text-sm break-words leading-relaxed">{meeting.resolutions}</p>
+                    </div>
+                    <div className="flex justify-end gap-2 mt-3 print:hidden">
                       <button
-                        onClick={(e) => {
-                          e.preventDefault();
-                          window.print();
-                        }}
-                        className="flex items-center gap-2 px-4 py-2 bg-blue-100 dark:bg-blue-900/30 text-blue-700 dark:text-blue-400 rounded-lg hover:bg-blue-200 dark:hover:bg-blue-900/50 transition font-bold text-sm"
+                        onClick={() => handlePrintMeetingRecord(meeting)}
+                        className="flex items-center gap-2 px-4 py-2 bg-blue-100 dark:bg-blue-900/30 text-blue-700 dark:text-blue-400 rounded-lg hover:bg-blue-200 dark:hover:bg-blue-900/50 transition font-bold text-xs sm:text-sm"
                       >
-                        <Printer size={16} /> Print
+                        <Printer size={15} /> Print Resolution
                       </button>
                     </div>
                   </div>
@@ -3231,16 +3343,60 @@ const Meetings = () => {
       )}
 
       {showModal && (
-        <div className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4 backdrop-blur-sm">
-          <div className="bg-white dark:bg-slate-800 rounded-xl shadow-2xl w-full max-w-lg border dark:border-slate-700 flex flex-col max-h-[90vh]">
-            <div className="p-4 border-b dark:border-slate-700 flex justify-between items-center"><h3 className="text-xl font-bold text-slate-800 dark:text-white">{editingMeetingId ? 'Edit Meeting' : 'Record Meeting'}</h3><button onClick={() => setShowModal(false)} className="text-slate-500 hover:text-slate-800 dark:hover:text-white"><X size={24} /></button></div>
-            <div className="p-6 overflow-y-auto"><form onSubmit={handleSubmitMeeting} className="space-y-4"><div><label className="block text-sm font-medium mb-1 text-slate-700 dark:text-slate-300">Meeting Title</label><input type="text" required value={title} onChange={e => setTitle(e.target.value)} className="w-full p-2 border dark:border-slate-600 rounded bg-white dark:bg-slate-700 text-slate-900 dark:text-white" /></div><div className="grid grid-cols-2 gap-4"><div><label className="block text-sm font-medium mb-1 text-slate-700 dark:text-slate-300">Date</label><input type="date" required value={date} onChange={e => setDate(e.target.value)} className="w-full p-2 border dark:border-slate-600 rounded bg-white dark:bg-slate-700 text-slate-900 dark:text-white" /></div><div><label className="block text-sm font-medium mb-1 text-slate-700 dark:text-slate-300">Type</label><select value={type} onChange={e => setType(e.target.value as any)} className="w-full p-2 border dark:border-slate-600 rounded bg-white dark:bg-slate-700 text-slate-900 dark:text-white"><option value="Monthly">Monthly</option><option value="AGM">AGM</option><option value="Emergency">Emergency</option><option value="Committee">Committee</option></select></div></div>
-              <div><label className="block text-sm font-medium mb-2 text-slate-700 dark:text-slate-300">उपस्थित संचालक (Select Attendees)</label><div className="max-h-40 overflow-y-auto border rounded p-2 bg-slate-50 dark:bg-slate-900">{currentDirectors.map(d => (<div key={d.id} className="flex items-center gap-2 p-1 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer" onClick={() => { const n = new Set(selectedAttendees); n.has(d.name) ? n.delete(d.name) : n.add(d.name); setSelectedAttendees(n); }}>{selectedAttendees.has(d.name) ? <CheckSquare size={16} className="text-blue-600" /> : <Square size={16} />}<span className="text-sm">{d.name}</span></div>))}</div></div>
-              <div><label className="block text-sm font-medium mb-1 text-slate-700 dark:text-slate-300">Resolutions (इतिवृत्त)</label><textarea required rows={5} value={resolutions} onChange={e => setResolutions(e.target.value)} className="w-full p-2 border dark:border-slate-600 rounded bg-white dark:bg-slate-700 text-slate-900 dark:text-white" /></div><button type="submit" className="w-full bg-blue-600 text-white py-3 rounded-lg font-bold hover:bg-blue-700 transition flex items-center justify-center gap-2"><Save size={20} /> Save Record</button></form></div></div></div>
-      )}
-
-      {showDeleteModal && (
-        <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-[60] backdrop-blur-sm p-4"><div className="bg-white dark:bg-slate-800 rounded-xl p-3 w-full max-w-sm shadow-2xl border border-red-100 dark:border-red-900 animate-fade-in-up"><div className="text-center mb-2"><div className="w-16 h-16 bg-red-100 dark:bg-red-900/30 rounded-full flex items-center justify-center mx-auto mb-2 text-red-600"><ShieldCheck size={32} /></div><h3 className="text-xl font-bold text-slate-800 dark:text-white">Security Check</h3><p className="text-slate-500 dark:text-slate-400 mt-2 text-sm">Enter Security PIN to delete this record.</p></div><div className="space-y-4"><input type="password" autoFocus className="w-full p-3 text-center text-2xl tracking-widest border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-700 text-slate-900 dark:text-white focus:ring-2 focus:ring-red-500 outline-none" placeholder="PIN" maxLength={4} value={deletePin} onChange={e => setDeletePin(e.target.value)} />{deleteError && <p className="text-red-500 text-center text-sm font-medium">{deleteError}</p>}<div className="flex gap-3"><button onClick={() => setShowDeleteModal(false)} className="flex-1 py-2 border dark:border-slate-600 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700">Cancel</button><button onClick={confirmDeleteMeeting} className="flex-1 py-2 bg-red-600 text-white rounded-lg hover:bg-red-700 font-bold">Delete</button></div></div></div></div>
+        <div className="fixed inset-0 bg-black/60 z-[200] flex items-center justify-center p-3 sm:p-4 backdrop-blur-sm">
+          <form onSubmit={handleSubmitMeeting} className="bg-white dark:bg-slate-800 rounded-2xl shadow-2xl w-full max-w-lg border dark:border-slate-700 flex flex-col max-h-[90vh] overflow-hidden">
+            <div className="shrink-0 p-3.5 sm:p-4 border-b dark:border-slate-700 bg-slate-50 dark:bg-slate-900/70 flex justify-between items-center">
+              <h3 className="text-lg sm:text-xl font-bold text-slate-800 dark:text-white">{editingMeetingId ? 'Edit Meeting (सभा संपादन)' : 'Record Meeting (नवीन सभा नोंद)'}</h3>
+              <button type="button" onClick={() => setShowModal(false)} className="p-1.5 rounded-lg text-slate-500 hover:text-slate-800 dark:hover:text-white hover:bg-slate-200 dark:hover:bg-slate-700 transition"><X size={22} /></button>
+            </div>
+            <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4">
+              <div>
+                <label className="block text-xs sm:text-sm font-medium mb-1 text-slate-700 dark:text-slate-300">Meeting Title * (सभेचे शीर्षक)</label>
+                <input type="text" required value={title} onChange={e => setTitle(e.target.value)} placeholder="उदा. मासिक संचालक मंडळ सभा" className="w-full p-2 border dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-900 dark:text-white text-sm" />
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs sm:text-sm font-medium mb-1 text-slate-700 dark:text-slate-300">Date (दिनांक)</label>
+                  <input type="date" required value={date} onChange={e => setDate(e.target.value)} className="w-full p-2 border dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-900 dark:text-white text-sm [color-scheme:light] dark:[color-scheme:dark]" />
+                </div>
+                <div>
+                  <label className="block text-xs sm:text-sm font-medium mb-1 text-slate-700 dark:text-slate-300">Type (प्रकार)</label>
+                  <select value={type} onChange={e => setType(e.target.value as any)} className="w-full p-2 border dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-900 dark:text-white text-sm">
+                    <option value="Monthly">Monthly (मासिक)</option>
+                    <option value="AGM">AGM (वार्षिक आमसभा)</option>
+                    <option value="Emergency">Emergency (तातडीची)</option>
+                    <option value="Committee">Committee (समिती)</option>
+                  </select>
+                </div>
+              </div>
+              <div>
+                <label className="block text-xs sm:text-sm font-medium mb-1 text-slate-700 dark:text-slate-300">Venue (सभेचे स्थळ)</label>
+                <input type="text" value={venue} onChange={e => setVenue(e.target.value)} placeholder="उदा. संस्थेच्या कार्यालयात" className="w-full p-2 border dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-900 dark:text-white text-sm" />
+              </div>
+              <div>
+                <label className="block text-xs sm:text-sm font-medium mb-1.5 text-slate-700 dark:text-slate-300">उपस्थित संचालक (Select Attendees - {selectedAttendees.size})</label>
+                <div className="max-h-40 overflow-y-auto border dark:border-slate-600 rounded-lg p-2 bg-slate-50 dark:bg-slate-900 space-y-0.5">
+                  {currentDirectors.length === 0 ? (
+                    <p className="text-xs text-slate-400 p-2 text-center">Directors टॅबमध्ये संचालक निवडा.</p>
+                  ) : currentDirectors.map(d => (
+                    <div key={d.id} className="flex items-center gap-2 p-1.5 hover:bg-slate-100 dark:hover:bg-slate-800 rounded cursor-pointer" onClick={() => { const n = new Set(selectedAttendees); n.has(d.name) ? n.delete(d.name) : n.add(d.name); setSelectedAttendees(n); }}>
+                      {selectedAttendees.has(d.name) ? <CheckSquare size={16} className="text-blue-600 shrink-0" /> : <Square size={16} className="shrink-0" />}
+                      <span className="text-sm text-slate-800 dark:text-slate-200">{d.name} <span className="text-xs text-slate-400">({getDisplayDesignation(d)})</span></span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+              <div>
+                <label className="block text-xs sm:text-sm font-medium mb-1 text-slate-700 dark:text-slate-300">Resolutions * (इतिवृत्त / ठराव)</label>
+                <textarea required rows={5} value={resolutions} onChange={e => setResolutions(e.target.value)} placeholder="सभेचे ठराव येथे लिहा..." className="w-full p-2 border dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-900 dark:text-white text-sm" />
+              </div>
+            </div>
+            <div className="shrink-0 p-3.5 sm:p-4 border-t dark:border-slate-700 bg-slate-50 dark:bg-slate-900/70 flex gap-3">
+              <button type="button" onClick={() => setShowModal(false)} className="flex-1 py-2.5 border dark:border-slate-600 rounded-xl text-slate-700 dark:text-slate-300 font-semibold text-sm hover:bg-slate-100 dark:hover:bg-slate-700 transition">रद्द करा</button>
+              <button type="submit" className="flex-1 bg-blue-600 text-white py-2.5 rounded-xl font-bold hover:bg-blue-700 transition flex items-center justify-center gap-2 text-sm shadow-sm"><Save size={18} /> Save Record</button>
+            </div>
+          </form>
+        </div>
       )}
     </div>
 
@@ -3250,6 +3406,41 @@ const Meetings = () => {
         style={{ fontFamily: "'DVOT SurekhMR', serif" }}
         dangerouslySetInnerHTML={{ __html: renderOfficialLetterHtml() }}
       />
+    )}
+
+    {activeTab === 'records' && printingMeeting && (
+      <div className="hidden print:block bg-white text-black p-[16mm] min-h-[297mm]" style={{ fontFamily: "'Nirmala UI', 'Noto Sans Devanagari', Arial, sans-serif" }}>
+        <div className="text-center border-b-2 border-black pb-3 mb-4">
+          <h1 className="text-lg font-bold">{SOCIETY_FULL_NAME}</h1>
+          <p className="text-xs mt-0.5">{DEFAULT_LETTER_SUBTITLE_LEFT}</p>
+          <h2 className="text-base font-bold underline mt-2">सभेचे इतिवृत्त व ठराव (Meeting Resolution)</h2>
+        </div>
+        <div className="flex flex-wrap justify-between gap-2 text-sm font-semibold border-b border-slate-300 pb-2 mb-4">
+          <span>सभा: {printingMeeting.title} ({printingMeeting.type})</span>
+          <span>दिनांक: {formatDateMarathi(printingMeeting.date)}</span>
+          <span>स्थळ: {printingMeeting.venue || 'संस्थेच्या कार्यालयात'}</span>
+        </div>
+        {printingMeeting.attendees && printingMeeting.attendees.length > 0 && (
+          <div className="mb-4 text-xs border border-slate-300 p-2.5 rounded">
+            <p className="font-bold mb-1">उपस्थित संचालक ({toMarathiNumber(printingMeeting.attendees.length)}):</p>
+            <p>{printingMeeting.attendees.join(', ')}</p>
+          </div>
+        )}
+        <div className="text-sm leading-relaxed whitespace-pre-wrap border border-slate-400 p-4 rounded min-h-[120mm]">
+          <p className="font-bold underline mb-2">ठराव:</p>
+          {printingMeeting.resolutions}
+        </div>
+        <div className="mt-16 flex justify-between px-8 text-center text-sm font-bold">
+          <div>
+            <p>_____________________</p>
+            <p className="mt-1">सचिव</p>
+          </div>
+          <div>
+            <p>_____________________</p>
+            <p className="mt-1">अध्यक्ष</p>
+          </div>
+        </div>
+      </div>
     )}
     </>
   );
