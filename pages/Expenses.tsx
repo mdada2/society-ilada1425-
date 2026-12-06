@@ -21,6 +21,8 @@ import {
     formatSalaryMonthLabel,
     formatAccountNumberForDisplay,
     cleanDesignationLabel,
+    getDesignationSortRank,
+    compareSalariesByDesignation,
     computeSalaryStatementTotals,
     buildSalaryStatementPeriodText,
     doesSalaryMatchYearFilter,
@@ -199,26 +201,26 @@ const Expenses = () => {
 
     // Filter salaries (supports Single Month, Yearly/FY, or All Months unified view)
     const filteredSalaries = useMemo(() => {
-        const chronological = periodScope === 'yearly' || salaryFilterEmployee !== 'All';
-        return staffSalaries
-            .filter(s => {
-                const matchesMonth =
-                    periodScope === 'all_months'
-                        ? true
-                        : periodScope === 'yearly'
-                        ? doesSalaryMatchYearFilter(s.month, salaryFilterYear)
-                        : s.month === salaryFilterMonth;
-                const matchesStatus = salaryFilterStatus === 'All' || s.paymentStatus === salaryFilterStatus;
-                const matchesEmployee =
-                    salaryFilterEmployee === 'All' || s.employeeName.trim() === salaryFilterEmployee;
-                const matchesType = salaryFilterType === 'All' || s.employeeType === salaryFilterType;
-                return matchesMonth && matchesStatus && matchesEmployee && matchesType;
-            })
-            .sort((a, b) =>
-                chronological
-                    ? a.month.localeCompare(b.month) || a.timestamp - b.timestamp
-                    : b.month.localeCompare(a.month) || a.timestamp - b.timestamp
+        const list = staffSalaries.filter(s => {
+            const matchesMonth =
+                periodScope === 'all_months'
+                    ? true
+                    : periodScope === 'yearly'
+                    ? doesSalaryMatchYearFilter(s.month, salaryFilterYear)
+                    : s.month === salaryFilterMonth;
+            const matchesStatus = salaryFilterStatus === 'All' || s.paymentStatus === salaryFilterStatus;
+            const matchesEmployee =
+                salaryFilterEmployee === 'All' || s.employeeName.trim() === salaryFilterEmployee;
+            const matchesType = salaryFilterType === 'All' || s.employeeType === salaryFilterType;
+            return matchesMonth && matchesStatus && matchesEmployee && matchesType;
+        });
+
+        if (salaryFilterEmployee === 'All') {
+            return [...list].sort((a, b) =>
+                compareSalariesByDesignation(a, b, periodScope === 'all_months' ? 'desc' : 'asc')
             );
+        }
+        return [...list].sort((a, b) => a.month.localeCompare(b.month) || a.timestamp - b.timestamp);
     }, [
         staffSalaries,
         periodScope,
@@ -251,20 +253,32 @@ const Expenses = () => {
                 });
             }
         });
-        return Array.from(map.values());
+        return Array.from(map.values()).sort(
+            (a, b) =>
+                getDesignationSortRank(a.designation) - getDesignationSortRank(b.designation) ||
+                a.employeeName.localeCompare(b.employeeName, ['mr', 'en'])
+        );
     }, [staffProfiles, staffSalaries]);
 
-    // Derive Employee filter options strictly from actual StaffSalary records so count matches records shown
+    // Derive Employee filter options strictly from actual StaffSalary records in hierarchy order
     const uniqueSalaryEmployees = useMemo(() => {
-        const countMap = new Map<string, number>();
+        const infoMap = new Map<string, { count: number; designation: string }>();
         staffSalaries.forEach(s => {
             const cleanName = s.employeeName.trim();
             if (!cleanName) return;
-            countMap.set(cleanName, (countMap.get(cleanName) || 0) + 1);
+            const prev = infoMap.get(cleanName);
+            infoMap.set(cleanName, {
+                count: (prev?.count || 0) + 1,
+                designation: s.designation || prev?.designation || ''
+            });
         });
-        return Array.from(countMap.entries())
-            .map(([name, count]) => ({ name, count }))
-            .sort((a, b) => a.name.localeCompare(b.name, ['mr', 'en']));
+        return Array.from(infoMap.entries())
+            .map(([name, info]) => ({ name, count: info.count, designation: info.designation }))
+            .sort(
+                (a, b) =>
+                    getDesignationSortRank(a.designation) - getDesignationSortRank(b.designation) ||
+                    a.name.localeCompare(b.name, ['mr', 'en'])
+            );
     }, [staffSalaries]);
 
     const salaryStats = useMemo(() => {
@@ -505,7 +519,11 @@ const Expenses = () => {
                 .map(s => s.employeeName.trim().toLowerCase())
         );
         const sourceList = staffProfiles.filter(p => p.isActive !== false);
-        const listToUse = sourceList.length > 0 ? sourceList : knownEmployeesForQuickPick;
+        const listToUse = [...(sourceList.length > 0 ? sourceList : knownEmployeesForQuickPick)].sort(
+            (a, b) =>
+                getDesignationSortRank(a.designation) - getDesignationSortRank(b.designation) ||
+                a.employeeName.localeCompare(b.employeeName, ['mr', 'en'])
+        );
 
         setBatchRows(
             listToUse.map(p => {
@@ -2034,7 +2052,13 @@ const Expenses = () => {
                                     <div className="p-6 text-center text-xs text-slate-400">
                                         अद्याप कर्मचारी मास्टर यादी रिकामी आहे. वरून कर्मचारी जोडा.
                                     </div>
-                                ) : staffProfiles.map((p, idx) => (
+                                ) : [...staffProfiles]
+                                    .sort(
+                                        (a, b) =>
+                                            getDesignationSortRank(a.designation) - getDesignationSortRank(b.designation) ||
+                                            a.employeeName.localeCompare(b.employeeName, ['mr', 'en'])
+                                    )
+                                    .map((p, idx) => (
                                     <div key={p.id} className="p-3 bg-white dark:bg-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs">
                                         <div>
                                             <div className="font-black text-slate-800 dark:text-white">

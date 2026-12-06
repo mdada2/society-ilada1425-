@@ -162,6 +162,42 @@ export const cleanDesignationLabel = (designation: string): string => {
   return raw;
 };
 
+/**
+ * Society staff designation order:
+ * 1. व्यवस्थापक / प्रभारी सचिव / सचिव
+ * 2. लिपिक / लेखापाल
+ * 3. केंद्र प्रमुख
+ * 4. ऑपरेटर
+ * 5. रोजनदार / शिपाई / सुरक्षा रक्षक
+ * 6. इतर
+ */
+export const getDesignationSortRank = (designation: string): number => {
+  const cleaned = cleanDesignationLabel(designation).toLowerCase().trim();
+  const raw = String(designation || '').toLowerCase().trim();
+  const combined = `${cleaned} ${raw}`;
+  if (/(प्रभारी\s*सचिव|सचिव|व्यवस्थापक|secretary|manager)/.test(combined)) return 1;
+  if (/(लिपिक|लेखापाल|clerk|accountant)/.test(combined)) return 2;
+  if (/(केंद्र\s*प्रमुख|center|kendra)/.test(combined)) return 3;
+  if (/(ऑपरेटर|सुपरवायझर|संगणक|operator)/.test(combined)) return 4;
+  if (/(रोजनदार|शिपाई|सुरक्षा|मजूर|daily|worker|peon|guard)/.test(combined)) return 5;
+  return 6;
+};
+
+export const compareSalariesByDesignation = (
+  a: StaffSalary,
+  b: StaffSalary,
+  monthOrder: 'asc' | 'desc' = 'asc'
+): number => {
+  const rankDiff = getDesignationSortRank(a.designation) - getDesignationSortRank(b.designation);
+  if (rankDiff !== 0) return rankDiff;
+  const monthCmp =
+    monthOrder === 'desc' ? b.month.localeCompare(a.month) : a.month.localeCompare(b.month);
+  if (monthCmp !== 0) return monthCmp;
+  const tsDiff = (a.timestamp || 0) - (b.timestamp || 0);
+  if (tsDiff !== 0) return tsDiff;
+  return a.employeeName.trim().localeCompare(b.employeeName.trim(), ['mr', 'en']);
+};
+
 export interface SalaryStatementTotals {
   totalPresentDays: number;
   totalGross: number;
