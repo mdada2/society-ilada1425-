@@ -863,6 +863,39 @@ const Settings = () => {
                             </svg>
                         </a>
                     </div>
+                    <div className="p-4 bg-gradient-to-r from-sky-50 to-cyan-50 dark:from-sky-900/20 dark:to-cyan-900/20 rounded-lg border border-sky-200 dark:border-sky-800">
+                        <div className="flex items-center justify-between gap-2 mb-1">
+                            <p className="text-xs text-slate-600 dark:text-slate-400 flex items-center gap-1.5 font-semibold">
+                                <Bot size={14} className="text-sky-600 dark:text-sky-400" />
+                                Official Telegram Bot
+                            </p>
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    navigator.clipboard.writeText('@society_mitra_bot');
+                                    showToast('@society_mitra_bot कॉपी केले!', 'success');
+                                }}
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-white/80 dark:bg-slate-800 border border-sky-200 dark:border-sky-700 text-[11px] font-bold text-sky-700 dark:text-sky-300 hover:bg-sky-100 transition"
+                                title="Copy Bot Username"
+                            >
+                                <Copy size={12} /> Copy
+                            </button>
+                        </div>
+                        <a
+                            href="https://t.me/society_mitra_bot"
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="text-sky-700 dark:text-sky-300 font-mono font-bold text-sm hover:underline inline-flex items-center gap-2 numerals-en"
+                        >
+                            @society_mitra_bot
+                            <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14" />
+                            </svg>
+                        </a>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
+                            सभासद बचत, कर्ज, धान टोकन व Admin आढावा Telegram वर पाहण्यासाठी
+                        </p>
+                    </div>
                     <div className="grid grid-cols-2 gap-3">
                         <div className="p-3 bg-slate-50 dark:bg-slate-700/30 rounded-lg">
                             <p className="text-xs text-slate-500 dark:text-slate-400">Version</p>
