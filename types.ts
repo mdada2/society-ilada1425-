@@ -60,18 +60,42 @@ export interface Transaction {
 export interface StaffSalary {
   id: string;
   employeeName: string;           // कर्मचारी/रोजनदार चे नाव
-  designation: string;             // पद (e.g., Manager, Clerk, Daily Worker)
+  designation: string;             // पद (उदा. प्रभारी सचिव, केंद्र प्रमुख, ऑपरेटर, रोजनदार)
   employeeType: 'Permanent' | 'Daily Wage' | 'Contract';  // कर्मचारी प्रकार
-  month: string;                   // Format: 'YYYY-MM' (e.g., '2026-01')
-  grossSalary: number;             // एकूण पगार
-  deductions: number;              // कपात (PF, TDS, etc.)
+  month: string;                   // Format: 'YYYY-MM' (e.g., '2026-07')
+  presentDays?: number;            // हजर दिवस (रोजनदार / हजेरी पत्रकासाठी)
+  dailyRate?: number;              // रोजंदारी दर (₹)
+  grossSalary: number;             // एकूण पगार / एकूण रोजनदारी
+  deductions: number;              // कपात (भविष्य निधी सेक्युरिटी, इ.)
   netPayable: number;              // निव्वळ देय (Gross - Deductions)
-  accountNumber: string;           // खाते क्रमांक
+  accountNumber: string;           // बचत खाते क्रमांक (leading zeros preserved)
   paymentDate: string;             // पेमेंट तारीख (ISO format)
   paymentStatus: 'Paid' | 'Pending' | 'Partial';  // पेमेंट स्थिती
   paymentMode?: 'Cash' | 'Bank Transfer' | 'Cheque';  // पेमेंट पद्धत
+  chequeNo?: string;               // चेक क्र. (ऐच्छिक)
+  bankBranch?: string;             // बँक शाखा (ऐच्छिक)
   remarks?: string;                // टिप्पणी
   timestamp: number;               // Creation timestamp
+}
+
+export interface StaffMemberProfile {
+  id: string;
+  employeeName: string;
+  designation: string;
+  employeeType: 'Permanent' | 'Daily Wage' | 'Contract';
+  defaultGrossSalary: number;
+  defaultDeductions: number;
+  dailyRate?: number;
+  accountNumber: string;
+  isActive: boolean;
+}
+
+export interface SalaryStatementSettings {
+  societyTitle?: string;
+  bankBranch?: string;
+  defaultChequeNo?: string;
+  pfAccountNo?: string;
+  defaultNumeralStyle?: 'mr' | 'en';
 }
 
 export interface Meeting {
@@ -468,6 +492,8 @@ export interface AppSettings {
   nclBankName?: string;                // Bank title line for NCL Register & Excel
   nclSocietySubtitle?: string;         // Society name & block header line for NCL Register & Excel
   nclYearLabel?: string;               // Year range title line (e.g. "सन २०२६-२०२७ ते २०२८-२०२९ पावेतो कमाल कर्ज मर्यादा पत्रके (NCL)")
+  staffProfiles?: StaffMemberProfile[]; // Saved staff directory for quick monthly salary sheet generation
+  salarySettings?: SalaryStatementSettings; // Header settings for Official Salary Excel & Print statement
 }
 
 export interface LocalSettings {
