@@ -10,8 +10,8 @@ export default {
     theme: {
         extend: {
             fontFamily: {
-                sans: ['-apple-system', 'BlinkMacSystemFont', 'SF Pro Text', 'SF Pro Display', 'DVOT SurekhMR', 'Segoe UI', 'Roboto', 'Helvetica Neue', 'Arial', 'sans-serif'],
-                display: ['-apple-system', 'BlinkMacSystemFont', 'SF Pro Display', 'DVOT SurekhMR', 'Segoe UI', 'Roboto', 'Helvetica Neue', 'Arial', 'sans-serif'],
+                sans: ['var(--app-numeral-font)', 'Nirmala UI', 'Segoe UI', 'Roboto', 'Noto Sans Devanagari', 'Helvetica Neue', 'Arial', 'sans-serif'],
+                display: ['var(--app-numeral-font)', 'Nirmala UI', 'Segoe UI', 'Roboto', 'Noto Sans Devanagari', 'Helvetica Neue', 'Arial', 'sans-serif'],
             },
             colors: {
                 // iOS System Colors

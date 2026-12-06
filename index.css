@@ -1,6 +1,45 @@
 /* Import DVOT SurekhMR font for Marathi text */
 @import url('/fonts/fonts.css');
 
+/* Digit-only @font-face for global Marathi numeral toggle (keeps Devanagari & English text crisp in Nirmala/Segoe UI) */
+@font-face {
+  font-family: 'AppMarathiDigits';
+  src: url('/fonts/DVOTSurekhMR_N_Ship.ttf') format('truetype');
+  font-weight: 100 500;
+  font-style: normal;
+  font-display: swap;
+  unicode-range: U+0030-0039;
+}
+
+@font-face {
+  font-family: 'AppMarathiDigits';
+  src: url('/fonts/DVOTSurekhMR_B_Ship.ttf') format('truetype');
+  font-weight: 600 900;
+  font-style: normal;
+  font-display: swap;
+  unicode-range: U+0030-0039;
+}
+
+:root,
+html[data-numerals="en"] {
+  --app-numeral-font: 'Nirmala UI';
+}
+
+html[data-numerals="mr"] {
+  --app-numeral-font: 'AppMarathiDigits';
+}
+
+.numerals-en,
+html[data-numerals="mr"] input[type="email"],
+html[data-numerals="mr"] input[type="password"],
+html[data-numerals="mr"] input[type="url"] {
+  font-family: 'Nirmala UI', 'Segoe UI', Roboto, 'Noto Sans Devanagari', Arial, sans-serif !important;
+}
+
+.numerals-mr {
+  font-family: 'AppMarathiDigits', 'Nirmala UI', 'Segoe UI', Roboto, 'Noto Sans Devanagari', Arial, sans-serif !important;
+}
+
 /* Print styles */
 @media print {
 
@@ -62,6 +101,7 @@ body,
   body {
     overscroll-behavior: none;
     -webkit-overflow-scrolling: touch;
+    font-family: var(--app-numeral-font, 'Nirmala UI'), 'Nirmala UI', 'Segoe UI', Roboto, 'Noto Sans Devanagari', 'Helvetica Neue', Arial, sans-serif;
   }
 }
 

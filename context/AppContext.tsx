@@ -51,6 +51,7 @@ interface AppContextType {
   setTransactions: React.Dispatch<React.SetStateAction<Transaction[]>>;
   setSocietyBanks: React.Dispatch<React.SetStateAction<SocietyBank[]>>;
   addTransaction: (transaction: Transaction, memberUpdates?: Partial<Member>) => void;
+  updateTransaction: (updatedTxn: Transaction) => boolean;
   deleteTransaction: (transactionId: string) => boolean;
   addMeeting: (meeting: Meeting) => void;
   updateMeeting: (meeting: Meeting) => void;
@@ -145,6 +146,8 @@ export const defaultSettings: AppSettings = {
   societyName: 'Society Ilada',
   financialYearStart: '2025-04-01',
   financialYearEnd: '2026-03-31',
+  appNumeralLanguage: 'mr',
+  expenseMonthlyBudget: 20000,
   boardMembers: [],
   chairmanId: '',
   viceChairmanIds: [],
@@ -303,6 +306,13 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     root.classList.add(effectiveTheme);
     localStorage.setItem('local_settings', JSON.stringify(localSettings));
   }, [localSettings]);
+
+  useEffect(() => {
+    const numeralMode = settings.appNumeralLanguage === 'en' ? 'en' : 'mr';
+    const root = window.document.documentElement;
+    root.setAttribute('data-numerals', numeralMode);
+    root.style.setProperty('--app-numeral-font', numeralMode === 'mr' ? "'AppMarathiDigits'" : "'Nirmala UI'");
+  }, [settings.appNumeralLanguage]);
 
   useEffect(() => {
     let retryCount = 0;
@@ -854,6 +864,36 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     setTransactions(prev => [...prev, transaction]);
   };
 
+  const updateTransaction = (updatedTxn: Transaction): boolean => {
+    const inActive = activeTransactions.find(t => t.id === updatedTxn.id);
+    const inArchive = !inActive ? archivedTransactions.find(t => t.id === updatedTxn.id) : undefined;
+    const existing = inActive || inArchive;
+    if (!existing) return false;
+
+    const oldBankId = existing.bankId;
+    const newBankId = updatedTxn.bankId;
+    const oldDelta = existing.type === TransactionType.CREDIT ? existing.amount : -existing.amount;
+    const newDelta = updatedTxn.type === TransactionType.CREDIT ? updatedTxn.amount : -updatedTxn.amount;
+
+    if (oldBankId || newBankId) {
+      setSocietyBanks(prev =>
+        prev.map(b => {
+          let nextBal = b.balance;
+          if (oldBankId && b.id === oldBankId) nextBal -= oldDelta;
+          if (newBankId && b.id === newBankId) nextBal += newDelta;
+          return nextBal !== b.balance ? { ...b, balance: nextBal } : b;
+        })
+      );
+    }
+
+    if (inActive) {
+      setActiveTransactions(prev => prev.map(t => (t.id === updatedTxn.id ? updatedTxn : t)));
+    } else {
+      setArchivedTransactions(prev => prev.map(t => (t.id === updatedTxn.id ? updatedTxn : t)));
+    }
+    return true;
+  };
+
   const deleteTransaction = (transactionId: string): boolean => {
     const transaction = transactions.find(t => t.id === transactionId);
     if (!transaction) return false;
@@ -1341,7 +1381,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
      <AppContext.Provider value={{
        members: displayedMembers, transactions: transactions, archivedTransactions, meetings, paddyPurchases, paddySeasons, dispatches, paddyDOs, inventoryAdjustments, paddyCommissionConfigs, paddySocietyBills, paddyFarmerProfiles, paddyTokens, societyBanks, auditNotes, officialLetters, staffSalaries, nclRecords, customRegisters, settings, localSettings, isAuthenticated, currentUser, isCloudSynced, isSyncing, cloudPermissionError,
       setTransactions: setActiveTransactions as React.Dispatch<React.SetStateAction<Transaction[]>>, setSocietyBanks,
-      login, signup, logout, resetPassword, loginWithPhone, verifyPhoneOTP, setupPhoneAuth, clearPhoneAuth, addMember, deleteMember, addTransaction, deleteTransaction,
+      login, signup, logout, resetPassword, loginWithPhone, verifyPhoneOTP, setupPhoneAuth, clearPhoneAuth, addMember, deleteMember, addTransaction, updateTransaction, deleteTransaction,
       addMeeting, updateMeeting, deleteMeeting,
       addPaddyPurchase, updatePaddyPurchase, deletePaddyPurchase,
       addPaddySeason, updatePaddySeason, deletePaddySeason, setActiveSeason, getActiveSeason, getPurchasesBySeason, getSuggestedSeason,

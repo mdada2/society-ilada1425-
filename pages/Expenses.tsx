@@ -1,10 +1,10 @@
 
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { useApp } from '../context/AppContext';
 import { useDialog } from '../context/DialogContext';
 import { format } from 'date-fns';
-import { Receipt, Plus, PieChart as PieIcon, Trash2, X, TrendingDown, Eye, AlertCircle, Sparkles, CheckCircle, Users, Calendar, CreditCard, FileText, Download, Share2, Printer, Settings2, FileSpreadsheet, Edit, CheckSquare, Square, Save } from 'lucide-react';
-import { TransactionType, StaffSalary, StaffMemberProfile, SalaryStatementSettings } from '../types';
+import { Receipt, Plus, PieChart as PieIcon, Trash2, X, TrendingDown, Eye, AlertCircle, Sparkles, CheckCircle, Users, Calendar, CreditCard, FileText, Download, Share2, Printer, Settings2, FileSpreadsheet, Edit, CheckSquare, Square, Save, Search, Upload } from 'lucide-react';
+import { Transaction, TransactionType, StaffSalary, StaffMemberProfile, SalaryStatementSettings } from '../types';
 import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip, Legend } from 'recharts';
 import { Capacitor } from '@capacitor/core';
 import { Share } from '@capacitor/share';
@@ -30,6 +30,16 @@ import {
     exportSalaryStatementExcel,
     buildDraftSalaryFromProfile
 } from '../utils/salaryStatementUtils';
+import {
+    filterExpenseTransactions,
+    buildExpensePeriodText,
+    computeExpenseInsights,
+    exportExpenseStatementExcel,
+    compressReceiptImage,
+    formatExpenseCategoryShort,
+    formatExpenseDateDisplay,
+    resolveExpenseModeLabel
+} from '../utils/expenseStatementUtils';
 
 const SALARY_UI_FONT = "'Nirmala UI', 'Segoe UI', Roboto, 'Noto Sans Devanagari', Arial, sans-serif";
 
@@ -51,6 +61,7 @@ const Expenses = () => {
     const {
         transactions,
         addTransaction,
+        updateTransaction,
         deleteTransaction,
         societyBanks,
         staffSalaries,
@@ -65,17 +76,31 @@ const Expenses = () => {
     // Tab State
     const [activeTab, setActiveTab] = useState<'expenses' | 'salary'>('expenses');
 
-    // Expense Modal State
+    // Expense Modal & Register State
     const [showExpenseModal, setShowExpenseModal] = useState(false);
+    const [editingExpense, setEditingExpense] = useState<Transaction | null>(null);
     const [viewReceipt, setViewReceipt] = useState<string | null>(null);
+    const [expensePeriodScope, setExpensePeriodScope] = useState<SalaryPeriodScope>('single_month');
     const [filterMonth, setFilterMonth] = useState(format(new Date(), 'yyyy-MM'));
-    const [monthlyBudget, setMonthlyBudget] = useState<number>(20000);
+    const [expenseFilterYear, setExpenseFilterYear] = useState<string>(() => String(new Date().getFullYear()));
+    const [expenseFilterCategory, setExpenseFilterCategory] = useState<string>('All');
+    const [expenseFilterMode, setExpenseFilterMode] = useState<'All' | 'Cash' | 'Bank'>('All');
+    const [expenseSearchQuery, setExpenseSearchQuery] = useState<string>('');
+    const [isEditingBudget, setIsEditingBudget] = useState(false);
+    const [budgetDraft, setBudgetDraft] = useState<number>(settings.expenseMonthlyBudget ?? 20000);
+    const [isExportingExpenseExcel, setIsExportingExpenseExcel] = useState(false);
+    const [isCompressingReceipt, setIsCompressingReceipt] = useState(false);
+
     const [date, setDate] = useState(format(new Date(), 'yyyy-MM-dd'));
     const [category, setCategory] = useState(EXPENSE_CATEGORIES[0]);
     const [amount, setAmount] = useState<number>(0);
     const [details, setDetails] = useState('');
+    const [voucherNo, setVoucherNo] = useState('');
+    const [payeeName, setPayeeName] = useState('');
     const [bankId, setBankId] = useState<string>('Cash');
     const [receiptBase64, setReceiptBase64] = useState<string>('');
+
+    const monthlyBudget = settings.expenseMonthlyBudget ?? 20000;
 
     // Salary Settings & Profiles from AppSettings
     const staffProfiles = useMemo<StaffMemberProfile[]>(
@@ -93,11 +118,19 @@ const Expenses = () => {
         [settings.salarySettings]
     );
 
-    // Salary Statement Controls
+    // Salary Statement Controls (synced with global Settings numeral preference)
     const [statementFormat, setStatementFormat] = useState<SalaryStatementFormat>('regular');
     const [numeralStyle, setNumeralStyle] = useState<SalaryNumeralStyle>(
-        settings.salarySettings?.defaultNumeralStyle || 'mr'
+        settings.appNumeralLanguage || settings.salarySettings?.defaultNumeralStyle || 'mr'
     );
+    useEffect(() => {
+        if (settings.appNumeralLanguage) {
+            setNumeralStyle(settings.appNumeralLanguage);
+        }
+    }, [settings.appNumeralLanguage]);
+    useEffect(() => {
+        setBudgetDraft(settings.expenseMonthlyBudget ?? 20000);
+    }, [settings.expenseMonthlyBudget]);
     const [periodScope, setPeriodScope] = useState<SalaryPeriodScope>('single_month');
     const [showStatementHeaderConfig, setShowStatementHeaderConfig] = useState(false);
     const [statementChequeOverride, setStatementChequeOverride] = useState(
@@ -172,17 +205,63 @@ const Expenses = () => {
     const [salaryFilterEmployee, setSalaryFilterEmployee] = useState<string>('All');
     const [salaryFilterType, setSalaryFilterType] = useState<'All' | 'Permanent' | 'Daily Wage' | 'Contract'>('All');
 
-    // Filter expenses
-    const expenses = useMemo(() => {
-        return transactions.filter(t =>
-            t.type === TransactionType.DEBIT &&
-            (t.accountType === 'Expense' || (t.accountType === 'BankTransfer' && t.details.includes("Expense"))) &&
-            t.date.startsWith(filterMonth)
-        ).sort((a, b) => b.timestamp - a.timestamp);
-    }, [transactions, filterMonth]);
+    // Filter expenses (supports Single Month, Yearly/FY, All Months + Category, Mode, Search)
+    const expenses = useMemo(
+        () =>
+            filterExpenseTransactions(transactions, {
+                periodScope: expensePeriodScope,
+                filterMonth,
+                filterYear: expenseFilterYear,
+                categoryFilter: expenseFilterCategory,
+                paymentModeFilter: expenseFilterMode,
+                searchQuery: expenseSearchQuery
+            }),
+        [
+            transactions,
+            expensePeriodScope,
+            filterMonth,
+            expenseFilterYear,
+            expenseFilterCategory,
+            expenseFilterMode,
+            expenseSearchQuery
+        ]
+    );
 
-    const totalExpense = useMemo(() => expenses.reduce((sum, t) => sum + t.amount, 0), [expenses]);
-    const budgetProgress = Math.min(100, (totalExpense / monthlyBudget) * 100);
+    const availableExpenseYears = useMemo(
+        () =>
+            buildAvailableYearFilterOptions(
+                transactions.map(t => ({ month: (t.date || '').slice(0, 7) } as StaffSalary)),
+                numeralStyle
+            ),
+        [transactions, numeralStyle]
+    );
+
+    const expenseInsights = useMemo(
+        () =>
+            computeExpenseInsights({
+                allTransactions: transactions,
+                filteredExpenses: expenses,
+                staffSalaries,
+                periodScope: expensePeriodScope,
+                filterMonth,
+                filterYear: expenseFilterYear
+            }),
+        [transactions, expenses, staffSalaries, expensePeriodScope, filterMonth, expenseFilterYear]
+    );
+
+    const expensePeriodText = useMemo(
+        () => buildExpensePeriodText(expensePeriodScope, filterMonth, numeralStyle, expenseFilterYear),
+        [expensePeriodScope, filterMonth, expenseFilterYear, numeralStyle]
+    );
+
+    const totalExpense = expenseInsights.totalAmount;
+    const effectiveBudgetLimit =
+        expensePeriodScope === 'yearly'
+            ? monthlyBudget * 12
+            : expensePeriodScope === 'all_months'
+            ? Math.max(monthlyBudget, totalExpense || 1)
+            : monthlyBudget;
+    const budgetProgress = Math.min(100, (totalExpense / Math.max(1, effectiveBudgetLimit)) * 100);
 
     const chartData = useMemo(() => {
         const grouped: Record<string, number> = {};
@@ -312,36 +391,107 @@ const Expenses = () => {
         updateSettings({ salarySettings: next });
     };
 
-    const handlePhotoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
         const file = e.target.files?.[0];
-        if (file) {
-            const reader = new FileReader();
-            reader.onloadend = () => setReceiptBase64(reader.result as string);
-            reader.readAsDataURL(file);
+        if (!file) return;
+        setIsCompressingReceipt(true);
+        try {
+            const compressed = await compressReceiptImage(file);
+            setReceiptBase64(compressed);
+            showToast('पावती फोटो जोडला!', 'success');
+        } catch (err) {
+            console.error('Receipt upload error:', err);
+            showToast('फोटो वाचताना अडचण आली.', 'error');
+        } finally {
+            setIsCompressingReceipt(false);
         }
+    };
+
+    const resetExpenseForm = () => {
+        setEditingExpense(null);
+        setDate(format(new Date(), 'yyyy-MM-dd'));
+        setCategory(EXPENSE_CATEGORIES[0]);
+        setAmount(0);
+        setDetails('');
+        setVoucherNo('');
+        setPayeeName('');
+        setBankId('Cash');
+        setReceiptBase64('');
+    };
+
+    const handleEditExpense = (txn: Transaction) => {
+        setEditingExpense(txn);
+        setDate(txn.date || format(new Date(), 'yyyy-MM-dd'));
+        setCategory(txn.expenseCategory || EXPENSE_CATEGORIES[0]);
+        setAmount(Number(txn.amount) || 0);
+        setDetails(String(txn.details || '').replace(/\s*\(Paid via Bank\)\s*$/i, '').trim());
+        setVoucherNo(txn.voucherNo || '');
+        setPayeeName(txn.payeeName || '');
+        setBankId(txn.bankId || 'Cash');
+        setReceiptBase64(txn.receiptUrl || '');
+        setShowExpenseModal(true);
     };
 
     const handleExpenseSubmit = (e: React.FormEvent) => {
         e.preventDefault();
-        const transaction: any = {
-            id: Date.now().toString(),
+        const cleanDetails = details.trim();
+        const nextTxn: Transaction = {
+            id: editingExpense?.id || Date.now().toString(),
             date,
             type: TransactionType.DEBIT,
             accountType: bankId === 'Cash' ? 'Expense' : 'BankTransfer',
-            bankId: bankId === 'Cash' ? undefined : bankId,
-            amount,
-            details: `${details}${bankId !== 'Cash' ? ' (Paid via Bank)' : ''}`,
+            ...(bankId !== 'Cash' ? { bankId } : {}),
+            amount: Number(amount) || 0,
+            details: `${cleanDetails}${bankId !== 'Cash' ? ' (Paid via Bank)' : ''}`,
             expenseCategory: category,
+            ...(voucherNo.trim() ? { voucherNo: voucherNo.trim() } : {}),
+            ...(payeeName.trim() ? { payeeName: payeeName.trim() } : {}),
             memberId: null,
-            timestamp: Date.now(),
-            receiptUrl: receiptBase64
+            timestamp: editingExpense?.timestamp || Date.now(),
+            ...(receiptBase64 ? { receiptUrl: receiptBase64 } : {})
         };
-        addTransaction(transaction);
+
+        if (editingExpense) {
+            updateTransaction(nextTxn);
+            showToast('खर्च नोंद अपडेट केली!', 'success');
+        } else {
+            addTransaction(nextTxn);
+            showToast('नवीन खर्च जतन केला!', 'success');
+        }
         setShowExpenseModal(false);
-        setAmount(0);
-        setDetails('');
-        setReceiptBase64('');
-        setBankId('Cash');
+        resetExpenseForm();
+    };
+
+    const handleSaveBudget = () => {
+        const nextVal = Math.max(0, Number(budgetDraft) || 0);
+        updateSettings({ expenseMonthlyBudget: nextVal });
+        setIsEditingBudget(false);
+        showToast(`मासिक बजेट ₹${nextVal.toLocaleString('en-IN')} जतन केले!`, 'success');
+    };
+
+    const handleExportExpenseExcelOfficial = async () => {
+        if (expenses.length === 0) {
+            showToast('डाउनलोड करण्यासाठी किमान एक खर्च नोंद आवश्यक आहे.', 'warning');
+            return;
+        }
+        setIsExportingExpenseExcel(true);
+        try {
+            const filename = await exportExpenseStatementExcel({
+                records: expenses,
+                societyBanks,
+                societyTitle: salaryStatementSettings.societyTitle,
+                numeralStyle,
+                periodScope: expensePeriodScope,
+                filterMonth,
+                filterYear: expenseFilterYear
+            });
+            showToast(`अधिकृत खर्च रजिस्टर तयार झाले: ${filename}`, 'success', 'Excel डाउनलोड');
+        } catch (err) {
+            console.error('Expense Excel export error:', err);
+            showToast('Excel तयार करताना अडचण आली.', 'error');
+        } finally {
+            setIsExportingExpenseExcel(false);
+        }
     };
 
     const upsertStaffMasterProfile = (profile: StaffMemberProfile) => {
@@ -785,7 +935,7 @@ const Expenses = () => {
 
     return (
         <>
-        <div className={activeTab === 'salary' ? 'p-4 md:p-6 pb-24 max-w-6xl mx-auto print:hidden' : 'p-4 md:p-6 pb-24 max-w-6xl mx-auto'}>
+        <div className="p-4 md:p-6 pb-24 max-w-6xl mx-auto print:hidden">
             <div className="flex flex-col md:flex-row justify-between items-start md:items-center mb-3 gap-3">
                 <div>
                     <h2 className="text-xl md:text-2xl font-black text-slate-800 dark:text-white flex items-center gap-2">
@@ -816,6 +966,7 @@ const Expenses = () => {
                         type="button"
                         onClick={() => {
                             if (activeTab === 'expenses') {
+                                resetExpenseForm();
                                 setShowExpenseModal(true);
                             } else {
                                 setEditingSalary(null);
@@ -825,7 +976,7 @@ const Expenses = () => {
                         }}
                         className="bg-red-600 text-white px-4 py-2.5 rounded-xl flex items-center gap-1.5 hover:bg-red-700 transition shadow-lg font-black text-xs sm:text-sm active:scale-95"
                     >
-                        <Plus size={18} /> {activeTab === 'salary' ? 'पगार जोडा (ADD)' : 'ADD EXPENSE'}
+                        <Plus size={18} /> {activeTab === 'salary' ? 'पगार जोडा (ADD)' : 'नवीन खर्च (ADD)'}
                     </button>
                 </div>
             </div>
@@ -854,16 +1005,61 @@ const Expenses = () => {
 
             {/* Expenses Tab Content */}
             {activeTab === 'expenses' && (
-                <>
-                    {/* Budget Tracker & Summary */}
-                    <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-2">
+                <div className="space-y-4">
+                    {/* Budget Tracker & Summary Cards */}
+                    <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
                         <div className="md:col-span-2 bg-white dark:bg-slate-800 p-4 rounded-2xl shadow-sm border dark:border-slate-700">
-                            <div className="flex justify-between items-end mb-2">
+                            <div className="flex justify-between items-start mb-2 gap-2">
                                 <div>
-                                    <span className="text-[10px] font-black text-slate-400 uppercase tracking-tighter">Monthly Budget Status</span>
-                                    <h4 className="text-lg font-black text-slate-800 dark:text-white">₹{totalExpense.toLocaleString()} / ₹{monthlyBudget.toLocaleString()}</h4>
+                                    <span className="text-[10px] font-black text-slate-400 uppercase tracking-tighter">
+                                        {expensePeriodScope === 'yearly' ? 'वार्षिक बजेट स्थिती (१२ महिने)' : 'मासिक बजेट स्थिती (Budget Status)'}
+                                    </span>
+                                    <div className="flex flex-wrap items-center gap-2 mt-0.5">
+                                        <h4 className="text-lg font-black text-slate-800 dark:text-white">
+                                            ₹{formatSalaryAmount(totalExpense, numeralStyle)} / ₹{formatSalaryAmount(effectiveBudgetLimit, numeralStyle)}
+                                        </h4>
+                                        {!isEditingBudget ? (
+                                            <button
+                                                type="button"
+                                                onClick={() => {
+                                                    setBudgetDraft(monthlyBudget);
+                                                    setIsEditingBudget(true);
+                                                }}
+                                                className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-100 hover:bg-indigo-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200 flex items-center gap-1"
+                                            >
+                                                <Edit size={11} /> बजेट बदला
+                                            </button>
+                                        ) : (
+                                            <div className="flex items-center gap-1">
+                                                <input
+                                                    type="number"
+                                                    min="0"
+                                                    value={budgetDraft || ''}
+                                                    onChange={e => setBudgetDraft(Number(e.target.value) || 0)}
+                                                    className="w-24 px-2 py-0.5 border dark:border-slate-600 rounded bg-slate-50 dark:bg-slate-900 text-xs font-bold"
+                                                    placeholder="मासिक बजेट"
+                                                />
+                                                <button
+                                                    type="button"
+                                                    onClick={handleSaveBudget}
+                                                    className="px-2 py-0.5 rounded bg-emerald-600 text-white text-[10px] font-bold"
+                                                >
+                                                    जतन
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setIsEditingBudget(false)}
+                                                    className="px-1.5 py-0.5 rounded border dark:border-slate-600 text-[10px] font-bold"
+                                                >
+                                                    ×
+                                                </button>
+                                            </div>
+                                        )}
+                                    </div>
                                 </div>
-                                <span className={`text-xs font-black ${budgetProgress > 90 ? 'text-red-600' : 'text-green-600'}`}>{budgetProgress.toFixed(0)}% Used</span>
+                                <span className={`text-xs font-black shrink-0 ${budgetProgress > 90 ? 'text-red-600' : 'text-green-600'}`}>
+                                    {formatSalaryTextByNumeralStyle(budgetProgress.toFixed(0), numeralStyle)}% वापरले
+                                </span>
                             </div>
                             <div className="w-full bg-slate-100 dark:bg-slate-900 h-3 rounded-full overflow-hidden border dark:border-slate-700">
                                 <div
@@ -871,77 +1067,376 @@ const Expenses = () => {
                                     style={{ width: `${budgetProgress}%` }}
                                 />
                             </div>
-                            {budgetProgress > 90 && (
-                                <p className="text-[10px] text-red-500 mt-2 font-bold flex items-center gap-1"><AlertCircle size={12} /> Warning: Monthly budget almost exhausted!</p>
+                            {expensePeriodScope !== 'all_months' && (
+                                <p className="text-[10px] mt-2 font-bold flex items-center gap-1 text-slate-500 dark:text-slate-400">
+                                    {totalExpense > effectiveBudgetLimit ? (
+                                        <span className="text-red-500 flex items-center gap-1">
+                                            <AlertCircle size={12} /> बजेटपेक्षा ₹{formatSalaryAmount(totalExpense - effectiveBudgetLimit, numeralStyle)} जास्त खर्च झाला आहे!
+                                        </span>
+                                    ) : (
+                                        <span className="text-emerald-600 dark:text-emerald-400">
+                                            शिल्लक बजेट: ₹{formatSalaryAmount(effectiveBudgetLimit - totalExpense, numeralStyle)}
+                                        </span>
+                                    )}
+                                </p>
                             )}
                         </div>
 
                         <div className="bg-slate-900 text-white p-4 rounded-2xl shadow-xl flex flex-col justify-center border-b-4 border-red-500">
-                            <label className="text-[10px] font-black text-slate-500 uppercase">Total Spent this Month</label>
-                            <div className="flex items-center justify-between">
-                                <span className="text-2xl font-black text-red-400">₹{totalExpense.toLocaleString()}</span>
-                                <div className="p-2 bg-red-900/30 rounded-lg text-red-400"><TrendingDown size={24} /></div>
+                            <label className="text-[10px] font-black text-slate-400 uppercase">कार्यालयीन खर्च ({expensePeriodText})</label>
+                            <div className="flex items-center justify-between mt-1">
+                                <span className="text-2xl font-black text-red-400">₹{formatSalaryAmount(totalExpense, numeralStyle)}</span>
+                                <div className="p-2 bg-red-900/30 rounded-lg text-red-400"><TrendingDown size={22} /></div>
+                            </div>
+                            <div className="text-[10px] text-slate-300 mt-1">
+                                रोख: ₹{formatSalaryAmount(expenseInsights.cashAmount, numeralStyle)} • बँक: ₹{formatSalaryAmount(expenseInsights.bankAmount, numeralStyle)}
+                            </div>
+                        </div>
+
+                        <div className="bg-white dark:bg-slate-800 p-4 rounded-2xl shadow-sm border dark:border-slate-700 flex flex-col justify-center border-b-4 border-indigo-500">
+                            <label className="text-[10px] font-black text-slate-400 uppercase">एकूण संस्था खर्च (कार्यालय + पगार)</label>
+                            <div className="text-xl font-black text-indigo-700 dark:text-indigo-400 mt-1">
+                                ₹{formatSalaryAmount(expenseInsights.combinedOutflow, numeralStyle)}
+                            </div>
+                            <div className="text-[10px] text-slate-500 dark:text-slate-400 font-bold mt-1">
+                                पगार निव्वळ: ₹{formatSalaryAmount(expenseInsights.matchingSalariesNet, numeralStyle)}
                             </div>
                         </div>
                     </div>
 
-                    <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
-                        {/* List Section */}
-                        <div className="lg:col-span-2 space-y-4">
+                    {/* Expense Filters Bar */}
+                    <div className="bg-white dark:bg-slate-800 p-4 rounded-2xl shadow-sm border dark:border-slate-700 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                        <div>
+                            <label className="text-[10px] font-black text-slate-500 uppercase block mb-1">
+                                कालावधी (महिना / वर्ष / सर्व)
+                            </label>
+                            <div className="grid grid-cols-3 gap-1 mb-1.5">
+                                <button
+                                    type="button"
+                                    onClick={() => setExpensePeriodScope('single_month')}
+                                    className={`py-1 px-1.5 rounded-lg text-[10px] font-bold border transition ${
+                                        expensePeriodScope === 'single_month'
+                                            ? 'bg-red-600 text-white border-red-600'
+                                            : 'bg-slate-50 dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                                    }`}
+                                >
+                                    विशिष्ट महिना
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => setExpensePeriodScope('yearly')}
+                                    className={`py-1 px-1.5 rounded-lg text-[10px] font-bold border transition ${
+                                        expensePeriodScope === 'yearly'
+                                            ? 'bg-red-600 text-white border-red-600'
+                                            : 'bg-slate-50 dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                                    }`}
+                                >
+                                    वर्ष निहाय
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => setExpensePeriodScope('all_months')}
+                                    className={`py-1 px-1.5 rounded-lg text-[10px] font-bold border transition ${
+                                        expensePeriodScope === 'all_months'
+                                            ? 'bg-red-600 text-white border-red-600'
+                                            : 'bg-slate-50 dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                                    }`}
+                                >
+                                    सर्व खर्च
+                                </button>
+                            </div>
+                            {expensePeriodScope === 'single_month' && (
+                                <input
+                                    type="month"
+                                    value={filterMonth}
+                                    onChange={e => setFilterMonth(e.target.value)}
+                                    className="w-full p-2 border dark:border-slate-600 rounded-xl bg-slate-50 dark:bg-slate-900 text-xs font-bold"
+                                />
+                            )}
+                            {expensePeriodScope === 'yearly' && (
+                                <select
+                                    value={expenseFilterYear}
+                                    onChange={e => setExpenseFilterYear(e.target.value)}
+                                    className="w-full p-2 border dark:border-slate-600 rounded-xl bg-slate-50 dark:bg-slate-900 text-xs font-bold"
+                                >
+                                    {availableExpenseYears.map(opt => (
+                                        <option key={opt.value} value={opt.value}>{opt.label}</option>
+                                    ))}
+                                </select>
+                            )}
+                        </div>
+
+                        <div>
+                            <label className="text-[10px] font-black text-slate-500 uppercase block mb-1">खर्चाचा प्रकार (Category)</label>
+                            <select
+                                value={expenseFilterCategory}
+                                onChange={e => setExpenseFilterCategory(e.target.value)}
+                                className="w-full p-2.5 border dark:border-slate-600 rounded-xl bg-slate-50 dark:bg-slate-900 text-xs font-bold"
+                            >
+                                <option value="All">सर्व प्रकार (All)</option>
+                                {EXPENSE_CATEGORIES.map(c => (
+                                    <option key={c} value={c}>{c}</option>
+                                ))}
+                            </select>
+                        </div>
+
+                        <div>
+                            <label className="text-[10px] font-black text-slate-500 uppercase block mb-1">माध्यम (रोख / बँक)</label>
+                            <select
+                                value={expenseFilterMode}
+                                onChange={e => setExpenseFilterMode(e.target.value as any)}
+                                className="w-full p-2.5 border dark:border-slate-600 rounded-xl bg-slate-50 dark:bg-slate-900 text-xs font-bold"
+                            >
+                                <option value="All">सर्व (रोख + बँक)</option>
+                                <option value="Cash">फक्त रोख (Cash)</option>
+                                <option value="Bank">फक्त बँक (Bank)</option>
+                            </select>
+                        </div>
+
+                        <div>
+                            <label className="text-[10px] font-black text-slate-500 uppercase block mb-1">शोधा (व्हाउचर / नाव / तपशील)</label>
+                            <div className="relative">
+                                <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                                <input
+                                    type="text"
+                                    value={expenseSearchQuery}
+                                    onChange={e => setExpenseSearchQuery(e.target.value)}
+                                    placeholder="व्हाउचर क्र., नाव किंवा तपशील..."
+                                    className="w-full pl-8 pr-3 py-2.5 border dark:border-slate-600 rounded-xl bg-slate-50 dark:bg-slate-900 text-xs font-bold outline-none"
+                                />
+                            </div>
+                        </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+                        {/* Expense Register List */}
+                        <div className="lg:col-span-2">
                             <div className="bg-white dark:bg-slate-800 rounded-2xl shadow-sm border dark:border-slate-700 overflow-hidden">
-                                <div className="p-4 bg-slate-50 dark:bg-slate-900 border-b dark:border-slate-700 flex justify-between items-center">
-                                    <h3 className="text-sm font-black uppercase text-slate-500">Recent Transactions</h3>
-                                    <input type="month" value={filterMonth} onChange={e => setFilterMonth(e.target.value)} className="text-xs p-1.5 border rounded bg-white dark:bg-slate-800 dark:border-slate-600 font-bold" />
+                                <div className="p-4 bg-slate-50 dark:bg-slate-900 border-b dark:border-slate-700 flex flex-wrap justify-between items-center gap-2">
+                                    <div>
+                                        <h3 className="text-sm font-black uppercase text-slate-700 dark:text-slate-200">
+                                            खर्च नोंदवही (Expense Register)
+                                        </h3>
+                                        <p className="text-[11px] text-slate-500 font-bold">
+                                            {expensePeriodText} • {formatSalaryTextByNumeralStyle(expenses.length, numeralStyle)} नोंदी
+                                        </p>
+                                    </div>
+                                    <div className="flex flex-wrap gap-2">
+                                        <button
+                                            type="button"
+                                            onClick={handleExportExpenseExcelOfficial}
+                                            disabled={isExportingExpenseExcel || expenses.length === 0}
+                                            className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white rounded-lg flex items-center gap-1.5 font-bold text-xs shadow-sm"
+                                        >
+                                            <Download size={14} /> {isExportingExpenseExcel ? 'Exporting...' : 'Official Excel'}
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={() => window.print()}
+                                            disabled={expenses.length === 0}
+                                            className="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white rounded-lg flex items-center gap-1.5 font-bold text-xs shadow-sm"
+                                        >
+                                            <Printer size={14} /> प्रिंट / PDF
+                                        </button>
+                                    </div>
                                 </div>
-                                <div className="overflow-x-auto">
-                                    <table className="w-full text-left text-sm">
+
+                                <div className="hidden md:block overflow-x-auto">
+                                    <table className="w-full text-left text-xs border-collapse">
+                                        <thead className="bg-slate-100 dark:bg-slate-900 text-slate-600 dark:text-slate-300">
+                                            <tr>
+                                                <th className="p-2.5 border-b dark:border-slate-700 text-center">अ.क्र.</th>
+                                                <th className="p-2.5 border-b dark:border-slate-700">दिनांक / व्हाउचर</th>
+                                                <th className="p-2.5 border-b dark:border-slate-700">प्रकार व तपशील</th>
+                                                <th className="p-2.5 border-b dark:border-slate-700 text-center">पावती</th>
+                                                <th className="p-2.5 border-b dark:border-slate-700 text-right">रक्कम (₹)</th>
+                                                <th className="p-2.5 border-b dark:border-slate-700 text-center">कृती</th>
+                                            </tr>
+                                        </thead>
                                         <tbody className="divide-y dark:divide-slate-700">
                                             {expenses.length === 0 ? (
-                                                <tr><td className="p-10 text-center text-slate-400 italic">No records for this month.</td></tr>
-                                            ) : expenses.map(t => (
-                                                <tr key={t.id} className="hover:bg-slate-50 dark:hover:bg-slate-900/50 transition-colors group">
-                                                    <td className="p-4">
-                                                        <div className="font-black text-slate-800 dark:text-white">{t.expenseCategory?.split('(')[0]}</div>
-                                                        <div className="text-[10px] text-slate-500 font-bold">{format(new Date(t.date), 'dd MMM yyyy')} • {t.details}</div>
+                                                <tr>
+                                                    <td colSpan={6} className="p-10 text-center text-slate-400 italic">
+                                                        या कालावधीत कोणताही खर्च नोंदवलेला नाही.
                                                     </td>
-                                                    <td className="p-4 text-center">
-                                                        {t.receiptUrl && (
-                                                            <button onClick={() => setViewReceipt(t.receiptUrl!)} className="p-2 bg-blue-50 dark:bg-blue-900/30 text-blue-600 dark:text-blue-400 rounded-lg hover:scale-110 transition"><Eye size={16} /></button>
+                                                </tr>
+                                            ) : expenses.map((t, idx) => (
+                                                <tr key={t.id} className="hover:bg-slate-50 dark:hover:bg-slate-900/50 transition-colors">
+                                                    <td className="p-2.5 text-center font-bold">
+                                                        {numeralStyle === 'mr' ? toMarathiDigits(idx + 1) : idx + 1}
+                                                    </td>
+                                                    <td className="p-2.5 whitespace-nowrap">
+                                                        <div className="font-bold text-slate-700 dark:text-slate-200">
+                                                            {formatExpenseDateDisplay(t.date, numeralStyle)}
+                                                        </div>
+                                                        {t.voucherNo && (
+                                                            <div className="text-[10px] text-indigo-600 dark:text-indigo-400 font-bold">
+                                                                व्हि.क्र.: {formatSalaryTextByNumeralStyle(t.voucherNo, numeralStyle)}
+                                                            </div>
                                                         )}
                                                     </td>
-                                                    <td className="p-4 text-right">
-                                                        <div className="font-black text-red-600 dark:text-red-400 text-base">₹{t.amount.toLocaleString()}</div>
-                                                        <div className="text-[9px] text-slate-400 uppercase font-black">{t.bankId ? 'Bank' : 'Cash'}</div>
+                                                    <td className="p-2.5">
+                                                        <div className="font-black text-slate-800 dark:text-white">
+                                                            {formatExpenseCategoryShort(t.expenseCategory)}
+                                                        </div>
+                                                        <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                                                            {t.payeeName ? <span className="font-bold text-slate-700 dark:text-slate-300">{t.payeeName} — </span> : null}
+                                                            {String(t.details || '').replace(/\s*\(Paid via Bank\)\s*$/i, '')}
+                                                        </div>
                                                     </td>
-                                                    <td className="p-4 text-right opacity-0 group-hover:opacity-100 transition-opacity">
-                                                        <button onClick={async () => {
-                                                            const confirmed = await showConfirm({
-                                                                title: 'Delete Expense?',
-                                                                titleMr: 'खर्च हटवायचा?',
-                                                                message: 'This expense record will be permanently deleted.',
-                                                                messageMr: 'हा खर्च रेकॉर्ड कायमचा हटवला जाईल.',
-                                                                icon: '🗑️',
-                                                                confirmText: 'Delete',
-                                                                confirmTextMr: 'हटवा',
-                                                                confirmColor: 'red'
-                                                            });
-                                                            if (confirmed) deleteTransaction(t.id);
-                                                        }} className="text-slate-300 hover:text-red-500"><Trash2 size={16} /></button>
+                                                    <td className="p-2.5 text-center">
+                                                        {t.receiptUrl ? (
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => setViewReceipt(t.receiptUrl!)}
+                                                                className="p-1.5 bg-blue-50 dark:bg-blue-900/30 text-blue-600 dark:text-blue-400 rounded-lg hover:scale-105 transition"
+                                                                title="पावती पहा"
+                                                            >
+                                                                <Eye size={14} />
+                                                            </button>
+                                                        ) : (
+                                                            <span className="text-slate-300 dark:text-slate-600">-</span>
+                                                        )}
+                                                    </td>
+                                                    <td className="p-2.5 text-right whitespace-nowrap">
+                                                        <div className="font-black text-red-600 dark:text-red-400 text-sm">
+                                                            ₹{formatSalaryAmount(t.amount, numeralStyle)}
+                                                        </div>
+                                                        <div className="text-[10px] text-slate-400 font-bold">
+                                                            {resolveExpenseModeLabel(t, societyBanks)}
+                                                        </div>
+                                                    </td>
+                                                    <td className="p-2.5 text-center whitespace-nowrap">
+                                                        <div className="flex items-center justify-center gap-1">
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => handleEditExpense(t)}
+                                                                className="p-1.5 text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-900/30 rounded"
+                                                                title="सुधारा"
+                                                            >
+                                                                <Edit size={14} />
+                                                            </button>
+                                                            <button
+                                                                type="button"
+                                                                onClick={async () => {
+                                                                    const confirmed = await showConfirm({
+                                                                        title: 'Delete Expense?',
+                                                                        titleMr: 'खर्च हटवायचा?',
+                                                                        message: 'This expense record will be permanently deleted.',
+                                                                        messageMr: 'हा खर्च रेकॉर्ड कायमचा हटवला जाईल.',
+                                                                        icon: '🗑️',
+                                                                        confirmText: 'Delete',
+                                                                        confirmTextMr: 'हटवा',
+                                                                        confirmColor: 'red',
+                                                                        requirePin: settings.securityPin || '1234',
+                                                                        pinLabelMr: 'खर्च काढण्यासाठी Security PIN टाका'
+                                                                    });
+                                                                    if (confirmed) deleteTransaction(t.id);
+                                                                }}
+                                                                className="p-1.5 text-red-500 hover:bg-red-50 dark:hover:bg-red-900/30 rounded"
+                                                                title="काढा"
+                                                            >
+                                                                <Trash2 size={14} />
+                                                            </button>
+                                                        </div>
                                                     </td>
                                                 </tr>
                                             ))}
+                                            {expenses.length > 0 && (
+                                                <tr className="bg-slate-50 dark:bg-slate-900 font-black">
+                                                    <td colSpan={4} className="p-2.5 text-right text-slate-700 dark:text-slate-200">
+                                                        एकूण खर्च :-
+                                                    </td>
+                                                    <td className="p-2.5 text-right text-red-600 dark:text-red-400 text-sm">
+                                                        ₹{formatSalaryAmount(totalExpense, numeralStyle)}
+                                                    </td>
+                                                    <td className="p-2.5"></td>
+                                                </tr>
+                                            )}
                                         </tbody>
                                     </table>
+                                </div>
+
+                                {/* Mobile Card View for Expenses */}
+                                <div className="md:hidden p-3 space-y-2.5">
+                                    {expenses.length === 0 ? (
+                                        <div className="p-8 text-center text-xs text-slate-400 italic">या कालावधीत खर्च नोंदी नाहीत.</div>
+                                    ) : expenses.map(t => (
+                                        <div key={t.id} className="p-3 rounded-xl bg-slate-50 dark:bg-slate-900 border dark:border-slate-700 space-y-2">
+                                            <div className="flex justify-between items-start gap-2">
+                                                <div>
+                                                    <div className="font-black text-xs text-slate-800 dark:text-white">
+                                                        {formatExpenseCategoryShort(t.expenseCategory)}
+                                                    </div>
+                                                    <div className="text-[11px] text-slate-500 font-bold">
+                                                        {formatExpenseDateDisplay(t.date, numeralStyle)}
+                                                        {t.voucherNo ? ` • व्हि.क्र.: ${t.voucherNo}` : ''}
+                                                    </div>
+                                                    {(t.payeeName || t.details) && (
+                                                        <div className="text-[11px] text-slate-600 dark:text-slate-300 mt-0.5">
+                                                            {t.payeeName ? `${t.payeeName} — ` : ''}
+                                                            {String(t.details || '').replace(/\s*\(Paid via Bank\)\s*$/i, '')}
+                                                        </div>
+                                                    )}
+                                                </div>
+                                                <div className="text-right shrink-0">
+                                                    <div className="font-black text-red-600 text-sm">₹{formatSalaryAmount(t.amount, numeralStyle)}</div>
+                                                    <div className="text-[10px] text-slate-400">{t.bankId ? 'Bank' : 'Cash'}</div>
+                                                </div>
+                                            </div>
+                                            <div className="flex items-center gap-2">
+                                                {t.receiptUrl && (
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => setViewReceipt(t.receiptUrl!)}
+                                                        className="px-2.5 py-1.5 rounded-lg bg-blue-50 dark:bg-blue-900/30 text-blue-600 dark:text-blue-300 text-xs font-bold flex items-center gap-1"
+                                                    >
+                                                        <Eye size={13} /> पावती
+                                                    </button>
+                                                )}
+                                                <button
+                                                    type="button"
+                                                    onClick={() => handleEditExpense(t)}
+                                                    className="flex-1 py-1.5 rounded-lg bg-blue-600 text-white text-xs font-bold flex items-center justify-center gap-1"
+                                                >
+                                                    <Edit size={13} /> सुधारा
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    onClick={async () => {
+                                                        const confirmed = await showConfirm({
+                                                            title: 'Delete Expense?',
+                                                            titleMr: 'खर्च हटवायचा?',
+                                                            message: 'This expense record will be permanently deleted.',
+                                                            messageMr: 'हा खर्च रेकॉर्ड कायमचा हटवला जाईल.',
+                                                            icon: '🗑️',
+                                                            confirmText: 'Delete',
+                                                            confirmTextMr: 'हटवा',
+                                                            confirmColor: 'red',
+                                                            requirePin: settings.securityPin || '1234',
+                                                            pinLabelMr: 'खर्च काढण्यासाठी Security PIN टाका'
+                                                        });
+                                                        if (confirmed) deleteTransaction(t.id);
+                                                    }}
+                                                    className="flex-1 py-1.5 rounded-lg bg-red-600 text-white text-xs font-bold flex items-center justify-center gap-1"
+                                                >
+                                                    <Trash2 size={13} /> काढा
+                                                </button>
+                                            </div>
+                                        </div>
+                                    ))}
                                 </div>
                             </div>
                         </div>
 
-                        {/* Analysis Section */}
+                        {/* Analysis & Dynamic Insights Section */}
                         <div className="space-y-4">
-                            <div className="bg-white dark:bg-slate-800 p-6 rounded-2xl shadow-sm border dark:border-slate-700">
-                                <h3 className="text-sm font-black uppercase text-slate-500 mb-2 flex items-center gap-2"><PieIcon size={16} /> Spending Split</h3>
+                            <div className="bg-white dark:bg-slate-800 p-5 rounded-2xl shadow-sm border dark:border-slate-700">
+                                <h3 className="text-sm font-black uppercase text-slate-500 mb-2 flex items-center gap-2">
+                                    <PieIcon size={16} /> खर्चाची विभागणी (Split)
+                                </h3>
                                 <div className="h-64 w-full" style={{ minWidth: 0, minHeight: 256 }}>
-                                    {chartData.length > 0 && (
+                                    {chartData.length > 0 ? (
                                         <ResponsiveContainer width="100%" height={256} minWidth={0} initialDimension={{ width: 320, height: 256 }}>
                                             <PieChart>
                                                 <Pie data={chartData} cx="50%" cy="50%" innerRadius={45} outerRadius={65} paddingAngle={5} dataKey="value">
@@ -951,25 +1446,53 @@ const Expenses = () => {
                                                 <Legend iconType="circle" wrapperStyle={{ fontSize: '10px', fontWeight: 'bold' }} />
                                             </PieChart>
                                         </ResponsiveContainer>
+                                    ) : (
+                                        <div className="h-full flex items-center justify-center text-xs text-slate-400 italic">
+                                            चार्टसाठी खर्च डेटा उपलब्ध नाही.
+                                        </div>
                                     )}
                                 </div>
                             </div>
 
-                            <div className="bg-gradient-to-br from-indigo-600 to-purple-700 p-5 rounded-2xl shadow-xl text-white relative overflow-hidden">
+                            <div className="bg-gradient-to-br from-indigo-600 to-purple-700 p-5 rounded-2xl shadow-xl text-white relative overflow-hidden space-y-2">
                                 <Sparkles className="absolute -right-2 -top-2 opacity-20" size={80} />
-                                <h4 className="text-sm font-black uppercase tracking-widest mb-3 flex items-center gap-2"><Sparkles size={16} /> AI Insight</h4>
-                                <p className="text-xs font-medium leading-relaxed opacity-90">
-                                    या महिन्यात 'चहा-पाणी' खर्च मागील महिन्यापेक्षा १२% ने कमी झाला आहे. 'स्टेशनरी' खर्च सर्वात जास्त आहे, शक्य असल्यास ठोक खरेदीचा विचार करा.
-                                </p>
+                                <h4 className="text-sm font-black uppercase tracking-widest flex items-center gap-2">
+                                    <Sparkles size={16} /> खर्चाचे विश्लेषण (Live Insight)
+                                </h4>
+                                {expenseInsights.count === 0 ? (
+                                    <p className="text-xs font-medium leading-relaxed opacity-90">
+                                        {expensePeriodText} साठी अद्याप कोणतीही खर्च नोंद नाही. नवीन खर्च नोंदवल्यानंतर येथे थेट विश्लेषण दिसेल.
+                                    </p>
+                                ) : (
+                                    <div className="text-xs space-y-1.5 font-medium leading-relaxed opacity-95">
+                                        <p>
+                                            • सर्वाधिक खर्च: <b>{expenseInsights.topCategoryName}</b> — ₹{formatSalaryAmount(expenseInsights.topCategoryAmount, numeralStyle)} ({expenseInsights.topCategoryShare}%)
+                                        </p>
+                                        {expenseInsights.changePercent !== null && (
+                                            <p>
+                                                • मागील महिन्याच्या तुलनेत खर्च{' '}
+                                                <b>
+                                                    {Math.abs(expenseInsights.changePercent)}%{' '}
+                                                    {expenseInsights.changePercent >= 0 ? 'वाढला' : 'कमी झाला'}
+                                                </b>{' '}
+                                                आहे (मागील: ₹{formatSalaryAmount(expenseInsights.prevMonthAmount, numeralStyle)}).
+                                            </p>
+                                        )}
+                                        <p>
+                                            • पगार (₹{formatSalaryAmount(expenseInsights.matchingSalariesNet, numeralStyle)}) + कार्यालयीन खर्च (₹{formatSalaryAmount(expenseInsights.totalAmount, numeralStyle)}) = एकूण संस्था खर्च{' '}
+                                            <b>₹{formatSalaryAmount(expenseInsights.combinedOutflow, numeralStyle)}</b>.
+                                        </p>
+                                    </div>
+                                )}
                             </div>
                         </div>
                     </div>
-                </>
+                </div>
             )}
 
             {/* Staff Salary Tab Content */}
             {activeTab === 'salary' && (
-                <div className="space-y-4" style={{ fontFamily: SALARY_UI_FONT }}>
+                <div className={`space-y-4 ${numeralStyle === 'en' ? 'numerals-en' : ''}`} style={{ fontFamily: SALARY_UI_FONT }}>
                     {/* Summary Cards */}
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                         <div className="bg-white dark:bg-slate-800 p-4 rounded-2xl shadow-sm border dark:border-slate-700">
@@ -1184,11 +1707,11 @@ const Expenses = () => {
 
                             <div className="flex flex-wrap items-center gap-2">
                                 <span className="text-[11px] font-bold text-slate-500">अंक:</span>
-                                <div className="flex rounded-lg overflow-hidden border dark:border-slate-700">
+                                <div className="flex rounded-lg overflow-hidden border dark:border-slate-700 numerals-en">
                                     <button
                                         type="button"
                                         onClick={() => updateSalaryHeaderSetting({ defaultNumeralStyle: 'mr' })}
-                                        className={`px-2.5 py-1 text-[11px] font-bold transition ${
+                                        className={`px-2.5 py-1 text-[11px] font-bold transition numerals-en ${
                                             numeralStyle === 'mr'
                                                 ? 'bg-slate-900 text-white dark:bg-blue-600'
                                                 : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300'
@@ -1199,7 +1722,7 @@ const Expenses = () => {
                                     <button
                                         type="button"
                                         onClick={() => updateSalaryHeaderSetting({ defaultNumeralStyle: 'en' })}
-                                        className={`px-2.5 py-1 text-[11px] font-bold transition ${
+                                        className={`px-2.5 py-1 text-[11px] font-bold transition numerals-en ${
                                             numeralStyle === 'en'
                                                 ? 'bg-slate-900 text-white dark:bg-blue-600'
                                                 : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300'
@@ -1582,48 +2105,114 @@ const Expenses = () => {
                 </div>
             )}
 
-            {/* Add Expense Modal */}
+            {/* Add/Edit Expense Modal */}
             {showExpenseModal && (
-                <div className="fixed inset-0 bg-black/70 z-[80] flex items-center justify-center p-4 backdrop-blur-sm">
-                    <div className="bg-white dark:bg-slate-800 rounded-3xl shadow-2xl w-full max-w-md border dark:border-slate-700 overflow-hidden animate-fade-in-up">
+                <div className="fixed inset-0 bg-black/70 z-[80] flex items-center justify-center p-4 backdrop-blur-sm overflow-y-auto">
+                    <div className="bg-white dark:bg-slate-800 rounded-3xl shadow-2xl w-full max-w-lg border dark:border-slate-700 overflow-hidden animate-fade-in-up my-6">
                         <div className="p-4 bg-slate-900 text-white flex justify-between items-center">
-                            <h3 className="font-black text-lg">NEW EXPENSE</h3>
-                            <button onClick={() => setShowExpenseModal(false)} className="bg-slate-800 p-1.5 rounded-full"><X size={20} /></button>
+                            <h3 className="font-black text-base">{editingExpense ? 'खर्च नोंद सुधारा (EDIT EXPENSE)' : 'नवीन खर्च जोडा (NEW EXPENSE)'}</h3>
+                            <button type="button" onClick={() => { setShowExpenseModal(false); resetExpenseForm(); }} className="bg-slate-800 p-1.5 rounded-full"><X size={20} /></button>
                         </div>
 
-                        <form onSubmit={handleExpenseSubmit} className="p-6 space-y-4">
+                        <form onSubmit={handleExpenseSubmit} className="p-5 space-y-3.5 max-h-[82vh] overflow-y-auto">
                             <div className="grid grid-cols-2 gap-3">
                                 <div>
-                                    <label className="text-[10px] font-black text-slate-500 uppercase block mb-1">Date</label>
-                                    <input type="date" required value={date} onChange={e => setDate(e.target.value)} className="w-full p-2.5 border dark:border-slate-600 rounded-xl bg-slate-50 dark:bg-slate-900 text-sm font-bold" />
+                                    <label className="text-[10px] font-black text-slate-500 uppercase block mb-1">दिनांक (Date) *</label>
+                                    <input type="date" required value={date} onChange={e => setDate(e.target.value)} className="w-full p-2.5 border dark:border-slate-600 rounded-xl bg-slate-50 dark:bg-slate-900 text-xs font-bold" />
                                 </div>
                                 <div>
-                                    <label className="text-[10px] font-black text-slate-500 uppercase block mb-1">Paid Via</label>
-                                    <select value={bankId} onChange={e => setBankId(e.target.value)} className="w-full p-2.5 border dark:border-slate-600 rounded-xl bg-slate-50 dark:bg-slate-900 text-sm font-bold">
+                                    <label className="text-[10px] font-black text-slate-500 uppercase block mb-1">माध्यम (Paid Via)</label>
+                                    <select value={bankId} onChange={e => setBankId(e.target.value)} className="w-full p-2.5 border dark:border-slate-600 rounded-xl bg-slate-50 dark:bg-slate-900 text-xs font-bold">
                                         <option value="Cash">Cash (रोख)</option>
                                         {societyBanks.map(b => <option key={b.id} value={b.id}>{b.bankName} ({b.accountNo})</option>)}
                                     </select>
                                 </div>
                             </div>
 
-                            <div>
-                                <label className="text-[10px] font-black text-slate-500 uppercase block mb-1">Category</label>
-                                <select value={category} onChange={e => setCategory(e.target.value)} className="w-full p-2.5 border dark:border-slate-600 rounded-xl bg-slate-50 dark:bg-slate-900 text-sm font-bold">
-                                    {EXPENSE_CATEGORIES.map(c => <option key={c} value={c}>{c}</option>)}
-                                </select>
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                <div>
+                                    <label className="text-[10px] font-black text-slate-500 uppercase block mb-1">खर्चाचा प्रकार (Category)</label>
+                                    <select value={category} onChange={e => setCategory(e.target.value)} className="w-full p-2.5 border dark:border-slate-600 rounded-xl bg-slate-50 dark:bg-slate-900 text-xs font-bold">
+                                        {EXPENSE_CATEGORIES.map(c => <option key={c} value={c}>{c}</option>)}
+                                    </select>
+                                </div>
+                                <div>
+                                    <label className="text-[10px] font-black text-slate-500 uppercase block mb-1">व्हाउचर / बिल क्र. (ऐच्छिक)</label>
+                                    <input
+                                        type="text"
+                                        value={voucherNo}
+                                        onChange={e => setVoucherNo(e.target.value)}
+                                        placeholder="उदा. V-105"
+                                        className="w-full p-2.5 border dark:border-slate-600 rounded-xl bg-slate-50 dark:bg-slate-900 text-xs font-bold"
+                                    />
+                                </div>
+                            </div>
+
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                <div>
+                                    <label className="text-[10px] font-black text-slate-500 uppercase block mb-1">रक्कम (₹) *</label>
+                                    <input type="number" required min="1" step="0.01" value={amount || ''} onChange={e => setAmount(Number(e.target.value))} className="w-full p-2.5 border dark:border-slate-600 rounded-xl bg-slate-50 dark:bg-slate-900 text-xl font-black text-red-600" placeholder="0.00" />
+                                </div>
+                                <div>
+                                    <label className="text-[10px] font-black text-slate-500 uppercase block mb-1">कोणास दिले / दुकान (ऐच्छिक)</label>
+                                    <input
+                                        type="text"
+                                        value={payeeName}
+                                        onChange={e => setPayeeName(e.target.value)}
+                                        placeholder="दुकान / व्यक्तीचे नाव..."
+                                        className="w-full p-2.5 border dark:border-slate-600 rounded-xl bg-slate-50 dark:bg-slate-900 text-xs font-bold"
+                                    />
+                                </div>
                             </div>
 
                             <div>
-                                <label className="text-[10px] font-black text-slate-500 uppercase block mb-1">Amount (₹)</label>
-                                <input type="number" required min="1" value={amount || ''} onChange={e => setAmount(Number(e.target.value))} className="w-full p-3 border dark:border-slate-600 rounded-xl bg-slate-50 dark:bg-slate-900 text-2xl font-black text-red-600" placeholder="0.00" />
+                                <label className="text-[10px] font-black text-slate-500 uppercase block mb-1">तपशील (Details) *</label>
+                                <input type="text" required value={details} onChange={e => setDetails(e.target.value)} className="w-full p-2.5 border dark:border-slate-600 rounded-xl bg-slate-50 dark:bg-slate-900 text-xs font-bold" placeholder="खर्चाचे सविस्तर वर्णन..." />
                             </div>
 
-                            <div>
-                                <label className="text-[10px] font-black text-slate-500 uppercase block mb-1">Details</label>
-                                <input type="text" required value={details} onChange={e => setDetails(e.target.value)} className="w-full p-2.5 border dark:border-slate-600 rounded-xl bg-slate-50 dark:bg-slate-900 text-sm font-bold" placeholder="तपशील..." />
+                            {/* Bill / Receipt Photo Upload */}
+                            <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-900 border dark:border-slate-700 space-y-2">
+                                <div className="flex items-center justify-between gap-2">
+                                    <span className="text-[11px] font-bold text-slate-600 dark:text-slate-300 flex items-center gap-1.5">
+                                        <Upload size={14} className="text-indigo-600" /> पावती / बिल फोटो (ऐच्छिक)
+                                    </span>
+                                    {receiptBase64 && (
+                                        <button
+                                            type="button"
+                                            onClick={() => setReceiptBase64('')}
+                                            className="text-[10px] font-bold text-red-600 hover:underline"
+                                        >
+                                            फोटो काढा
+                                        </button>
+                                    )}
+                                </div>
+                                <input
+                                    type="file"
+                                    accept="image/*"
+                                    onChange={handlePhotoUpload}
+                                    disabled={isCompressingReceipt}
+                                    className="w-full text-xs text-slate-500 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-bold file:bg-indigo-50 file:text-indigo-700 hover:file:bg-indigo-100"
+                                />
+                                {isCompressingReceipt && (
+                                    <div className="text-[10px] text-indigo-600 font-bold">फोटो प्रोसेस होत आहे...</div>
+                                )}
+                                {receiptBase64 && (
+                                    <div className="flex items-center gap-3 pt-1">
+                                        <img src={receiptBase64} alt="Receipt preview" className="h-14 w-14 object-cover rounded-lg border dark:border-slate-600" />
+                                        <button
+                                            type="button"
+                                            onClick={() => setViewReceipt(receiptBase64)}
+                                            className="text-xs font-bold text-blue-600 hover:underline flex items-center gap-1"
+                                        >
+                                            <Eye size={13} /> मोठा फोटो पहा
+                                        </button>
+                                    </div>
+                                )}
                             </div>
 
-                            <button type="submit" className="w-full bg-slate-900 text-white py-4 rounded-2xl font-black uppercase tracking-widest hover:bg-black transition shadow-xl active:scale-95">SAVE EXPENSE</button>
+                            <button type="submit" disabled={isCompressingReceipt} className="w-full bg-slate-900 text-white py-3.5 rounded-2xl font-black uppercase tracking-widest hover:bg-black transition shadow-xl active:scale-95 disabled:opacity-50">
+                                {editingExpense ? 'UPDATE EXPENSE' : 'SAVE EXPENSE'}
+                            </button>
                         </form>
                     </div>
                 </div>
@@ -2360,9 +2949,70 @@ const Expenses = () => {
             )}
         </div>
 
+        {/* Dedicated Official A4 Print View for Expenses Register */}
+        {activeTab === 'expenses' && (
+            <div className="hidden print:block bg-white text-black p-6" style={{ fontFamily: SALARY_UI_FONT }}>
+                <div className="text-center font-bold text-lg pb-2">{activeStatementTitle}</div>
+                <div className="flex justify-between items-center text-xs font-semibold pb-2 px-1">
+                    <span>कार्यालयीन खर्च रजिस्टर</span>
+                    <span>{expensePeriodText}</span>
+                    <span>एकूण नोंदी: {formatSalaryTextByNumeralStyle(expenses.length, numeralStyle)}</span>
+                </div>
+
+                <table className="w-full border-collapse text-xs">
+                    <thead>
+                        <tr>
+                            <th className="border border-black p-1.5 text-center font-bold">अ. क्र.</th>
+                            <th className="border border-black p-1.5 text-center font-bold">दिनांक</th>
+                            <th className="border border-black p-1.5 text-center font-bold">व्हाउचर क्र.</th>
+                            <th className="border border-black p-1.5 text-left font-bold">खर्चाचा प्रकार</th>
+                            <th className="border border-black p-1.5 text-left font-bold">तपशील / कोणास दिले</th>
+                            <th className="border border-black p-1.5 text-center font-bold">माध्यम</th>
+                            <th className="border border-black p-1.5 text-right font-bold">रक्कम (₹)</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {[...expenses]
+                            .sort((a, b) => a.date.localeCompare(b.date) || a.timestamp - b.timestamp)
+                            .map((t, idx) => (
+                                <tr key={t.id}>
+                                    <td className="border border-black p-1.5 text-center">
+                                        {numeralStyle === 'mr' ? toMarathiDigits(idx + 1) : idx + 1}
+                                    </td>
+                                    <td className="border border-black p-1.5 text-center">{formatExpenseDateDisplay(t.date, numeralStyle)}</td>
+                                    <td className="border border-black p-1.5 text-center">
+                                        {t.voucherNo ? formatSalaryTextByNumeralStyle(t.voucherNo, numeralStyle) : '-'}
+                                    </td>
+                                    <td className="border border-black p-1.5">{formatExpenseCategoryShort(t.expenseCategory)}</td>
+                                    <td className="border border-black p-1.5">
+                                        {t.payeeName ? `${t.payeeName} — ` : ''}
+                                        {String(t.details || '').replace(/\s*\(Paid via Bank\)\s*$/i, '')}
+                                    </td>
+                                    <td className="border border-black p-1.5 text-center">
+                                        {formatSalaryTextByNumeralStyle(resolveExpenseModeLabel(t, societyBanks), numeralStyle)}
+                                    </td>
+                                    <td className="border border-black p-1.5 text-right font-bold">
+                                        {formatSalaryAmount(t.amount, numeralStyle)}
+                                    </td>
+                                </tr>
+                            ))}
+                        <tr className="font-bold">
+                            <td colSpan={6} className="border border-black p-1.5 text-right">एकूण खर्च :-</td>
+                            <td className="border border-black p-1.5 text-right">{formatSalaryAmount(totalExpense, numeralStyle)}</td>
+                        </tr>
+                    </tbody>
+                </table>
+
+                <div className="mt-14 flex justify-between px-8 text-xs font-bold">
+                    <span>सचिव</span>
+                    <span>अध्यक्ष</span>
+                </div>
+            </div>
+        )}
+
         {/* Dedicated Official A4 Print View for Staff Salary Statement */}
         {activeTab === 'salary' && (
-            <div className="hidden print:block bg-white text-black p-6" style={{ fontFamily: SALARY_UI_FONT }}>
+            <div className={`hidden print:block bg-white text-black p-6 ${numeralStyle === 'en' ? 'numerals-en' : ''}`} style={{ fontFamily: SALARY_UI_FONT }}>
                 <div className="text-center font-bold text-lg pb-2">
                     {activeStatementTitle}
                 </div>

@@ -355,7 +355,7 @@ const Settings = () => {
                 <p className="text-xs text-slate-500 mb-4 italic">या सेटिंग्ज फक्त याच मोबाईलमध्ये सेव्ह होतील. (Local only)</p>
 
                 {/* AI Assistant Toggle moved here as requested */}
-                <div className="mb-6 p-4 bg-blue-50 dark:bg-blue-900/20 rounded-xl border border-blue-100 dark:border-blue-800 flex items-center justify-between">
+                <div className="mb-4 p-4 bg-blue-50 dark:bg-blue-900/20 rounded-xl border border-blue-100 dark:border-blue-800 flex items-center justify-between">
                     <div className="flex items-center gap-3">
                         <div className={`p-2 rounded-xl ${localSettings.enableAI ? 'bg-blue-100 text-blue-600 dark:bg-blue-900/30 dark:text-blue-400' : 'bg-slate-100 text-slate-400 dark:bg-slate-700 dark:text-slate-500'}`}>
                             <Bot size={24} />
@@ -371,6 +371,68 @@ const Settings = () => {
                     >
                         <span className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${localSettings.enableAI ? 'translate-x-6' : 'translate-x-1'}`} />
                     </button>
+                </div>
+
+                {/* Global App Numerals (Marathi / English) Setting */}
+                <div className="mb-5 p-4 bg-emerald-50 dark:bg-emerald-900/20 rounded-xl border border-emerald-200 dark:border-emerald-800 space-y-2.5">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                        <div>
+                            <h4 className="font-bold text-slate-800 dark:text-white text-sm">
+                                App अंक भाषा (Global Marathi / English Numerals)
+                            </h4>
+                            <p className="text-[11px] text-slate-600 dark:text-slate-300">
+                                संपूर्ण App मध्ये (Dashboard, सभासद, व्यवहार, खर्च, पगार, NCL व रिपोर्ट्स) अंक मराठीत की इंग्रजीत दिसावेत ते निवडा
+                            </p>
+                        </div>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2.5">
+                        <button
+                            type="button"
+                            onClick={() => {
+                                updateSettings({
+                                    appNumeralLanguage: 'mr',
+                                    salarySettings: {
+                                        ...(settings.salarySettings || {}),
+                                        defaultNumeralStyle: 'mr'
+                                    }
+                                });
+                                showToast('संपूर्ण App चे अंक मराठी (१,२३४) केले आहेत!', 'success', 'अंक भाषा बदल');
+                            }}
+                            className={`p-3 rounded-xl border text-left transition numerals-en ${
+                                (settings.appNumeralLanguage || 'mr') === 'mr'
+                                    ? 'bg-emerald-600 text-white border-emerald-600 shadow'
+                                    : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-600 hover:bg-emerald-100/50'
+                            }`}
+                        >
+                            <div className="font-black text-sm">मराठी अंक (१,२३४)</div>
+                            <div className={`text-[10px] ${(settings.appNumeralLanguage || 'mr') === 'mr' ? 'text-emerald-100' : 'text-slate-500'}`}>
+                                ₹२०,००० • १४२५ • २०२६
+                            </div>
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => {
+                                updateSettings({
+                                    appNumeralLanguage: 'en',
+                                    salarySettings: {
+                                        ...(settings.salarySettings || {}),
+                                        defaultNumeralStyle: 'en'
+                                    }
+                                });
+                                showToast('संपूर्ण App चे अंक इंग्रजी (1,234) केले आहेत!', 'success', 'अंक भाषा बदल');
+                            }}
+                            className={`p-3 rounded-xl border text-left transition numerals-en ${
+                                settings.appNumeralLanguage === 'en'
+                                    ? 'bg-blue-600 text-white border-blue-600 shadow'
+                                    : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-600 hover:bg-blue-100/50'
+                            }`}
+                        >
+                            <div className="font-black text-sm">इंग्रजी अंक (1,234)</div>
+                            <div className={`text-[10px] ${settings.appNumeralLanguage === 'en' ? 'text-blue-100' : 'text-slate-500'}`}>
+                                ₹20,000 • 1425 • 2026
+                            </div>
+                        </button>
+                    </div>
                 </div>
 
                 <div className="grid grid-cols-3 gap-4 mb-2">

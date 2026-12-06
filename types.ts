@@ -52,6 +52,8 @@ export interface Transaction {
   waivedAmount?: number;  // Admin द्वारे माफ केलेली रक्कम (कर्ज माफी) - Bank Incentive साठी मूळ कर्ज रक्कम मिळवण्यासाठी
   previousLoanCalculationDate?: string;
   expenseCategory?: string;
+  voucherNo?: string; // Bill / Voucher number for Expense Register
+  payeeName?: string; // Recipient / vendor name for Expense Register
   bankId?: string; // Link to society bank if it's a bank transaction
   receiptUrl?: string; // Image of the bill
   isGovtWaiver?: boolean;
@@ -461,6 +463,8 @@ export interface AppSettings {
   financialYearStart: string;
   financialYearEnd: string;
   memberNameLanguage?: 'mr' | 'en';
+  appNumeralLanguage?: 'mr' | 'en';
+  expenseMonthlyBudget?: number;
   reportHeaders: ReportHeaders;
   columnLabelOverrides?: Record<string, string>;
   boardMembers: string[];
