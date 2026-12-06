@@ -351,7 +351,7 @@ export interface Member {
   designation?: string;
   dob: string;
   membershipDate?: string;
-  category: 'ST' | 'SC' | 'OBC' | 'OPEN';
+  category: 'ST' | 'SC' | 'OBC' | 'OPEN' | 'NT';
   memberNo: string;
   bankAccountNo: string;
   landArea: string;

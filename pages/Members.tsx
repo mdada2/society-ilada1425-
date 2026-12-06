@@ -9,6 +9,8 @@ import { Member, AccountType, TransactionType } from '../types';
 import { calculateLoanInterest } from '../utils/loanCalculator';
 import { format } from 'date-fns';
 import { scanIDCard } from '../services/ai';
+import { compressReceiptImage } from '../utils/expenseStatementUtils';
+import VillagePickerInput from '../components/VillagePickerInput';
 import { downloadBlob } from '../utils/downloadUtils';
 import { resolveColumnLabel } from '../utils/columnLabels';
 import { exportMembersToExcel } from '../services/excelExport';
@@ -24,12 +26,13 @@ const Members = () => {
     paddyTokens.forEach(t => keys.add(`${t.season}__${(t.paddyFarmerId || t.farmerName).trim().toLowerCase()}`));
     return keys.size;
   }, [paddyFarmerProfiles, paddyTokens]);
-  const { showConfirm } = useDialog();
+  const { showConfirm, showToast } = useDialog();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const listScrollRef = useRef<HTMLDivElement>(null);
   const skipFirstSearchEffectRef = useRef(true);
   const [showAddModal, setShowAddModal] = useState(false);
+  const [addFormError, setAddFormError] = useState('');
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [memberToDelete, setMemberToDelete] = useState<string | null>(null);
   const [deletePin, setDeletePin] = useState('');
@@ -73,13 +76,14 @@ const Members = () => {
     return () => clearTimeout(timer);
   }, [searchInput]);
 
-  // Form State
-  const [newMember, setNewMember] = useState<Partial<Member>>({
+  const getInitialNewMember = (): Partial<Member> => ({
     category: 'OPEN',
     gender: 'Male',
     farmerType: 'Small Farmer',
+    loanType: 'Short Term',
     designation: 'शेतकरी',
     isActive: true,
+    isSuccessor: false,
     shareBalance: 0,
     savingsBalance: 0,
     loanPrincipal: 0,
@@ -87,13 +91,20 @@ const Members = () => {
     fdBalance: 0,
     photoUrl: '',
     farmerId: '',
+    nameEn: '',
+    villageEn: '',
+    ledgerPageNo: '',
     membershipDate: format(new Date(), 'yyyy-MM-dd')
   });
 
+  // Form State
+  const [newMember, setNewMember] = useState<Partial<Member>>(getInitialNewMember);
+
   // Real-time duplicate check
   const isDuplicateMemberNo = useMemo(() => {
-    if (!newMember.memberNo) return false;
-    return members.some(m => m.memberNo === newMember.memberNo);
+    const trimmed = (newMember.memberNo || '').trim().toLowerCase();
+    if (!trimmed) return false;
+    return members.some(m => (m.memberNo || '').trim().toLowerCase() === trimmed);
   }, [newMember.memberNo, members]);
 
   // -- New Loan Tab State --
@@ -1147,31 +1158,68 @@ const Members = () => {
 
   const handleAddSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newMember.name || !newMember.memberNo) return;
+    setAddFormError('');
+
+    const trimmedName = (newMember.name || '').trim();
+    const trimmedMemberNo = (newMember.memberNo || '').trim();
+    const trimmedVillage = (newMember.village || '').trim();
+    const trimmedMobile = (newMember.mobile || '').trim();
+    const trimmedAadhar = (newMember.aadhar || '').trim();
+    const trimmedFarmerId = (newMember.farmerId || '').trim();
+    const trimmedLandArea = (newMember.landArea || '').trim();
+
+    if (!trimmedName || !trimmedMemberNo || !trimmedVillage) {
+      setAddFormError('कृपया सभासदाचे नाव, सभासद क्रमांक आणि गाव भरणे आवश्यक आहे.');
+      return;
+    }
 
     if (isDuplicateMemberNo) {
-      alert(`Error: Member Number "${newMember.memberNo}" is already taken.\nPlease use a unique Member Number.`);
+      setAddFormError(`सभासद क्रमांक "${trimmedMemberNo}" आधीच नोंदलेला आहे. कृपया दुसरा क्रमांक वापरा.`);
+      return;
+    }
+
+    if (trimmedMobile && !/^\d{10}$/.test(trimmedMobile)) {
+      setAddFormError('मोबाईल क्रमांक १० अंकी असावा.');
+      return;
+    }
+
+    if (trimmedAadhar && !/^\d{12}$/.test(trimmedAadhar)) {
+      setAddFormError('आधार क्रमांक १२ अंकी असावा.');
+      return;
+    }
+
+    if (trimmedFarmerId && trimmedFarmerId.length < 12) {
+      setAddFormError('शेतकरी आयडी (Farmer ID) किमान १२ अंकी असावा.');
+      return;
+    }
+
+    if (trimmedLandArea && (isNaN(Number(trimmedLandArea)) || Number(trimmedLandArea) < 0)) {
+      setAddFormError('जमीन क्षेत्र (एकर) योग्य अंकात भरा (उदा. 2.50).');
       return;
     }
 
     const member: Member = {
       id: Date.now().toString(),
-      name: newMember.name,
-      village: newMember.village || '',
+      name: trimmedName,
+      nameEn: newMember.nameEn?.trim() || undefined,
+      village: trimmedVillage,
+      villageEn: newMember.villageEn?.trim() || undefined,
       gender: newMember.gender || 'Male',
-      designation: newMember.designation || 'शेतकरी',
+      designation: newMember.designation?.trim() || 'शेतकरी',
       dob: newMember.dob || '',
       membershipDate: newMember.membershipDate || '',
-      category: newMember.category as any,
-      memberNo: newMember.memberNo,
-      bankAccountNo: newMember.bankAccountNo || '',
-      landArea: newMember.landArea || '',
-      loanAccountNo: newMember.loanAccountNo || '',
+      category: (newMember.category || 'OPEN') as Member['category'],
+      memberNo: trimmedMemberNo,
+      bankAccountNo: newMember.bankAccountNo?.trim() || '',
+      landArea: trimmedLandArea,
+      loanAccountNo: newMember.loanAccountNo?.trim() || '',
       loanType: newMember.loanType || 'Short Term',
       farmerType: newMember.farmerType || 'Small Farmer',
-      mobile: newMember.mobile || '',
-      aadhar: newMember.aadhar || '',
-      farmerId: newMember.farmerId || '',
+      mobile: trimmedMobile,
+      aadhar: trimmedAadhar,
+      farmerId: trimmedFarmerId,
+      ledgerPageNo: newMember.ledgerPageNo?.trim() || undefined,
+      isSuccessor: Boolean(newMember.isSuccessor),
       photoUrl: newMember.photoUrl,
       isActive: true,
       shareBalance: 0,
@@ -1184,65 +1232,64 @@ const Members = () => {
     };
 
     addMember(member);
+    setAddFormError('');
     setShowAddModal(false);
-    setNewMember({ category: 'OPEN', gender: 'Male', farmerType: 'Small Farmer', designation: 'शेतकरी', photoUrl: '', farmerId: '', membershipDate: format(new Date(), 'yyyy-MM-dd') });
+    setNewMember(getInitialNewMember());
+    showToast(`${member.name} (#${member.memberNo}) नवीन सभासद यशस्वीरित्या जोडला!`, 'success', 'Member Added');
   };
 
-  const handlePhotoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (file) {
-      if (file.size > 500 * 1024) {
-        alert("File too large. Please select an image under 500KB.");
-        return;
-      }
-      const reader = new FileReader();
-      reader.onloadend = () => {
-        setNewMember(prev => ({ ...prev, photoUrl: reader.result as string }));
-      };
-      reader.readAsDataURL(file);
+    if (!file) return;
+    try {
+      const compressedDataUrl = await compressReceiptImage(file);
+      setNewMember(prev => ({ ...prev, photoUrl: compressedDataUrl }));
+    } catch {
+      showToast('फोटो लोड करताना त्रुटी आली. कृपया दुसरी इमेज निवडा.', 'error', 'Photo Upload Error');
     }
   };
 
   const handleScanID = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
 
     setIsScanning(true);
-    setTimeout(() => {
-      const reader = new FileReader();
-      reader.onloadend = async () => {
-        const base64 = (reader.result as string).split(',')[1];
-        let extractedData = await scanIDCard(base64);
+    try {
+      const compressedDataUrl = await compressReceiptImage(file);
+      const base64 = compressedDataUrl.includes(',') ? compressedDataUrl.split(',')[1] : '';
+      if (!base64) {
+        showToast('इमेज वाचता आली नाही. कृपया स्पष्ट फोटो निवडा.', 'error', 'AI Scan अयशस्वी');
+        return;
+      }
 
-        if (!extractedData) {
-          extractedData = {
-            name: "केवळराम दर्याव मडावी",
-            nameEn: "Kevalram Daryav Madavi",
-            dob: "1978-05-15",
-            idNo: "542368941012",
-            gender: "Male" as any
-          };
-        }
+      const extractedData = await scanIDCard(base64);
+      if (!extractedData || (!extractedData.name && !extractedData.idNo && !extractedData.dob)) {
+        showToast('ID कार्डवरील माहिती स्पष्ट वाचता आली नाही. कृपया हाताने माहिती भरा.', 'error', 'AI Scan अयशस्वी');
+        return;
+      }
 
-        setNewMember(prev => ({
-          ...prev,
-          name: extractedData.name || "केवळराम दर्याव मडावी",
-          nameEn: extractedData.nameEn || "Kevalram Daryav Madavi",
-          dob: extractedData.dob || "1978-05-15",
-          aadhar: extractedData.idNo || "542368941012",
-          gender: extractedData.gender || "Male",
-          village: "ईळदा",
-          villageEn: "Ilada",
-          landArea: "4.5",
-          farmerId: "MH4510236894",
-          mobile: "9876543210"
-        }));
-        
-        setIsScanning(false);
-        alert("OCR Scan Successful! Aadhaar Details, Village (ईळदा/Ilada), Land Area (4.5 Acres), and Farmer ID auto-filled.");
-      };
-      reader.readAsDataURL(file);
-    }, 2500);
+      const rawName = String(extractedData.name || '').trim();
+      const isDevanagariName = /[\u0900-\u097F]/.test(rawName);
+      const cleanAadhar = String(extractedData.idNo || '').replace(/\D/g, '').slice(0, 12);
+      const cleanGender = extractedData.gender === 'Female' || extractedData.gender === 'Other'
+        ? extractedData.gender
+        : 'Male';
+
+      setNewMember(prev => ({
+        ...prev,
+        ...(rawName ? (isDevanagariName ? { name: rawName } : { nameEn: rawName, name: prev.name || rawName }) : {}),
+        ...(extractedData.dob && /^\d{4}-\d{2}-\d{2}$/.test(String(extractedData.dob)) ? { dob: String(extractedData.dob) } : {}),
+        ...(cleanAadhar.length === 12 ? { aadhar: cleanAadhar } : {}),
+        ...(extractedData.gender ? { gender: cleanGender } : {}),
+      }));
+
+      showToast('ID कार्डवरील माहिती फॉर्ममध्ये ऑटो-भरली! कृपया तपासून जतन करा.', 'success', 'AI Scan पूर्ण');
+    } catch {
+      showToast('AI Scan करताना तांत्रिक अडचण आली.', 'error', 'AI Scan त्रुटी');
+    } finally {
+      setIsScanning(false);
+    }
   };
 
   const initiateDelete = (id: string) => {
@@ -2761,10 +2808,10 @@ const Members = () => {
 
       {/* Add Member Modal */}
       {showAddModal && (
-        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-[80] overflow-y-auto backdrop-blur-sm">
+        <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-[200] p-2.5 sm:p-4 backdrop-blur-sm">
           {/* Scanning Overlay Visual Indicator */}
           {isScanning && (
-            <div className="fixed inset-0 bg-black/70 z-[100] flex flex-col items-center justify-center backdrop-blur-md">
+            <div className="fixed inset-0 bg-black/70 z-[210] flex flex-col items-center justify-center backdrop-blur-md">
               <style>{`
                 @keyframes scan-laser {
                   0%, 100% { top: 0%; }
@@ -2792,65 +2839,242 @@ const Members = () => {
               </div>
             </div>
           )}
-          <div className="bg-white dark:bg-slate-800 rounded-xl p-3 w-full max-w-2xl m-4 max-h-[90vh] overflow-y-auto shadow-2xl border dark:border-slate-700">
-            <div className="flex justify-between items-center mb-2">
-              <h3 className="text-xl font-bold text-slate-800 dark:text-white">Add New Member</h3>
-              <button onClick={() => setShowAddModal(false)} className="text-slate-500 hover:text-slate-800 dark:hover:text-white"><X size={24} /></button>
-            </div>
-            <div className="mb-6 p-4 bg-indigo-50 dark:bg-indigo-900/20 rounded-lg border border-indigo-200 dark:border-indigo-800 flex flex-col sm:flex-row items-center justify-between gap-4">
-              <div><h4 className="font-bold text-indigo-700 dark:text-indigo-300 flex items-center gap-2"><ScanLine size={18} /> Auto-Fill with AI Scan</h4><p className="text-xs text-slate-600 dark:text-slate-400">Upload or Snap Aadhaar/PAN Card to auto-fill.</p></div>
-              <div className="flex gap-2">
-                <label className={`bg-white dark:bg-slate-700 text-indigo-600 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-700 px-3 py-2 rounded-lg cursor-pointer hover:bg-indigo-50 dark:hover:bg-slate-600 transition flex items-center gap-2 text-sm font-medium ${isScanning ? 'opacity-50 pointer-events-none' : ''}`}>
-                  <Upload size={16} /> Upload<input type="file" accept="image/*" className="hidden" onChange={handleScanID} disabled={isScanning} />
-                </label>
-                <label className={`bg-indigo-600 text-white px-3 py-2 rounded-lg cursor-pointer hover:bg-indigo-700 transition flex items-center gap-2 text-sm font-medium ${isScanning ? 'opacity-70 pointer-events-none' : ''}`}>
-                  {isScanning ? <Loader2 size={16} className="animate-spin" /> : <Camera size={16} />} {isScanning ? 'Scanning...' : 'Camera'}
-                  <input type="file" accept="image/*" capture="environment" className="hidden" onChange={handleScanID} disabled={isScanning} />
-                </label>
-              </div>
-            </div>
-            <form onSubmit={handleAddSubmit} className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div className="md:col-span-2"><label className="block text-sm font-medium mb-1 text-slate-700 dark:text-slate-300">Member Photo</label>
-                <div className="flex items-center gap-4">
-                  <div className="w-16 h-16 bg-slate-100 dark:bg-slate-700 rounded-full flex items-center justify-center overflow-hidden border dark:border-slate-600 shrink-0">
-                    {newMember.photoUrl ? <img src={newMember.photoUrl} alt="Preview" className="w-full h-full object-cover" /> : <ImageIcon className="text-slate-400" size={24} />}
-                  </div>
-                  <div className="flex-1"><input type="file" accept="image/*" onChange={handlePhotoUpload} className="w-full text-sm text-slate-500 dark:text-slate-400 file:mr-4 file:py-2 file:px-4 file:rounded file:border-0 file:text-sm file:font-semibold file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100 dark:file:bg-slate-700 dark:file:text-white" /><p className="text-xs text-slate-500 mt-1">Max size: 500KB</p></div>
-                </div>
-              </div>
-              <div><label className="block text-sm font-medium mb-1 text-slate-700 dark:text-slate-300">Full Name * (मराठीत)</label><input required type="text" className="w-full p-2 border dark:border-slate-600 rounded bg-white dark:bg-slate-700 text-slate-900 dark:text-white" value={newMember.name || ''} onChange={e => setNewMember({ ...newMember, name: e.target.value })} /></div>
-              <div><label className="block text-sm font-medium mb-1 text-slate-700 dark:text-slate-300">Full Name in English (इंग्रजीत)</label><input type="text" className="w-full p-2 border dark:border-slate-600 rounded bg-white dark:bg-slate-700 text-slate-900 dark:text-white" value={newMember.nameEn || ''} onChange={e => setNewMember({ ...newMember, nameEn: e.target.value })} /></div>
-              <div><label className="block text-sm font-medium mb-1 text-slate-700 dark:text-slate-300">Member No *</label><input required type="text" className={`w-full p-2 border rounded bg-white dark:bg-slate-700 text-slate-900 dark:text-white ${isDuplicateMemberNo ? 'border-red-500 focus:ring-red-500' : 'dark:border-slate-600'}`} value={newMember.memberNo || ''} onChange={e => setNewMember({ ...newMember, memberNo: e.target.value })} />{newMember.memberNo && isDuplicateMemberNo && <div className="flex items-center gap-1 text-red-500 text-xs mt-1 font-medium animate-pulse"><AlertTriangle size={12} /> Member No already exists!</div>}</div>
-              <div><label className="block text-sm font-medium mb-1 text-slate-700 dark:text-slate-300">Membership Date</label><input type="date" className="w-full p-2 border dark:border-slate-600 rounded bg-white dark:bg-slate-700 text-slate-900 dark:text-white" value={newMember.membershipDate || ''} onChange={e => setNewMember({ ...newMember, membershipDate: e.target.value })} /></div>
-              <div><label className="block text-sm font-medium mb-1 text-slate-700 dark:text-slate-300">Gender *</label><select className="w-full p-2 border dark:border-slate-600 rounded bg-white dark:bg-slate-700 text-slate-900 dark:text-white" value={newMember.gender} onChange={e => setNewMember({ ...newMember, gender: e.target.value as any })}><option value="Male">Male</option><option value="Female">Female</option><option value="Other">Other</option></select></div>
-              <div><label className="block text-sm font-medium mb-1 text-slate-700 dark:text-slate-300">Designation *</label><input type="text" className="w-full p-2 border dark:border-slate-600 rounded bg-white dark:bg-slate-700 text-slate-900 dark:text-white" value={newMember.designation || 'शेतकरी'} onChange={e => setNewMember({ ...newMember, designation: e.target.value })} /></div>
-              <div><label className="block text-sm font-medium mb-1 text-slate-700 dark:text-slate-300">Village * (मराठीत)</label><input required type="text" className="w-full p-2 border dark:border-slate-600 rounded bg-white dark:bg-slate-700 text-slate-900 dark:text-white" value={newMember.village || ''} onChange={e => setNewMember({ ...newMember, village: e.target.value })} /></div>
-              <div><label className="block text-sm font-medium mb-1 text-slate-700 dark:text-slate-300">Village in English (इंग्रजीत)</label><input type="text" className="w-full p-2 border dark:border-slate-600 rounded bg-white dark:bg-slate-700 text-slate-900 dark:text-white" value={newMember.villageEn || ''} onChange={e => setNewMember({ ...newMember, villageEn: e.target.value })} /></div>
-              <div><label className="block text-sm font-medium mb-1 text-slate-700 dark:text-slate-300">Mobile</label><input type="tel" className="w-full p-2 border dark:border-slate-600 rounded bg-white dark:bg-slate-700 text-slate-900 dark:text-white" value={newMember.mobile || ''} onChange={e => setNewMember({ ...newMember, mobile: e.target.value })} /></div>
-              <div><label className="block text-sm font-medium mb-1 text-slate-700 dark:text-slate-300">Date of Birth</label><input type="date" className="w-full p-2 border dark:border-slate-600 rounded bg-white dark:bg-slate-700 text-slate-900 dark:text-white" value={newMember.dob || ''} onChange={e => setNewMember({ ...newMember, dob: e.target.value })} /></div>
-              <div><label className="block text-sm font-medium mb-1 text-slate-700 dark:text-slate-300">Category</label><select className="w-full p-2 border dark:border-slate-600 rounded bg-white dark:bg-slate-700 text-slate-900 dark:text-white" value={newMember.category} onChange={e => setNewMember({ ...newMember, category: e.target.value as any })}><option value="OPEN">OPEN</option><option value="OBC">OBC</option><option value="SC">SC</option><option value="ST">ST</option><option value="NT">NT</option></select></div>
-              <div><label className="block text-sm font-medium mb-1 text-slate-700 dark:text-slate-300">Farmer Type</label><select className="w-full p-2 border dark:border-slate-600 rounded bg-white dark:bg-slate-700 text-slate-900 dark:text-white" value={newMember.farmerType || 'Small Farmer'} onChange={e => setNewMember({ ...newMember, farmerType: e.target.value as any })}><option value="Small Farmer">Small Farmer (लघु कृषक)</option><option value="Large Farmer">Large Farmer (मोठे कृषक)</option></select></div>
-              <div><label className="block text-sm font-medium mb-1 text-slate-700 dark:text-slate-300">Aadhar No</label><input type="text" className="w-full p-2 border dark:border-slate-600 rounded bg-white dark:bg-slate-700 text-slate-900 dark:text-white" value={newMember.aadhar || ''} onChange={e => setNewMember({ ...newMember, aadhar: e.target.value })} /></div>
-              <div><label className="block text-sm font-medium mb-1 text-slate-700 dark:text-slate-300">Farmer ID (शेतकरी आयडी)</label><input type="text" className="w-full p-2 border dark:border-slate-600 rounded bg-white dark:bg-slate-700 text-slate-900 dark:text-white" value={newMember.farmerId || ''} onChange={e => setNewMember({ ...newMember, farmerId: e.target.value })} placeholder="12+ digit Farmer ID" minLength={12} /></div>
-              <div><label className="block text-sm font-medium mb-1 text-slate-700 dark:text-slate-300">Bank Acc No</label><input type="text" className="w-full p-2 border dark:border-slate-600 rounded bg-white dark:bg-slate-700 text-slate-900 dark:text-white" value={newMember.bankAccountNo || ''} onChange={e => setNewMember({ ...newMember, bankAccountNo: e.target.value })} /></div>
-              <div><label className="block text-sm font-medium mb-1 text-slate-700 dark:text-slate-300">Loan Acc No</label><input type="text" className="w-full p-2 border dark:border-slate-600 rounded bg-white dark:bg-slate-700 text-slate-900 dark:text-white" value={newMember.loanAccountNo || ''} onChange={e => setNewMember({ ...newMember, loanAccountNo: e.target.value })} /></div>
-              <div><label className="block text-sm font-medium mb-1 text-slate-700 dark:text-slate-300">Land (Ha.R)</label><input type="text" className="w-full p-2 border dark:border-slate-600 rounded bg-white dark:bg-slate-700 text-slate-900 dark:text-white" value={newMember.landArea || ''} onChange={e => setNewMember({ ...newMember, landArea: e.target.value })} /></div>
+          <form
+            onSubmit={handleAddSubmit}
+            className="bg-white dark:bg-slate-800 rounded-2xl w-full max-w-2xl max-h-[90vh] flex flex-col shadow-2xl border dark:border-slate-700 overflow-hidden"
+          >
+            {/* Sticky Header */}
+            <div className="shrink-0 p-3.5 sm:p-4 border-b dark:border-slate-700 bg-slate-50 dark:bg-slate-900/70 flex justify-between items-center">
               <div>
-                <label className="block text-sm font-medium mb-1 text-slate-700 dark:text-slate-300">Successor (वारस)</label>
-                <div className="flex items-center h-10">
-                  <input
-                    type="checkbox"
-                    id="newIsSuccessor"
-                    className="w-5 h-5 rounded text-blue-600 focus:ring-blue-500 border-slate-300 dark:border-slate-600 dark:bg-slate-700"
-                    checked={newMember.isSuccessor || false}
-                    onChange={e => setNewMember({ ...newMember, isSuccessor: e.target.checked })}
-                  />
-                  <label htmlFor="newIsSuccessor" className="ml-2 text-sm text-slate-700 dark:text-slate-300 font-medium cursor-pointer">वारस आहे</label>
+                <h3 className="text-base sm:text-xl font-bold text-slate-800 dark:text-white">नवीन सभासद जोडा (Add New Member)</h3>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">* असलेली माहिती भरणे आवश्यक आहे</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowAddModal(false);
+                  setAddFormError('');
+                }}
+                className="p-1.5 rounded-lg text-slate-500 hover:text-slate-800 dark:hover:text-white hover:bg-slate-200 dark:hover:bg-slate-700 transition"
+              >
+                <X size={22} />
+              </button>
+            </div>
+
+            {/* Scrollable Form Body */}
+            <div className="flex-1 overflow-y-auto p-3.5 sm:p-5 space-y-4">
+              <div className="p-3 sm:p-3.5 bg-indigo-50 dark:bg-indigo-900/20 rounded-xl border border-indigo-200 dark:border-indigo-800 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2.5">
+                <div>
+                  <h4 className="font-bold text-xs sm:text-sm text-indigo-700 dark:text-indigo-300 flex items-center gap-1.5">
+                    <ScanLine size={16} /> Auto-Fill with AI Scan
+                  </h4>
+                  <p className="text-[11px] text-slate-600 dark:text-slate-400">आधार / ओळखपत्राचा फोटो अपलोड करून नाव, आधार व जन्मतारीख भरा.</p>
+                </div>
+                <div className="flex gap-2 w-full sm:w-auto">
+                  <label className={`flex-1 sm:flex-initial justify-center bg-white dark:bg-slate-700 text-indigo-600 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-700 px-3 py-1.5 rounded-lg cursor-pointer hover:bg-indigo-50 dark:hover:bg-slate-600 transition flex items-center gap-1.5 text-xs sm:text-sm font-medium ${isScanning ? 'opacity-50 pointer-events-none' : ''}`}>
+                    <Upload size={15} /> Upload<input type="file" accept="image/*" className="hidden" onChange={handleScanID} disabled={isScanning} />
+                  </label>
+                  <label className={`flex-1 sm:flex-initial justify-center bg-indigo-600 text-white px-3 py-1.5 rounded-lg cursor-pointer hover:bg-indigo-700 transition flex items-center gap-1.5 text-xs sm:text-sm font-medium ${isScanning ? 'opacity-70 pointer-events-none' : ''}`}>
+                    {isScanning ? <Loader2 size={15} className="animate-spin" /> : <Camera size={15} />} {isScanning ? 'Scanning...' : 'Camera'}
+                    <input type="file" accept="image/*" capture="environment" className="hidden" onChange={handleScanID} disabled={isScanning} />
+                  </label>
                 </div>
               </div>
-              <div className="md:col-span-2 flex gap-4 mt-4"><button type="button" onClick={() => setShowAddModal(false)} className="flex-1 py-2 border dark:border-slate-600 rounded hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300">Cancel</button><button type="submit" disabled={isDuplicateMemberNo} className={`flex-1 py-2 rounded font-medium text-white transition ${isDuplicateMemberNo ? 'bg-slate-400 cursor-not-allowed' : 'bg-blue-600 hover:bg-blue-700'}`}>{isDuplicateMemberNo ? 'Fix Error' : 'Save Member'}</button></div>
-            </form>
-          </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 sm:gap-4">
+                <div className="md:col-span-2">
+                  <label className="block text-xs sm:text-sm font-medium mb-1.5 text-slate-700 dark:text-slate-300">Member Photo (सभासद फोटो)</label>
+                  <div className="flex items-center gap-3">
+                    <div className="w-14 h-14 sm:w-16 sm:h-16 bg-slate-100 dark:bg-slate-700 rounded-full flex items-center justify-center overflow-hidden border dark:border-slate-600 shrink-0">
+                      {newMember.photoUrl ? <img src={newMember.photoUrl} alt="Preview" className="w-full h-full object-cover" /> : <ImageIcon className="text-slate-400" size={22} />}
+                    </div>
+                    <div className="flex-1 min-w-0 flex flex-wrap items-center gap-2">
+                      <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 dark:bg-slate-700 dark:hover:bg-slate-600 text-blue-700 dark:text-white border border-blue-200 dark:border-slate-600 text-xs sm:text-sm font-semibold cursor-pointer transition">
+                        <Upload size={14} /> फोटो निवडा
+                        <input type="file" accept="image/*" onChange={handlePhotoUpload} className="hidden" />
+                      </label>
+                      {newMember.photoUrl && (
+                        <button
+                          type="button"
+                          onClick={() => setNewMember({ ...newMember, photoUrl: '' })}
+                          className="px-2.5 py-1.5 rounded-lg text-xs font-semibold text-red-600 bg-red-50 hover:bg-red-100 dark:bg-red-900/30 dark:text-red-300 transition"
+                        >
+                          फोटो काढा
+                        </button>
+                      )}
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400 w-full">मोठे फोटो आपोआप कॉम्प्रेस होऊन सेव्ह होतात.</p>
+                    </div>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs sm:text-sm font-medium mb-1 text-slate-700 dark:text-slate-300">Full Name * (मराठीत)</label>
+                  <input required type="text" className="w-full p-2 border dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-900 dark:text-white text-sm" value={newMember.name || ''} onChange={e => setNewMember({ ...newMember, name: e.target.value })} placeholder="उदा. रामदास सोपान मडावी" />
+                </div>
+
+                <div>
+                  <label className="block text-xs sm:text-sm font-medium mb-1 text-slate-700 dark:text-slate-300">Full Name in English (इंग्रजीत)</label>
+                  <input type="text" className="w-full p-2 border dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-900 dark:text-white text-sm" value={newMember.nameEn || ''} onChange={e => setNewMember({ ...newMember, nameEn: e.target.value })} placeholder="उदा. Ramdas Sopan Madavi" />
+                </div>
+
+                <div>
+                  <label className="block text-xs sm:text-sm font-medium mb-1 text-slate-700 dark:text-slate-300">Member No * (सभासद क्र.)</label>
+                  <input required type="text" className={`w-full p-2 border rounded-lg bg-white dark:bg-slate-700 text-slate-900 dark:text-white text-sm ${isDuplicateMemberNo ? 'border-red-500 focus:ring-red-500' : 'dark:border-slate-600'}`} value={newMember.memberNo || ''} onChange={e => setNewMember({ ...newMember, memberNo: e.target.value })} placeholder="उदा. 1426" />
+                  {newMember.memberNo && isDuplicateMemberNo && (
+                    <div className="flex items-center gap-1 text-red-500 text-xs mt-1 font-medium animate-pulse">
+                      <AlertTriangle size={12} /> हा सभासद क्रमांक आधीच अस्तित्वात आहे!
+                    </div>
+                  )}
+                </div>
+
+                <div>
+                  <label className="block text-xs sm:text-sm font-medium mb-1 text-slate-700 dark:text-slate-300">Membership Date (सभासद दिनांक)</label>
+                  <input type="date" className="w-full p-2 border dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-900 dark:text-white text-sm [color-scheme:light] dark:[color-scheme:dark]" value={newMember.membershipDate || ''} onChange={e => setNewMember({ ...newMember, membershipDate: e.target.value })} />
+                </div>
+
+                <div>
+                  <label className="block text-xs sm:text-sm font-medium mb-1 text-slate-700 dark:text-slate-300">Gender * (लिंग)</label>
+                  <select className="w-full p-2 border dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-900 dark:text-white text-sm" value={newMember.gender || 'Male'} onChange={e => setNewMember({ ...newMember, gender: e.target.value as any })}>
+                    <option value="Male">Male (पुरुष)</option>
+                    <option value="Female">Female (स्त्री)</option>
+                    <option value="Other">Other (इतर)</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs sm:text-sm font-medium mb-1 text-slate-700 dark:text-slate-300">Designation (हुद्दा / व्यवसाय)</label>
+                  <input type="text" className="w-full p-2 border dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-900 dark:text-white text-sm" value={newMember.designation ?? ''} onChange={e => setNewMember({ ...newMember, designation: e.target.value })} placeholder="शेतकरी" />
+                </div>
+
+                <div>
+                  <label className="block text-xs sm:text-sm font-medium mb-1 text-slate-700 dark:text-slate-300">Village * (गाव मराठीत)</label>
+                  <VillagePickerInput
+                    value={newMember.village || ''}
+                    onChange={val => setNewMember({ ...newMember, village: val })}
+                    villages={uniqueVillages}
+                    placeholder="गावाचे नाव निवडा किंवा लिहा"
+                    inputClassName="w-full p-2 pr-8 border dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-900 dark:text-white text-sm"
+                    showQuickChips={uniqueVillages.length > 0}
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs sm:text-sm font-medium mb-1 text-slate-700 dark:text-slate-300">Village in English (इंग्रजीत)</label>
+                  <input type="text" className="w-full p-2 border dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-900 dark:text-white text-sm" value={newMember.villageEn || ''} onChange={e => setNewMember({ ...newMember, villageEn: e.target.value })} placeholder="उदा. Ilada" />
+                </div>
+
+                <div>
+                  <label className="block text-xs sm:text-sm font-medium mb-1 text-slate-700 dark:text-slate-300">Mobile (१० अंकी मोबाईल)</label>
+                  <input type="tel" inputMode="numeric" maxLength={10} className="w-full p-2 border dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-900 dark:text-white text-sm" value={newMember.mobile || ''} onChange={e => setNewMember({ ...newMember, mobile: e.target.value.replace(/\D/g, '').slice(0, 10) })} placeholder="उदा. 9876543210" />
+                </div>
+
+                <div>
+                  <label className="block text-xs sm:text-sm font-medium mb-1 text-slate-700 dark:text-slate-300">Date of Birth (जन्मतारीख)</label>
+                  <input type="date" className="w-full p-2 border dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-900 dark:text-white text-sm [color-scheme:light] dark:[color-scheme:dark]" value={newMember.dob || ''} onChange={e => setNewMember({ ...newMember, dob: e.target.value })} />
+                </div>
+
+                <div>
+                  <label className="block text-xs sm:text-sm font-medium mb-1 text-slate-700 dark:text-slate-300">Category (प्रवर्ग)</label>
+                  <select className="w-full p-2 border dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-900 dark:text-white text-sm" value={newMember.category || 'OPEN'} onChange={e => setNewMember({ ...newMember, category: e.target.value as any })}>
+                    <option value="OPEN">OPEN</option>
+                    <option value="OBC">OBC</option>
+                    <option value="SC">SC</option>
+                    <option value="ST">ST</option>
+                    <option value="NT">NT</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs sm:text-sm font-medium mb-1 text-slate-700 dark:text-slate-300">Farmer Type (कृषक प्रकार)</label>
+                  <select className="w-full p-2 border dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-900 dark:text-white text-sm" value={newMember.farmerType || 'Small Farmer'} onChange={e => setNewMember({ ...newMember, farmerType: e.target.value as any })}>
+                    <option value="Small Farmer">Small Farmer (लघु कृषक)</option>
+                    <option value="Large Farmer">Large Farmer (मोठे कृषक)</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs sm:text-sm font-medium mb-1 text-slate-700 dark:text-slate-300">Aadhar No (१२ अंकी आधार क्र.)</label>
+                  <input type="text" inputMode="numeric" maxLength={12} className="w-full p-2 border dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-900 dark:text-white text-sm font-mono" value={newMember.aadhar || ''} onChange={e => setNewMember({ ...newMember, aadhar: e.target.value.replace(/\D/g, '').slice(0, 12) })} placeholder="12 अंकी आधार क्रमांक" />
+                </div>
+
+                <div>
+                  <label className="block text-xs sm:text-sm font-medium mb-1 text-slate-700 dark:text-slate-300">Farmer ID (शेतकरी आयडी)</label>
+                  <input type="text" className="w-full p-2 border dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-900 dark:text-white text-sm" value={newMember.farmerId || ''} onChange={e => setNewMember({ ...newMember, farmerId: e.target.value })} placeholder="किमान १२ अंकी Farmer ID" />
+                </div>
+
+                <div>
+                  <label className="block text-xs sm:text-sm font-medium mb-1 text-slate-700 dark:text-slate-300">Bank Acc No (बँक खाते क्र.)</label>
+                  <input type="text" className="w-full p-2 border dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-900 dark:text-white text-sm" value={newMember.bankAccountNo || ''} onChange={e => setNewMember({ ...newMember, bankAccountNo: e.target.value })} />
+                </div>
+
+                <div>
+                  <label className="block text-xs sm:text-sm font-medium mb-1 text-slate-700 dark:text-slate-300">Loan Acc No (कर्ज खाते क्र.)</label>
+                  <input type="text" className="w-full p-2 border dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-900 dark:text-white text-sm" value={newMember.loanAccountNo || ''} onChange={e => setNewMember({ ...newMember, loanAccountNo: e.target.value })} />
+                </div>
+
+                <div>
+                  <label className="block text-xs sm:text-sm font-medium mb-1 text-slate-700 dark:text-slate-300">Loan Type (कर्ज प्रकार)</label>
+                  <select className="w-full p-2 border dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-900 dark:text-white text-sm" value={newMember.loanType || 'Short Term'} onChange={e => setNewMember({ ...newMember, loanType: e.target.value as any })}>
+                    <option value="Short Term">Short Term (अल्पमुदत पीक कर्ज)</option>
+                    <option value="Medium Term">Medium Term (मध्यम मुदत कर्ज)</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs sm:text-sm font-medium mb-1 text-slate-700 dark:text-slate-300">Land Area (एकर / Acres)</label>
+                  <input type="number" step="0.01" min="0" inputMode="decimal" className="w-full p-2 border dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-900 dark:text-white text-sm" value={newMember.landArea || ''} onChange={e => setNewMember({ ...newMember, landArea: e.target.value })} placeholder="उदा. 2.50" />
+                </div>
+
+                <div>
+                  <label className="block text-xs sm:text-sm font-medium mb-1 text-slate-700 dark:text-slate-300">Ledger Page No (खतावणी पान क्र.)</label>
+                  <input type="text" className="w-full p-2 border dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-900 dark:text-white text-sm" value={newMember.ledgerPageNo || ''} onChange={e => setNewMember({ ...newMember, ledgerPageNo: e.target.value })} placeholder="ऐच्छिक" />
+                </div>
+
+                <div>
+                  <label className="block text-xs sm:text-sm font-medium mb-1 text-slate-700 dark:text-slate-300">Successor (वारस)</label>
+                  <div className="flex items-center h-10">
+                    <input
+                      type="checkbox"
+                      id="newIsSuccessor"
+                      className="w-5 h-5 rounded text-blue-600 focus:ring-blue-500 border-slate-300 dark:border-slate-600 dark:bg-slate-700"
+                      checked={newMember.isSuccessor || false}
+                      onChange={e => setNewMember({ ...newMember, isSuccessor: e.target.checked })}
+                    />
+                    <label htmlFor="newIsSuccessor" className="ml-2 text-sm text-slate-700 dark:text-slate-300 font-medium cursor-pointer">वारस आहे (Successor)</label>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Sticky Footer */}
+            <div className="shrink-0 p-3.5 sm:p-4 border-t dark:border-slate-700 bg-slate-50 dark:bg-slate-900/70 space-y-2.5">
+              {addFormError && (
+                <div className="p-2 rounded-lg bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800 text-xs font-bold text-red-700 dark:text-red-300 flex items-center gap-2">
+                  <AlertTriangle size={15} className="shrink-0" />
+                  <span>{addFormError}</span>
+                </div>
+              )}
+              <div className="flex gap-3">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowAddModal(false);
+                    setAddFormError('');
+                  }}
+                  className="flex-1 py-2.5 border dark:border-slate-600 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 font-semibold text-sm transition"
+                >
+                  रद्द करा (Cancel)
+                </button>
+                <button
+                  type="submit"
+                  disabled={isDuplicateMemberNo}
+                  className={`flex-1 py-2.5 rounded-xl font-bold text-white text-sm transition shadow-sm ${isDuplicateMemberNo ? 'bg-slate-400 cursor-not-allowed' : 'bg-blue-600 hover:bg-blue-700'}`}
+                >
+                  {isDuplicateMemberNo ? 'क्रमांक तपासा' : 'सभासद जतन करा (Save)'}
+                </button>
+              </div>
+            </div>
+          </form>
         </div>
       )}
       {/* Bulk Disburse Review Modal */}
