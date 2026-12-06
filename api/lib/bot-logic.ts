@@ -7,7 +7,7 @@ import {
   loadSocietyBotSnapshot,
   processSocietyBotMessage,
   saveBotSession,
-} from './societyBotCore';
+} from './societyBotCore.js';
 
 dotenv.config();
 

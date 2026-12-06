@@ -6,7 +6,7 @@ import {
   loadSocietyBotSnapshot,
   processSocietyBotMessage,
   saveBotSession,
-} from './lib/societyBotCore';
+} from './lib/societyBotCore.js';
 
 let initializedBot: TelegramBot | null = null;
 let firestoreDb: any = null;

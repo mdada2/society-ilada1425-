@@ -1,6 +1,6 @@
 import { getApp, getApps, initializeApp } from 'firebase/app';
 import { doc, getDoc, getFirestore, setDoc } from 'firebase/firestore';
-import {
+import type {
   AppSettings,
   DispatchRecord,
   Member,
@@ -14,9 +14,7 @@ import {
   SocietyBank,
   StaffSalary,
   Transaction,
-  TransactionType,
-} from '../../types';
-import { calculateLoanInterest } from '../../utils/loanCalculator';
+} from '../../types.js';
 
 export interface BotSession {
   chatId: number;
@@ -267,6 +265,64 @@ export async function saveBotSession(
   }
 }
 
+const MS_PER_DAY = 1000 * 60 * 60 * 24;
+
+const parseLocalDate = (dateStr: string): Date => {
+  const [y, m, d] = dateStr.split('T')[0].split('-').map(Number);
+  return new Date(y, (m || 1) - 1, d || 1);
+};
+
+const diffDaysUtc = (d1: Date, d2: Date): number => {
+  const utc1 = Date.UTC(d1.getFullYear(), d1.getMonth(), d1.getDate());
+  const utc2 = Date.UTC(d2.getFullYear(), d2.getMonth(), d2.getDate());
+  return Math.floor((utc2 - utc1) / MS_PER_DAY);
+};
+
+const calculateBotLoanInterest = (
+  principal: number,
+  lastDateStr: string,
+  currentDateStr: string,
+  originalLoanDateStr: string | undefined,
+  firstYearRate: number,
+  subsequentYearRate: number,
+  bookedInterest: number
+): number => {
+  if (principal <= 0) return 0;
+  const lastDate = parseLocalDate(lastDateStr);
+  const currentDate = parseLocalDate(currentDateStr);
+  if (diffDaysUtc(lastDate, currentDate) <= 0) return 0;
+
+  const originalLoanDate = originalLoanDateStr ? parseLocalDate(originalLoanDateStr) : lastDate;
+  const loanYear = originalLoanDate.getFullYear();
+  const loanMonth = originalLoanDate.getMonth();
+  const firstFYEnd = loanMonth < 3 ? parseLocalDate(`${loanYear}-03-31`) : parseLocalDate(`${loanYear + 1}-03-31`);
+
+  let interest = 0;
+  if (currentDate.getTime() <= firstFYEnd.getTime()) {
+    if (lastDate.getTime() <= firstFYEnd.getTime()) return 0; // First FY interest hidden while in first FY
+    const days = diffDaysUtc(lastDate, currentDate);
+    interest = Math.round((principal * days * firstYearRate) / 36500);
+  } else {
+    const daysP1 = diffDaysUtc(lastDate, firstFYEnd);
+    if (daysP1 > 0) {
+      interest += Math.round((principal * daysP1 * firstYearRate) / 36500);
+    }
+    const nextFYStart = new Date(firstFYEnd);
+    nextFYStart.setDate(firstFYEnd.getDate() + 1);
+    const period2Start =
+      lastDate.getTime() > firstFYEnd.getTime()
+        ? new Date(lastDate.getFullYear(), lastDate.getMonth(), lastDate.getDate() + 1)
+        : nextFYStart;
+    const daysP2 = diffDaysUtc(period2Start, currentDate) + 1;
+    if (daysP2 > 0) {
+      interest += Math.round((principal * daysP2 * subsequentYearRate) / 36500);
+    }
+  }
+
+  const maxAllowed = Math.max(0, principal - bookedInterest);
+  return Math.min(interest, maxAllowed);
+};
+
 const getMemberLoanEstimate = (member: Member, settings: Partial<AppSettings>) => {
   const bookedPrincipal = Number(member.loanPrincipal || 0);
   const bookedInterest = Number(member.loanInterestDue || 0);
@@ -276,19 +332,16 @@ const getMemberLoanEstimate = (member: Member, settings: Partial<AppSettings>) =
   const todayIso = new Date().toISOString().split('T')[0];
   const lastDate = member.lastLoanCalculationDate || member.originalLoanDate || todayIso;
   try {
-    const res = calculateLoanInterest(
+    const accrued = calculateBotLoanInterest(
       bookedPrincipal,
       lastDate,
       todayIso,
-      settings.financialYearStart || '2025-04-01',
-      settings.financialYearEnd || '2026-03-31',
-      true,
       member.originalLoanDate || lastDate,
       settings.firstYearInterestRate ?? 6,
       settings.subsequentYearInterestRate ?? 12,
       bookedInterest
     );
-    const totalInt = bookedInterest + (res.interest || 0);
+    const totalInt = bookedInterest + accrued;
     return {
       principal: bookedPrincipal,
       interest: totalInt,
@@ -348,10 +401,10 @@ const findSessionEntity = (session: BotSession | null, snap: SocietyBotSnapshot)
 
 const isExpenseTxn = (t: Transaction): boolean => {
   if (t.accountType === 'Expense') return true;
-  if (t.expenseCategory && t.type === TransactionType.DEBIT) return true;
+  if (t.expenseCategory && t.type === 'Debit') return true;
   if (
     t.accountType === 'BankTransfer' &&
-    t.type === TransactionType.DEBIT &&
+    t.type === 'Debit' &&
     (t.details || '').toLowerCase().includes('expense')
   ) {
     return true;
