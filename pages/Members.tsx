@@ -45,8 +45,8 @@ const Members = () => {
     const p = parseInt(searchParams.get('page') || '1', 10);
     return !isNaN(p) && p > 0 ? p : 1;
   });
-  const [itemsPerPage] = useState(() => {
-    // Mobile: 25 items, Desktop: 50 items
+  const [itemsPerPage, setItemsPerPage] = useState<number>(() => {
+    // Mobile: 25 items, Desktop: 50 items (0 = All)
     return typeof window !== 'undefined' && window.innerWidth < 768 ? 25 : 50;
   });
 
@@ -1123,13 +1123,15 @@ const Members = () => {
     });
   }, [members, search, searchIndex, membersMap, filterVillage, filterCategory, filterStatus, filterFarmerType, activeTab]);
 
-  // Pagination Logic
-  const totalPages = Math.ceil(filteredMembers.length / itemsPerPage);
+  // Pagination Logic (itemsPerPage === 0 means All)
+  const effectiveItemsPerPage = itemsPerPage === 0 ? Math.max(1, filteredMembers.length) : itemsPerPage;
+  const totalPages = Math.max(1, Math.ceil(filteredMembers.length / effectiveItemsPerPage));
+  const safeCurrentPage = Math.min(currentPage, totalPages);
   const paginatedMembers = useMemo(() => {
-    const startIndex = (currentPage - 1) * itemsPerPage;
-    const endIndex = startIndex + itemsPerPage;
+    const startIndex = (safeCurrentPage - 1) * effectiveItemsPerPage;
+    const endIndex = startIndex + effectiveItemsPerPage;
     return filteredMembers.slice(startIndex, endIndex);
-  }, [filteredMembers, currentPage, itemsPerPage]);
+  }, [filteredMembers, safeCurrentPage, effectiveItemsPerPage]);
 
   const activeFiltersCount = (filterVillage ? 1 : 0) + (filterCategory ? 1 : 0) + (filterFarmerType ? 1 : 0) + (filterStatus !== 'All' ? 1 : 0);
 
@@ -1824,7 +1826,7 @@ const Members = () => {
   };
 
   return (
-    <div className="p-6 md:pt-1 pb-24">
+    <div className="w-full min-w-0 p-3 sm:p-4 md:p-6 md:pt-1 pb-28 sm:pb-24 overflow-x-hidden">
       <style>{`
         /* MOBILE ONLY: Prominent Scrollbar & Table Fixes */
         @media (max-width: 768px) {
@@ -1867,75 +1869,107 @@ const Members = () => {
             }
         }
       `}</style>
-      <div className="flex flex-col md:flex-row justify-between items-start md:items-center mb-2 gap-4">
-        <div className="flex items-center gap-3">
-          <button
-            onClick={() => navigate(-1)}
-            className="flex items-center gap-2 px-3 py-2 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 hover:text-blue-600 dark:hover:text-blue-400 transition-colors"
+      <div className="flex flex-col md:flex-row justify-between items-start md:items-center mb-2.5 sm:mb-3 gap-2.5 md:gap-3">
+        <div className="flex items-center justify-between gap-2 w-full md:w-auto shrink-0">
+          <div className="flex items-center gap-1 sm:gap-2 min-w-0">
+            <button
+              onClick={() => navigate(-1)}
+              className="flex items-center gap-1 p-1 sm:px-2 sm:py-1.5 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 hover:text-blue-600 dark:hover:text-blue-400 transition-colors shrink-0"
+            >
+              <ArrowLeft size={18} />
+              <span className="hidden lg:inline text-sm font-medium">Back</span>
+            </button>
+            <h2 className="text-base sm:text-xl lg:text-2xl font-bold text-slate-800 dark:text-white whitespace-nowrap">Members Management</h2>
+          </div>
+
+          <Link
+            to="/paddy-farmers"
+            className="md:hidden shrink-0 px-2 py-0.5 rounded-xl bg-amber-50 hover:bg-amber-100 dark:bg-amber-900/30 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-700 text-[10px] font-bold flex items-center gap-1 shadow-sm"
           >
-            <ArrowLeft size={20} />
-            <span className="hidden sm:inline text-sm font-medium">Back</span>
-          </button>
-          <h2 className="text-2xl font-bold text-slate-800 dark:text-white">Members Management</h2>
+            <UserCheck size={12} />
+            <span>धान शेतकरी</span>
+            <span className="px-1.5 py-0.2 rounded-full bg-amber-200/80 dark:bg-amber-800 text-[10px] font-black">
+              {paddyFarmerCount}
+            </span>
+          </Link>
         </div>
 
-        <div className="flex flex-wrap gap-2">
-          <button onClick={handleDownloadTemplate} className="bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200 px-3 py-2 rounded-lg flex items-center gap-2 hover:bg-slate-300 dark:hover:bg-slate-600 transition text-sm">
-            <FileSpreadsheet size={18} /> <span className="hidden sm:inline">Template</span>
+        <div className="grid grid-cols-2 sm:flex sm:flex-wrap md:flex-nowrap gap-1.5 w-full md:w-auto justify-end">
+          <button
+            onClick={() => setShowAddModal(true)}
+            className="col-span-2 sm:col-span-1 sm:order-5 bg-blue-600 text-white px-2.5 lg:px-3 py-2 md:py-1.5 lg:py-2 rounded-lg flex items-center justify-center gap-1.5 hover:bg-blue-700 transition shadow-sm text-xs lg:text-sm font-semibold whitespace-nowrap"
+          >
+            <Plus size={15} className="shrink-0" />
+            <span className="sm:hidden">नवीन सभासद जोडा (+ Add Member)</span>
+            <span className="hidden sm:inline">Add Member</span>
           </button>
 
-          <label className="bg-indigo-600 text-white px-3 py-2 rounded-lg flex items-center gap-2 hover:bg-indigo-700 transition shadow-sm cursor-pointer text-sm">
-            <Upload size={18} /> <span className="hidden sm:inline">Import Excel/CSV</span>
+          <button
+            onClick={handleDownloadTemplate}
+            className="sm:order-1 bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200 px-2.5 lg:px-3 py-1.5 lg:py-2 rounded-lg flex items-center justify-center gap-1.5 hover:bg-slate-300 dark:hover:bg-slate-600 transition text-xs lg:text-sm font-medium whitespace-nowrap"
+          >
+            <FileSpreadsheet size={15} className="shrink-0" />
+            <span>Template</span>
+          </button>
+
+          <label className="sm:order-2 bg-indigo-600 text-white px-2.5 lg:px-3 py-1.5 lg:py-2 rounded-lg flex items-center justify-center gap-1.5 hover:bg-indigo-700 transition shadow-sm cursor-pointer text-xs lg:text-sm font-medium whitespace-nowrap">
+            <Upload size={15} className="shrink-0" />
+            <span className="sm:hidden">Import Excel</span>
+            <span className="hidden sm:inline">Import Excel/CSV</span>
             <input type="file" accept=".xlsx,.xls,.csv" onChange={handleImportExcel} className="hidden" />
           </label>
 
-          <button onClick={handleShareMembersExcel} className="bg-purple-600 text-white px-3 py-2 rounded-lg flex items-center gap-2 hover:bg-purple-700 transition shadow-sm text-sm">
-            <Share2 size={18} /> <span className="hidden sm:inline">Share Excel</span>
+          <button
+            onClick={handleShareMembersExcel}
+            className="sm:order-3 bg-purple-600 text-white px-2.5 lg:px-3 py-1.5 lg:py-2 rounded-lg flex items-center justify-center gap-1.5 hover:bg-purple-700 transition shadow-sm text-xs lg:text-sm font-medium whitespace-nowrap"
+          >
+            <Share2 size={15} className="shrink-0" />
+            <span>Share Excel</span>
           </button>
 
-          <button onClick={async () => {
-            exportMembersToExcel(filteredMembers);
-            await showConfirm({
-              title: 'Export Successful!',
-              titleMr: 'एक्सपोर्ट यशस्वी झाले!',
-              message: `Successfully exported ${filteredMembers.length} members to Excel file.`,
-              messageMr: `${filteredMembers.length} सभासद एक्सेल फाईलमध्ये यशस्वीपणे एक्सपोर्ट झाले.`,
-              icon: '✅',
-              confirmText: 'OK',
-              confirmTextMr: 'ठीक आहे',
-              confirmColor: 'green'
-            });
-          }} className="bg-emerald-600 text-white px-3 py-2 rounded-lg flex items-center gap-2 hover:bg-emerald-700 transition shadow-sm text-sm">
-            <Download size={18} /> <span className="hidden sm:inline">Export Excel</span>
-          </button>
-
-          <button onClick={() => setShowAddModal(true)} className="bg-blue-600 text-white px-3 py-2 rounded-lg flex items-center gap-2 hover:bg-blue-700 transition shadow-sm text-sm">
-            <Plus size={18} /> <span className="hidden sm:inline">Add Member</span>
+          <button
+            onClick={async () => {
+              exportMembersToExcel(filteredMembers);
+              await showConfirm({
+                title: 'Export Successful!',
+                titleMr: 'एक्सपोर्ट यशस्वी झाले!',
+                message: `Successfully exported ${filteredMembers.length} members to Excel file.`,
+                messageMr: `${filteredMembers.length} सभासद एक्सेल फाईलमध्ये यशस्वीपणे एक्सपोर्ट झाले.`,
+                icon: '✅',
+                confirmText: 'OK',
+                confirmTextMr: 'ठीक आहे',
+                confirmColor: 'green'
+              });
+            }}
+            className="sm:order-4 bg-emerald-600 text-white px-2.5 lg:px-3 py-1.5 lg:py-2 rounded-lg flex items-center justify-center gap-1.5 hover:bg-emerald-700 transition shadow-sm text-xs lg:text-sm font-medium whitespace-nowrap"
+          >
+            <Download size={15} className="shrink-0" />
+            <span>Export Excel</span>
           </button>
         </div>
       </div>
 
       {/* Smart Search & Filters */}
-      <div className="bg-white dark:bg-slate-800 p-4 rounded-xl shadow-sm border dark:border-slate-700 mb-2 flex gap-3 items-center">
-        <div className="relative flex-1">
-          <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={20} />
-          <input type="text" placeholder="Search Name, No, Mobile..." value={searchInput} onChange={(e) => setSearchInput(e.target.value)} className="w-full pl-10 pr-4 py-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-white focus:ring-2 focus:ring-blue-500 outline-none transition" />
+      <div className="bg-white dark:bg-slate-800 p-2.5 sm:p-4 rounded-xl shadow-sm border dark:border-slate-700 mb-2 flex gap-2 sm:gap-3 items-center">
+        <div className="relative flex-1 min-w-0">
+          <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={18} />
+          <input type="text" placeholder="Search Name, No, Mobile..." value={searchInput} onChange={(e) => setSearchInput(e.target.value)} className="w-full pl-9 pr-3 py-2 sm:py-2.5 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-white focus:ring-2 focus:ring-blue-500 outline-none transition" />
         </div>
-        <button onClick={() => setShowFilterModal(true)} className={`p-2.5 rounded-lg border flex items-center gap-2 transition hover:bg-slate-200 dark:hover:bg-slate-600 ${activeFiltersCount > 0 ? 'bg-blue-50 dark:bg-blue-900/30 border-blue-200 dark:border-blue-800 text-blue-600 dark:text-blue-300' : 'bg-slate-100 dark:bg-slate-700 border-transparent text-slate-700 dark:text-slate-300'}`}>
-          <Filter size={20} /> <span className="hidden md:inline font-medium">Filters</span>
+        <button onClick={() => setShowFilterModal(true)} className={`p-2 sm:p-2.5 rounded-lg border flex items-center gap-2 transition hover:bg-slate-200 dark:hover:bg-slate-600 shrink-0 ${activeFiltersCount > 0 ? 'bg-blue-50 dark:bg-blue-900/30 border-blue-200 dark:border-blue-800 text-blue-600 dark:text-blue-300' : 'bg-slate-100 dark:bg-slate-700 border-transparent text-slate-700 dark:text-slate-300'}`}>
+          <Filter size={18} /> <span className="hidden md:inline font-medium">Filters</span>
           {activeFiltersCount > 0 && <span className="bg-blue-600 text-white text-[10px] font-bold px-1.5 py-0.5 rounded-full min-w-[1.25rem] text-center">{activeFiltersCount}</span>}
         </button>
         {(searchInput || activeFiltersCount > 0) && (
-          <button onClick={clearFilters} className="p-2.5 rounded-lg bg-slate-100 dark:bg-slate-700 text-slate-500 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-900/20 transition">
-            <RotateCcw size={20} />
+          <button onClick={clearFilters} className="p-2 sm:p-2.5 rounded-lg bg-slate-100 dark:bg-slate-700 text-slate-500 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-900/20 transition shrink-0">
+            <RotateCcw size={18} />
           </button>
         )}
       </div>
 
       {/* Filter Modal */}
       {showFilterModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4" onClick={() => setShowFilterModal(false)}>
-          <div className="bg-white dark:bg-slate-800 p-3 rounded-xl w-full max-w-md shadow-2xl animate-fade-in-up border dark:border-slate-700" onClick={e => e.stopPropagation()}>
+        <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/50 backdrop-blur-sm p-4" onClick={() => setShowFilterModal(false)}>
+          <div className="bg-white dark:bg-slate-800 p-4 rounded-xl w-full max-w-md shadow-2xl animate-fade-in-up border dark:border-slate-700" onClick={e => e.stopPropagation()}>
             <div className="flex justify-between items-center mb-2 border-b dark:border-slate-700 pb-3">
               <h3 className="font-bold text-lg text-slate-800 dark:text-white flex items-center gap-2">
                 <Filter size={20} className="text-blue-600" /> Filter Members
@@ -1965,28 +1999,30 @@ const Members = () => {
       )}
 
       {/* Tab Navigation */}
-      <div className="flex flex-wrap items-center gap-2 sm:gap-4 mb-2 border-b dark:border-slate-700">
+      <div className="flex items-center gap-1 sm:gap-4 mb-2 border-b dark:border-slate-700 overflow-x-auto no-scrollbar">
         <button
           onClick={() => setActiveTab('list')}
-          className={`pb-3 px-3 sm:px-4 font-bold text-base sm:text-lg transition border-b-2 ${activeTab === 'list' ? 'border-blue-600 text-blue-600 dark:text-blue-400' : 'border-transparent text-slate-500 hover:text-slate-700 dark:text-slate-400'}`}
+          className={`pb-2 sm:pb-3 px-2.5 sm:px-4 font-bold text-xs sm:text-base md:text-lg whitespace-nowrap transition border-b-2 ${activeTab === 'list' ? 'border-blue-600 text-blue-600 dark:text-blue-400' : 'border-transparent text-slate-500 hover:text-slate-700 dark:text-slate-400'}`}
         >
           All Members
         </button>
         <button
           onClick={() => setActiveTab('new_loan')}
-          className={`pb-3 px-3 sm:px-4 font-bold text-base sm:text-lg transition border-b-2 ${activeTab === 'new_loan' ? 'border-yellow-500 text-yellow-600 dark:text-yellow-400' : 'border-transparent text-slate-500 hover:text-slate-700 dark:text-slate-400'}`}
+          className={`pb-2 sm:pb-3 px-2.5 sm:px-4 font-bold text-xs sm:text-base md:text-lg whitespace-nowrap transition border-b-2 ${activeTab === 'new_loan' ? 'border-yellow-500 text-yellow-600 dark:text-yellow-400' : 'border-transparent text-slate-500 hover:text-slate-700 dark:text-slate-400'}`}
         >
-          नवीन कर्ज / New Loan
+          <span className="sm:hidden">नवीन कर्ज</span>
+          <span className="hidden sm:inline">नवीन कर्ज / New Loan</span>
         </button>
         <button
           onClick={() => setActiveTab('history')}
-          className={`pb-3 px-3 sm:px-4 font-bold text-base sm:text-lg transition border-b-2 ${activeTab === 'history' ? 'border-emerald-500 text-emerald-600 dark:text-emerald-400' : 'border-transparent text-slate-500 hover:text-slate-700 dark:text-slate-400'}`}
+          className={`pb-2 sm:pb-3 px-2.5 sm:px-4 font-bold text-xs sm:text-base md:text-lg whitespace-nowrap transition border-b-2 ${activeTab === 'history' ? 'border-emerald-500 text-emerald-600 dark:text-emerald-400' : 'border-transparent text-slate-500 hover:text-slate-700 dark:text-slate-400'}`}
         >
-          कर्ज वाटप इतिहास / History
+          <span className="sm:hidden">कर्ज वाटप इतिहास</span>
+          <span className="hidden sm:inline">कर्ज वाटप इतिहास / History</span>
         </button>
         <Link
           to="/paddy-farmers"
-          className="ml-auto mb-2 px-3 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 dark:bg-amber-900/30 dark:hover:bg-amber-900/50 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-700 text-xs sm:text-sm font-bold flex items-center gap-1.5 shadow-sm transition"
+          className="hidden md:flex ml-auto mb-2 px-3 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 dark:bg-amber-900/30 dark:hover:bg-amber-900/50 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-700 text-xs sm:text-sm font-bold items-center gap-1.5 shadow-sm transition shrink-0"
         >
           <UserCheck size={15} />
           <span>धान शेतकरी यादी</span>
@@ -1998,18 +2034,53 @@ const Members = () => {
 
       {/* Tabs Content */}
       {activeTab === 'list' && (
-        <div className="bg-white dark:bg-slate-800 rounded-xl shadow-sm border dark:border-slate-700 overflow-hidden">
-          <div ref={listScrollRef} className="overflow-x-auto overflow-y-auto max-h-[60vh] md:max-h-[70vh] will-change-scroll">
+        <div className="bg-white dark:bg-slate-800 rounded-xl shadow-sm border dark:border-slate-700 overflow-hidden min-w-0">
+          {/* Top Count & Page Size Bar */}
+          <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 sm:px-4 sm:py-2.5 bg-slate-50/80 dark:bg-slate-900/60 border-b dark:border-slate-700 text-xs">
+            <div className="text-slate-600 dark:text-slate-300 font-medium">
+              {filteredMembers.length > 0 ? (
+                <>
+                  एकूण <span className="font-bold text-slate-900 dark:text-white">{filteredMembers.length}</span> पैकी{' '}
+                  <span className="font-bold text-blue-600 dark:text-blue-400">
+                    {((safeCurrentPage - 1) * effectiveItemsPerPage) + 1}–{Math.min(safeCurrentPage * effectiveItemsPerPage, filteredMembers.length)}
+                  </span>
+                </>
+              ) : (
+                <span>० सभासद</span>
+              )}
+            </div>
+            <div className="flex items-center gap-1.5">
+              <label htmlFor="members-page-size" className="text-slate-500 dark:text-slate-400 font-medium">
+                एका पेजवर:
+              </label>
+              <select
+                id="members-page-size"
+                value={itemsPerPage}
+                onChange={(e) => {
+                  setItemsPerPage(Number(e.target.value));
+                  setCurrentPage(1);
+                }}
+                className="px-2 py-1 rounded-md border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-200 font-bold text-xs outline-none focus:ring-1 focus:ring-blue-500"
+              >
+                <option value={25}>२५</option>
+                <option value={50}>५०</option>
+                <option value={100}>१००</option>
+                <option value={0}>सर्व ({filteredMembers.length})</option>
+              </select>
+            </div>
+          </div>
+
+          <div ref={listScrollRef} className="overflow-x-auto overflow-y-auto max-h-[54vh] md:max-h-[68vh] will-change-scroll">
             <table className="w-full text-left border-collapse">
               <thead className="sticky top-0 z-10 shadow-sm">
                 <tr>
-                  <th className="p-4 font-medium text-slate-500 dark:text-slate-300 whitespace-nowrap bg-slate-50 dark:bg-slate-700 border-b dark:border-slate-600">{resolveColumnLabel('No.', settings.columnLabelOverrides)}</th>
-                  <th className="p-4 font-medium text-slate-500 dark:text-slate-300 whitespace-nowrap bg-slate-50 dark:bg-slate-700 border-b dark:border-slate-600">{resolveColumnLabel('Name', settings.columnLabelOverrides)}</th>
-                  <th className="p-4 font-medium text-slate-500 dark:text-slate-300 whitespace-nowrap bg-slate-50 dark:bg-slate-700 border-b dark:border-slate-600">{resolveColumnLabel('Village', settings.columnLabelOverrides)}</th>
-                  <th className="p-4 font-medium text-slate-500 dark:text-slate-300 whitespace-nowrap bg-slate-50 dark:bg-slate-700 border-b dark:border-slate-600">{resolveColumnLabel('Designation', settings.columnLabelOverrides)}</th>
-                  <th className="p-4 font-medium text-slate-500 dark:text-slate-300 whitespace-nowrap bg-slate-50 dark:bg-slate-700 border-b dark:border-slate-600">{resolveColumnLabel('Category', settings.columnLabelOverrides)}</th>
-                  <th className="p-4 font-medium text-slate-500 dark:text-slate-300 whitespace-nowrap bg-slate-50 dark:bg-slate-700 border-b dark:border-slate-600">{resolveColumnLabel('Farmer Type', settings.columnLabelOverrides)}</th>
-                  <th className="p-4 font-medium text-slate-500 dark:text-slate-300 text-right whitespace-nowrap bg-slate-50 dark:bg-slate-700 border-b dark:border-slate-600">{resolveColumnLabel('Actions', settings.columnLabelOverrides)}</th>
+                  <th className="px-2 py-2.5 sm:p-4 text-xs sm:text-sm font-semibold text-slate-500 dark:text-slate-300 whitespace-nowrap bg-slate-50 dark:bg-slate-700 border-b dark:border-slate-600 w-12 sm:w-auto">{resolveColumnLabel('No.', settings.columnLabelOverrides)}</th>
+                  <th className="px-2 py-2.5 sm:p-4 text-xs sm:text-sm font-semibold text-slate-500 dark:text-slate-300 whitespace-nowrap bg-slate-50 dark:bg-slate-700 border-b dark:border-slate-600">{resolveColumnLabel('Name', settings.columnLabelOverrides)}</th>
+                  <th className="px-2 py-2.5 sm:p-4 text-xs sm:text-sm font-semibold text-slate-500 dark:text-slate-300 whitespace-nowrap bg-slate-50 dark:bg-slate-700 border-b dark:border-slate-600">{resolveColumnLabel('Village', settings.columnLabelOverrides)}</th>
+                  <th className="hidden md:table-cell p-4 text-sm font-semibold text-slate-500 dark:text-slate-300 whitespace-nowrap bg-slate-50 dark:bg-slate-700 border-b dark:border-slate-600">{resolveColumnLabel('Designation', settings.columnLabelOverrides)}</th>
+                  <th className="hidden md:table-cell p-4 text-sm font-semibold text-slate-500 dark:text-slate-300 whitespace-nowrap bg-slate-50 dark:bg-slate-700 border-b dark:border-slate-600">{resolveColumnLabel('Category', settings.columnLabelOverrides)}</th>
+                  <th className="hidden md:table-cell p-4 text-sm font-semibold text-slate-500 dark:text-slate-300 whitespace-nowrap bg-slate-50 dark:bg-slate-700 border-b dark:border-slate-600">{resolveColumnLabel('Farmer Type', settings.columnLabelOverrides)}</th>
+                  <th className="px-2 py-2.5 sm:p-4 text-xs sm:text-sm font-semibold text-slate-500 dark:text-slate-300 text-right whitespace-nowrap bg-slate-50 dark:bg-slate-700 border-b dark:border-slate-600 w-11 sm:w-auto">{resolveColumnLabel('Actions', settings.columnLabelOverrides)}</th>
                 </tr>
               </thead>
               <tbody>
@@ -2017,27 +2088,29 @@ const Members = () => {
                   <tr><td colSpan={7} className="p-8 text-center text-slate-500 dark:text-slate-400">No members found.</td></tr>
                 ) : paginatedMembers.map((member) => (
                   <tr key={member.id} className="border-b dark:border-slate-700 last:border-0 hover:bg-slate-50 dark:hover:bg-slate-700/50">
-                    <td className="p-4 text-slate-600 dark:text-slate-300 whitespace-nowrap">#{member.memberNo}</td>
-                    <td className="p-4 font-medium whitespace-nowrap">
-                      <Link to={`/members/${member.id}`} className="text-blue-600 dark:text-blue-400 hover:underline flex items-center gap-3">
-                        <div className="w-8 h-8 rounded-full flex items-center justify-center shrink-0 overflow-hidden bg-slate-100 dark:bg-slate-700">
+                    <td className="px-2 py-2.5 sm:p-4 text-xs sm:text-sm font-mono font-semibold text-slate-600 dark:text-slate-300 whitespace-nowrap">#{member.memberNo}</td>
+                    <td className="px-2 py-2.5 sm:p-4 font-medium min-w-0 md:whitespace-nowrap">
+                      <Link to={`/members/${member.id}`} className="text-blue-600 dark:text-blue-400 hover:underline flex items-center gap-2 sm:gap-3">
+                        <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-full flex items-center justify-center shrink-0 overflow-hidden bg-slate-100 dark:bg-slate-700">
                           {member.photoUrl ? <img src={member.photoUrl} alt="" loading="lazy" className="w-full h-full object-cover" /> : <User size={14} className="text-slate-400" />}
                         </div>
-                        <span className={member.isActive ? '' : 'text-slate-400 italic'}>{member.name} {!member.isActive && '(Inactive)'}</span>
+                        <span className={`text-[15px] sm:text-sm font-semibold sm:font-medium leading-snug break-words md:break-normal ${member.isActive ? '' : 'text-slate-400 italic'}`}>
+                          {member.name} {!member.isActive && '(Inactive)'}
+                        </span>
                         {member.isSuccessor && (
-                          <span className="ml-2 px-1.5 py-0.5 bg-red-500 text-white text-[10px] font-bold rounded shrink-0">
+                          <span className="ml-1 px-1.5 py-0.5 bg-red-500 text-white text-[10px] font-bold rounded shrink-0">
                             वारस
                           </span>
                         )}
                       </Link>
                     </td>
-                    <td className="p-4 text-slate-600 dark:text-slate-300 whitespace-nowrap">{member.village}</td>
-                    <td className="p-4 text-slate-600 dark:text-slate-300 whitespace-nowrap text-xs">{member.designation || 'शेतकरी'}</td>
-                    <td className="p-4 text-slate-600 dark:text-slate-300 whitespace-nowrap"><span className="px-2 py-1 bg-slate-100 dark:bg-slate-700 rounded text-xs font-bold">{member.category}</span></td>
-                    <td className="p-4 text-slate-600 dark:text-slate-300 whitespace-nowrap text-xs">{member.farmerType || 'Small Farmer'}</td>
-                    <td className="p-4 text-right whitespace-nowrap">
+                    <td className="px-2 py-2.5 sm:p-4 text-xs sm:text-sm text-slate-600 dark:text-slate-300 whitespace-nowrap">{member.village}</td>
+                    <td className="hidden md:table-cell p-4 text-slate-600 dark:text-slate-300 whitespace-nowrap text-xs">{member.designation || 'शेतकरी'}</td>
+                    <td className="hidden md:table-cell p-4 text-slate-600 dark:text-slate-300 whitespace-nowrap"><span className="px-2 py-1 bg-slate-100 dark:bg-slate-700 rounded text-xs font-bold">{member.category}</span></td>
+                    <td className="hidden md:table-cell p-4 text-slate-600 dark:text-slate-300 whitespace-nowrap text-xs">{member.farmerType || 'Small Farmer'}</td>
+                    <td className="px-2 py-2.5 sm:p-4 text-right whitespace-nowrap">
                       {isAdminUser ? (
-                        <button onClick={() => initiateDelete(member.id)} className="text-red-400 hover:text-red-600 p-2 transition"><Trash2 size={18} /></button>
+                        <button onClick={() => initiateDelete(member.id)} className="text-red-400 hover:text-red-600 p-1.5 sm:p-2 transition"><Trash2 size={17} /></button>
                       ) : (
                         <span className="text-[10px] text-slate-400">नोंद</span>
                       )}
@@ -2049,30 +2122,35 @@ const Members = () => {
           </div>
 
           {/* Pagination Controls */}
-          {filteredMembers.length > itemsPerPage && (
-            <div className="mt-4 flex items-center justify-between px-4 py-3 bg-slate-50 dark:bg-slate-800 rounded-lg border dark:border-slate-700">
-              <div className="text-sm text-slate-600 dark:text-slate-400">
-                Showing <span className="font-bold">{((currentPage - 1) * itemsPerPage) + 1}</span> to{' '}
-                <span className="font-bold">{Math.min(currentPage * itemsPerPage, filteredMembers.length)}</span> of{' '}
-                <span className="font-bold">{filteredMembers.length}</span> members
+          {itemsPerPage !== 0 && filteredMembers.length > effectiveItemsPerPage && (
+            <div className="flex items-center justify-between gap-2 px-3 py-2.5 sm:px-4 sm:py-3 bg-slate-50 dark:bg-slate-800 border-t dark:border-slate-700">
+              <div className="text-xs sm:text-sm text-slate-600 dark:text-slate-400">
+                <span className="sm:hidden font-medium">
+                  {((safeCurrentPage - 1) * effectiveItemsPerPage) + 1}–{Math.min(safeCurrentPage * effectiveItemsPerPage, filteredMembers.length)} / {filteredMembers.length}
+                </span>
+                <span className="hidden sm:inline">
+                  Showing <span className="font-bold">{((safeCurrentPage - 1) * effectiveItemsPerPage) + 1}</span> to{' '}
+                  <span className="font-bold">{Math.min(safeCurrentPage * effectiveItemsPerPage, filteredMembers.length)}</span> of{' '}
+                  <span className="font-bold">{filteredMembers.length}</span> members
+                </span>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-1.5 sm:gap-2">
                 <button
                   onClick={() => setCurrentPage(prev => Math.max(1, prev - 1))}
-                  disabled={currentPage === 1}
-                  className="p-2 rounded-lg bg-white dark:bg-slate-700 border dark:border-slate-600 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-600 disabled:opacity-50 disabled:cursor-not-allowed transition"
+                  disabled={safeCurrentPage === 1}
+                  className="p-1.5 sm:p-2 rounded-lg bg-white dark:bg-slate-700 border dark:border-slate-600 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-600 disabled:opacity-50 disabled:cursor-not-allowed transition"
                 >
-                  <ChevronLeft size={18} />
+                  <ChevronLeft size={16} />
                 </button>
-                <span className="px-3 py-1 text-sm font-medium text-slate-700 dark:text-slate-300">
-                  Page {currentPage} of {totalPages}
+                <span className="px-2 sm:px-3 py-1 text-xs sm:text-sm font-medium text-slate-700 dark:text-slate-300">
+                  Page {safeCurrentPage} of {totalPages}
                 </span>
                 <button
                   onClick={() => setCurrentPage(prev => Math.min(totalPages, prev + 1))}
-                  disabled={currentPage === totalPages}
-                  className="p-2 rounded-lg bg-white dark:bg-slate-700 border dark:border-slate-600 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-600 disabled:opacity-50 disabled:cursor-not-allowed transition"
+                  disabled={safeCurrentPage === totalPages}
+                  className="p-1.5 sm:p-2 rounded-lg bg-white dark:bg-slate-700 border dark:border-slate-600 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-600 disabled:opacity-50 disabled:cursor-not-allowed transition"
                 >
-                  <ChevronRight size={18} />
+                  <ChevronRight size={16} />
                 </button>
               </div>
             </div>
@@ -2683,7 +2761,7 @@ const Members = () => {
 
       {/* Add Member Modal */}
       {showAddModal && (
-        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 overflow-y-auto backdrop-blur-sm">
+        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-[80] overflow-y-auto backdrop-blur-sm">
           {/* Scanning Overlay Visual Indicator */}
           {isScanning && (
             <div className="fixed inset-0 bg-black/70 z-[100] flex flex-col items-center justify-center backdrop-blur-md">
@@ -3055,7 +3133,7 @@ const Members = () => {
 
       {/* Delete Confirmation Modal */}
       {showDeleteModal && (
-        <div className="fixed inset-0 bg-black bg-opacity-60 flex items-center justify-center z-50 backdrop-blur-sm">
+        <div className="fixed inset-0 bg-black bg-opacity-60 flex items-center justify-center z-[80] backdrop-blur-sm">
           <div className="bg-white dark:bg-slate-800 rounded-xl p-3 w-full max-w-sm m-4 shadow-2xl border border-red-100 dark:border-red-900">
             <div className="text-center mb-2"><div className="w-16 h-16 bg-red-100 dark:bg-red-900/30 rounded-full flex items-center justify-center mx-auto mb-4 text-red-600"><AlertTriangle size={32} /></div><h3 className="text-xl font-bold text-slate-800 dark:text-white">Confirm Deletion</h3><p className="text-slate-500 dark:text-slate-400 mt-2 text-sm">Enter Security PIN to delete this member.</p></div>
             <div className="space-y-4"><input type="password" autoFocus className="w-full p-3 text-center text-2xl tracking-widest border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-700 text-slate-900 dark:text-white focus:ring-2 focus:ring-red-500 outline-none" placeholder="PIN" maxLength={4} value={deletePin} onChange={e => setDeletePin(e.target.value)} />{deleteError && <p className="text-red-500 text-center text-sm font-medium">{deleteError}</p>}
