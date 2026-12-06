@@ -111,6 +111,8 @@ const Expenses = () => {
         month: format(new Date(), 'yyyy-MM'),
         presentDays: 0,
         dailyRate: 0,
+        baseGrossSalary: 0,
+        baseDays: 0,
         grossSalary: 0,
         deductions: 0,
         accountNumber: '',
@@ -139,6 +141,7 @@ const Expenses = () => {
     // Batch Monthly Generation Modal State
     const [showBatchMonthModal, setShowBatchMonthModal] = useState(false);
     const [batchTargetMonth, setBatchTargetMonth] = useState(format(new Date(), 'yyyy-MM'));
+    const [saveBatchRatesToMaster, setSaveBatchRatesToMaster] = useState(true);
     const [batchRows, setBatchRows] = useState<
         Array<{
             profileId: string;
@@ -148,6 +151,8 @@ const Expenses = () => {
             employeeType: 'Permanent' | 'Daily Wage' | 'Contract';
             presentDays: number;
             dailyRate: number;
+            baseGrossSalary: number;
+            baseDays: number;
             grossSalary: number;
             deductions: number;
             accountNumber: string;
@@ -364,6 +369,8 @@ const Expenses = () => {
             month: salaryFilterMonth || format(new Date(), 'yyyy-MM'),
             presentDays: 0,
             dailyRate: 0,
+            baseGrossSalary: 0,
+            baseDays: 0,
             grossSalary: 0,
             deductions: 0,
             accountNumber: '',
@@ -386,6 +393,8 @@ const Expenses = () => {
             month: salary.month,
             presentDays: salary.presentDays || 0,
             dailyRate: salary.dailyRate || 0,
+            baseGrossSalary: salary.grossSalary,
+            baseDays: salary.presentDays || 0,
             grossSalary: salary.grossSalary,
             deductions: salary.deductions,
             accountNumber: salary.accountNumber || '',
@@ -466,14 +475,17 @@ const Expenses = () => {
         setBatchRows(
             listToUse.map(p => {
                 const draft = buildDraftSalaryFromProfile(p, targetMonth, salaryStatementSettings);
+                const initDays = draft.presentDays || 0;
                 return {
                     profileId: p.id,
                     selected: !existingInMonth.has(p.employeeName.trim().toLowerCase()),
                     employeeName: p.employeeName,
                     designation: cleanDesignationLabel(p.designation),
                     employeeType: p.employeeType,
-                    presentDays: draft.presentDays || 0,
+                    presentDays: initDays,
                     dailyRate: draft.dailyRate || 0,
+                    baseGrossSalary: draft.grossSalary,
+                    baseDays: initDays,
                     grossSalary: draft.grossSalary,
                     deductions: draft.deductions,
                     accountNumber: draft.accountNumber,
@@ -482,6 +494,36 @@ const Expenses = () => {
             })
         );
         setShowBatchMonthModal(true);
+    };
+
+    const getDaysInMonthCount = (monthStr: string) => {
+        const parts = (monthStr || '').split('-');
+        const y = Number(parts[0]);
+        const m = Number(parts[1]);
+        if (Number.isFinite(y) && Number.isFinite(m) && m >= 1 && m <= 12) {
+            return new Date(y, m, 0).getDate();
+        }
+        return 30;
+    };
+
+    const computeAdjustedGrossFromDays = (
+        days: number,
+        dailyRate: number,
+        baseGrossSalary: number,
+        baseDays: number,
+        monthStr: string
+    ) => {
+        if (days <= 0) {
+            return dailyRate > 0 ? 0 : baseGrossSalary;
+        }
+        if (dailyRate > 0) {
+            return Math.round(days * dailyRate);
+        }
+        if (baseGrossSalary > 0) {
+            const divisor = baseDays > 0 ? baseDays : getDaysInMonthCount(monthStr);
+            return Math.round((baseGrossSalary / divisor) * days);
+        }
+        return baseGrossSalary;
     };
 
     const handleSaveBatchMonthSalaries = () => {
@@ -516,6 +558,24 @@ const Expenses = () => {
             };
             addStaffSalary(record);
         });
+
+        if (saveBatchRatesToMaster && staffProfiles.length > 0) {
+            const pickedMap = new Map<string, (typeof batchRows)[number]>(
+                picked.map(r => [r.employeeName.trim().toLowerCase(), r])
+            );
+            const nextProfiles = staffProfiles.map(p => {
+                const match = pickedMap.get(p.employeeName.trim().toLowerCase());
+                if (!match) return p;
+                return {
+                    ...p,
+                    defaultGrossSalary: Number(match.grossSalary) || p.defaultGrossSalary,
+                    defaultDeductions: Number(match.deductions) || 0,
+                    ...(match.dailyRate > 0 ? { dailyRate: match.dailyRate } : {})
+                };
+            });
+            updateSettings({ staffProfiles: nextProfiles });
+        }
+
         setSalaryFilterMonth(batchTargetMonth);
         setPeriodScope('single_month');
         setShowBatchMonthModal(false);
@@ -1435,7 +1495,7 @@ const Expenses = () => {
 
             {/* Add Expense Modal */}
             {showExpenseModal && (
-                <div className="fixed inset-0 bg-black/70 z-50 flex items-center justify-center p-4 backdrop-blur-sm">
+                <div className="fixed inset-0 bg-black/70 z-[80] flex items-center justify-center p-4 backdrop-blur-sm">
                     <div className="bg-white dark:bg-slate-800 rounded-3xl shadow-2xl w-full max-w-md border dark:border-slate-700 overflow-hidden animate-fade-in-up">
                         <div className="p-4 bg-slate-900 text-white flex justify-between items-center">
                             <h3 className="font-black text-lg">NEW EXPENSE</h3>
@@ -1482,7 +1542,7 @@ const Expenses = () => {
 
             {/* Add/Edit Salary Modal */}
             {showSalaryModal && (
-                <div className="fixed inset-0 bg-black/70 z-50 flex items-center justify-center p-4 backdrop-blur-sm overflow-y-auto">
+                <div className="fixed inset-0 bg-black/70 z-[80] flex items-center justify-center p-4 backdrop-blur-sm overflow-y-auto">
                     <div className="bg-white dark:bg-slate-800 rounded-3xl shadow-2xl w-full max-w-2xl border dark:border-slate-700 overflow-hidden animate-fade-in-up my-8">
                         <div className="p-4 bg-slate-900 text-white flex justify-between items-center">
                             <h3 className="font-black text-lg">{editingSalary ? 'पगार नोंद सुधारा (EDIT)' : 'नवीन पगार नोंद (NEW SALARY)'}</h3>
@@ -1505,8 +1565,13 @@ const Expenses = () => {
                                                 employeeName: picked.employeeName,
                                                 designation: picked.designation,
                                                 employeeType: picked.employeeType,
+                                                presentDays: picked.employeeType === 'Daily Wage' ? 26 : 0,
                                                 dailyRate: picked.dailyRate || 0,
-                                                grossSalary: picked.defaultGrossSalary,
+                                                baseGrossSalary: picked.defaultGrossSalary,
+                                                baseDays: picked.employeeType === 'Daily Wage' ? 26 : 0,
+                                                grossSalary: picked.dailyRate && picked.dailyRate > 0 && picked.employeeType === 'Daily Wage'
+                                                    ? picked.dailyRate * 26
+                                                    : picked.defaultGrossSalary,
                                                 deductions: picked.defaultDeductions,
                                                 accountNumber: picked.accountNumber || ''
                                             }));
@@ -1599,7 +1664,13 @@ const Expenses = () => {
                                             setSalaryForm(prev => ({
                                                 ...prev,
                                                 presentDays: days,
-                                                grossSalary: prev.dailyRate > 0 && days > 0 ? days * prev.dailyRate : prev.grossSalary
+                                                grossSalary: computeAdjustedGrossFromDays(
+                                                    days,
+                                                    prev.dailyRate,
+                                                    prev.baseGrossSalary,
+                                                    prev.baseDays,
+                                                    prev.month
+                                                )
                                             }));
                                         }}
                                         className="w-full p-2.5 border dark:border-slate-600 rounded-xl bg-slate-50 dark:bg-slate-900 text-xs font-bold"
@@ -1617,7 +1688,10 @@ const Expenses = () => {
                                             setSalaryForm(prev => ({
                                                 ...prev,
                                                 dailyRate: rate,
-                                                grossSalary: prev.presentDays > 0 && rate > 0 ? prev.presentDays * rate : prev.grossSalary
+                                                grossSalary:
+                                                    rate > 0 && prev.presentDays > 0
+                                                        ? Math.round(prev.presentDays * rate)
+                                                        : prev.grossSalary
                                             }));
                                         }}
                                         className="w-full p-2.5 border dark:border-slate-600 rounded-xl bg-slate-50 dark:bg-slate-900 text-xs font-bold"
@@ -1635,7 +1709,15 @@ const Expenses = () => {
                                         min="0"
                                         step="0.01"
                                         value={salaryForm.grossSalary || ''}
-                                        onChange={e => setSalaryForm({ ...salaryForm, grossSalary: Number(e.target.value) })}
+                                        onChange={e => {
+                                            const val = Number(e.target.value) || 0;
+                                            setSalaryForm(prev => ({
+                                                ...prev,
+                                                grossSalary: val,
+                                                baseGrossSalary: val,
+                                                baseDays: prev.presentDays
+                                            }));
+                                        }}
                                         className="w-full p-2.5 border dark:border-slate-600 rounded-xl bg-slate-50 dark:bg-slate-900 text-sm font-bold"
                                         placeholder="0"
                                     />
@@ -1753,7 +1835,7 @@ const Expenses = () => {
 
             {/* Staff Master Directory Modal */}
             {showStaffMasterModal && (
-                <div className="fixed inset-0 bg-black/70 z-50 flex items-center justify-center p-4 backdrop-blur-sm overflow-y-auto">
+                <div className="fixed inset-0 bg-black/70 z-[80] flex items-center justify-center p-4 backdrop-blur-sm overflow-y-auto">
                     <div className="bg-white dark:bg-slate-800 rounded-3xl shadow-2xl w-full max-w-3xl border dark:border-slate-700 overflow-hidden animate-fade-in-up my-6">
                         <div className="p-4 bg-slate-900 text-white flex justify-between items-center">
                             <div>
@@ -1929,19 +2011,19 @@ const Expenses = () => {
 
             {/* Quick Batch Monthly Salary Sheet Generator Modal */}
             {showBatchMonthModal && (
-                <div className="fixed inset-0 bg-black/70 z-50 flex items-center justify-center p-4 backdrop-blur-sm overflow-y-auto">
-                    <div className="bg-white dark:bg-slate-800 rounded-3xl shadow-2xl w-full max-w-4xl border dark:border-slate-700 overflow-hidden animate-fade-in-up my-6">
-                        <div className="p-4 bg-indigo-900 text-white flex justify-between items-center">
+                <div className="fixed inset-0 bg-black/70 z-[80] flex items-center justify-center p-3 sm:p-6 backdrop-blur-sm overflow-y-auto">
+                    <div className="bg-white dark:bg-slate-800 rounded-3xl shadow-2xl w-full max-w-5xl border dark:border-slate-700 overflow-hidden animate-fade-in-up my-4">
+                        <div className="p-4 bg-indigo-900 text-white flex justify-between items-center gap-3">
                             <div>
                                 <h3 className="font-black text-base flex items-center gap-2">
                                     <Calendar size={18} /> एका क्लिकवर संपूर्ण महिन्याचे पगार पत्रक भरा
                                 </h3>
-                                <p className="text-[11px] text-indigo-200">कर्मचारी निवडा, हजर दिवस / रक्कम तपासा आणि सर्व नोंदी एकत्र जतन करा</p>
+                                <p className="text-[11px] text-indigo-200">कर्मचारी निवडा, हजर दिवस / दर / रक्कम तपासा आणि सर्व नोंदी एकत्र जतन करा</p>
                             </div>
-                            <button type="button" onClick={() => setShowBatchMonthModal(false)} className="bg-indigo-800 p-1.5 rounded-full"><X size={18} /></button>
+                            <button type="button" onClick={() => setShowBatchMonthModal(false)} className="bg-indigo-800 hover:bg-indigo-700 p-1.5 rounded-full shrink-0"><X size={18} /></button>
                         </div>
 
-                        <div className="p-5 space-y-4 max-h-[80vh] overflow-y-auto">
+                        <div className="p-4 sm:p-5 space-y-3.5 max-h-[82vh] overflow-y-auto">
                             <div className="flex flex-wrap items-center justify-between gap-3 p-3 rounded-xl bg-slate-50 dark:bg-slate-900 border dark:border-slate-700">
                                 <div className="flex items-center gap-2">
                                     <label className="text-xs font-black text-slate-600 dark:text-slate-300">महिना निवडा:</label>
@@ -1978,6 +2060,7 @@ const Expenses = () => {
                                             <th className="p-2 border-b dark:border-slate-700 text-center">निवडा</th>
                                             <th className="p-2 border-b dark:border-slate-700 text-left">कर्मचारी व पद</th>
                                             <th className="p-2 border-b dark:border-slate-700 text-center">हजर दिवस</th>
+                                            <th className="p-2 border-b dark:border-slate-700 text-center">दर/दिन (₹)</th>
                                             <th className="p-2 border-b dark:border-slate-700 text-center">एकूण पगार</th>
                                             <th className="p-2 border-b dark:border-slate-700 text-center">PF / कपात</th>
                                             <th className="p-2 border-b dark:border-slate-700 text-right">निव्वळ देय</th>
@@ -2020,7 +2103,13 @@ const Expenses = () => {
                                                                             ? {
                                                                                   ...x,
                                                                                   presentDays: days,
-                                                                                  grossSalary: x.dailyRate > 0 && days > 0 ? days * x.dailyRate : x.grossSalary
+                                                                                  grossSalary: computeAdjustedGrossFromDays(
+                                                                                      days,
+                                                                                      x.dailyRate,
+                                                                                      x.baseGrossSalary,
+                                                                                      x.baseDays,
+                                                                                      batchTargetMonth
+                                                                                  )
                                                                               }
                                                                             : x
                                                                     )
@@ -2034,11 +2123,47 @@ const Expenses = () => {
                                                         <input
                                                             type="number"
                                                             min="0"
+                                                            value={row.dailyRate || ''}
+                                                            onChange={e => {
+                                                                const rate = Number(e.target.value) || 0;
+                                                                setBatchRows(prev =>
+                                                                    prev.map((x, i) =>
+                                                                        i === rIdx
+                                                                            ? {
+                                                                                  ...x,
+                                                                                  dailyRate: rate,
+                                                                                  grossSalary:
+                                                                                      rate > 0 && x.presentDays > 0
+                                                                                          ? Math.round(x.presentDays * rate)
+                                                                                          : x.baseGrossSalary
+                                                                              }
+                                                                            : x
+                                                                    )
+                                                                );
+                                                            }}
+                                                            placeholder="-"
+                                                            className="w-16 p-1 border dark:border-slate-600 rounded bg-slate-50 dark:bg-slate-900 text-center font-bold"
+                                                            title="रोजंदारी प्रतिदिन दर (₹)"
+                                                        />
+                                                    </td>
+                                                    <td className="p-2 text-center">
+                                                        <input
+                                                            type="number"
+                                                            min="0"
                                                             value={row.grossSalary || ''}
                                                             onChange={e => {
                                                                 const val = Number(e.target.value) || 0;
                                                                 setBatchRows(prev =>
-                                                                    prev.map((x, i) => (i === rIdx ? { ...x, grossSalary: val } : x))
+                                                                    prev.map((x, i) =>
+                                                                        i === rIdx
+                                                                            ? {
+                                                                                  ...x,
+                                                                                  grossSalary: val,
+                                                                                  baseGrossSalary: val,
+                                                                                  baseDays: x.presentDays
+                                                                              }
+                                                                            : x
+                                                                    )
                                                                 );
                                                             }}
                                                             className="w-24 p-1 border dark:border-slate-600 rounded bg-slate-50 dark:bg-slate-900 text-right font-bold"
@@ -2058,7 +2183,7 @@ const Expenses = () => {
                                                             className="w-20 p-1 border dark:border-slate-600 rounded bg-slate-50 dark:bg-slate-900 text-right font-bold"
                                                         />
                                                     </td>
-                                                    <td className="p-2 text-right font-black text-emerald-700 dark:text-emerald-400">
+                                                    <td className="p-2 text-right font-black text-emerald-700 dark:text-emerald-400 whitespace-nowrap">
                                                         ₹{net.toLocaleString('en-IN')}
                                                     </td>
                                                     <td className="p-2 text-center">
@@ -2084,6 +2209,30 @@ const Expenses = () => {
                                 </table>
                             </div>
 
+                            {/* Live Selected Total Bar & Save Master Option */}
+                            <div className="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-900/20 border border-emerald-200 dark:border-emerald-800 flex flex-wrap items-center justify-between gap-3 text-xs">
+                                <div className="flex flex-wrap items-center gap-4 font-black">
+                                    <span className="text-slate-700 dark:text-slate-200">
+                                        एकूण पगार: ₹{batchRows.filter(r => r.selected).reduce((s, r) => s + (Number(r.grossSalary) || 0), 0).toLocaleString('en-IN')}
+                                    </span>
+                                    <span className="text-amber-700 dark:text-amber-300">
+                                        एकूण PF: ₹{batchRows.filter(r => r.selected).reduce((s, r) => s + (Number(r.deductions) || 0), 0).toLocaleString('en-IN')}
+                                    </span>
+                                    <span className="text-emerald-700 dark:text-emerald-400">
+                                        निव्वळ देय: ₹{batchRows.filter(r => r.selected).reduce((s, r) => s + Math.max(0, (Number(r.grossSalary) || 0) - (Number(r.deductions) || 0)), 0).toLocaleString('en-IN')}
+                                    </span>
+                                </div>
+                                <label className="flex items-center gap-1.5 font-bold text-slate-700 dark:text-slate-200 cursor-pointer">
+                                    <input
+                                        type="checkbox"
+                                        checked={saveBatchRatesToMaster}
+                                        onChange={e => setSaveBatchRatesToMaster(e.target.checked)}
+                                        className="accent-emerald-600 rounded"
+                                    />
+                                    दर / रक्कम बदल मास्टरमध्ये सेव्ह करा
+                                </label>
+                            </div>
+
                             <div className="flex justify-end gap-2">
                                 <button
                                     type="button"
@@ -2107,7 +2256,7 @@ const Expenses = () => {
 
             {/* View Receipt Modal */}
             {viewReceipt && (
-                <div className="fixed inset-0 bg-black/90 z-[60] flex items-center justify-center p-4 backdrop-blur-xl" onClick={() => setViewReceipt(null)}>
+                <div className="fixed inset-0 bg-black/90 z-[80] flex items-center justify-center p-4 backdrop-blur-xl" onClick={() => setViewReceipt(null)}>
                     <div className="max-w-full max-h-full relative">
                         <button className="absolute -top-12 right-0 text-white flex items-center gap-2 font-black uppercase tracking-widest"><X /> Close</button>
                         <img src={viewReceipt} alt="Receipt" className="max-w-full max-h-[80vh] rounded-2xl shadow-2xl border-4 border-white/10 object-contain" />
