@@ -33,8 +33,9 @@ async function initBot() {
   return { bot: initializedBot, db: firestoreDb };
 }
 
-async function handleBotUpdate(bot: TelegramBot, firestore: any, update: any) {
-  const msg = update?.message;
+async function handleBotUpdate(bot: TelegramBot, firestore: any, rawUpdate: any) {
+  const update = typeof rawUpdate === 'string' ? JSON.parse(rawUpdate) : rawUpdate;
+  const msg = update?.message || update?.edited_message;
   if (!msg || typeof msg.text !== 'string') return;
 
   const chatId = msg.chat.id;
@@ -43,20 +44,36 @@ async function handleBotUpdate(bot: TelegramBot, firestore: any, update: any) {
 
   await bot.sendChatAction(chatId, 'typing').catch(() => {});
 
-  const session = await getBotSession(firestore, chatId);
-  const reply = await processSocietyBotMessage({
-    chatId,
-    text,
-    firstName: msg.from?.first_name,
-    session,
-    saveSessionFn: (next) => saveBotSession(firestore, next),
-    loadSnapshotFn: (forceRefresh) => loadSocietyBotSnapshot(firestore, forceRefresh),
-  });
+  try {
+    const session = await getBotSession(firestore, chatId);
+    const reply = await processSocietyBotMessage({
+      chatId,
+      text,
+      firstName: msg.from?.first_name,
+      session,
+      saveSessionFn: (next) => saveBotSession(firestore, next),
+      loadSnapshotFn: (forceRefresh) => loadSocietyBotSnapshot(firestore, forceRefresh),
+    });
 
-  await bot.sendMessage(chatId, reply.text, {
-    parse_mode: reply.parseMode,
-    reply_markup: reply.replyMarkup,
-  });
+    try {
+      await bot.sendMessage(chatId, reply.text, {
+        parse_mode: reply.parseMode,
+        reply_markup: reply.replyMarkup,
+      });
+    } catch {
+      const plainText = reply.text.replace(/<[^>]+>/g, '');
+      await bot.sendMessage(chatId, plainText, {
+        reply_markup: reply.replyMarkup,
+      });
+    }
+  } catch (err: any) {
+    console.error('Telegram update processing error:', err?.code || err?.message || err);
+    const errMsg =
+      err?.code === 'permission-denied'
+        ? '⚠️ Firebase Firestore Rules मुळे Bot डेटा वाचू शकत नाही. कृपया Rules तपासा.'
+        : '⚠️ तात्पुरती तांत्रिक अडचण आली. कृपया पुन्हा प्रयत्न करा.';
+    await bot.sendMessage(chatId, errMsg).catch(() => {});
+  }
 }
 
 export default async function handler(req: any, res: any) {
@@ -74,13 +91,21 @@ export default async function handler(req: any, res: any) {
   // Diagnostics
   try {
     const { bot } = await initBot();
-    const info = await bot.getWebHookInfo();
+    let info = await bot.getWebHookInfo();
+    if (req.query?.clear_error === '1' && info.url) {
+      await bot.setWebHook(info.url);
+      info = await bot.getWebHookInfo();
+    }
+    const lastErrorAtIst = info.last_error_date
+      ? new Date(info.last_error_date * 1000).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })
+      : null;
     return res.status(200).json({
       status: 'running_sync_mode',
       vercel: IS_VERCEL,
       webhook: info.url || null,
       pending_update_count: info.pending_update_count || 0,
       last_error: info.last_error_message || null,
+      last_error_at_ist: lastErrorAtIst,
     });
   } catch (err: any) {
     return res.status(200).json({
