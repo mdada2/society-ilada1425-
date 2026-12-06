@@ -409,10 +409,11 @@ const Meetings = () => {
     const el = document.createElement('div');
     el.style.width = '210mm';
     el.style.height = '297mm';
-    el.style.padding = '15mm';
+    el.style.padding = '12mm 14mm';
+    el.style.boxSizing = 'border-box';
     el.style.fontFamily = "'DVOT SurekhMR', serif";
-    el.style.backgroundColor = 'white';
-    el.style.color = 'black';
+    el.style.backgroundColor = '#ffffff';
+    el.style.color = '#000000';
     el.style.display = 'flex';
     el.style.flexDirection = 'column';
 
@@ -437,57 +438,70 @@ const Meetings = () => {
       return a.name.localeCompare(b.name);
     });
 
-    // Automatic font size adjustment based on number of directors
+    // Automatic size adjustment based on number of directors so all rows + footer fit cleanly on A4 Portrait
     const directorCount = sortedDirectors.length;
-    let tableFontSize = '13px';
+    let tableFontSize = '13.5px';
     let headerFontSize = '14px';
+    let cellPadding = '7px 8px';
+    let sigHeight = '38px';
 
     if (directorCount <= 10) {
-      tableFontSize = '13px';
+      tableFontSize = '13.5px';
       headerFontSize = '14px';
+      cellPadding = '7px 8px';
+      sigHeight = '38px';
     } else if (directorCount <= 13) {
-      tableFontSize = '12px';
-      headerFontSize = '13px';
+      tableFontSize = '12.5px';
+      headerFontSize = '13.5px';
+      cellPadding = '5px 7px';
+      sigHeight = '32px';
+    } else if (directorCount <= 17) {
+      tableFontSize = '11.5px';
+      headerFontSize = '12.5px';
+      cellPadding = '4px 6px';
+      sigHeight = '26px';
     } else {
-      tableFontSize = '11px';
-      headerFontSize = '12px';
+      tableFontSize = '10.5px';
+      headerFontSize = '11.5px';
+      cellPadding = '3px 5px';
+      sigHeight = '22px';
     }
 
     const tableRows = sortedDirectors.map((d, i) => `
         <tr>
-            <td style="border: 1px solid black; padding: 8px; text-align: center;">${toMarathiNumber(i + 1)}</td>
-            <td style="border: 1px solid black; padding: 8px; text-align: left; font-weight: bold; white-space: nowrap;">${d.gender === 'Female' ? 'श्रीमती.' : 'श्री.'} ${d.name}</td>
-            <td style="border: 1px solid black; padding: 8px; text-align: center;">${d.village}</td>
-            <td style="border: 1px solid black; padding: 8px; text-align: center;">${getDisplayDesignation(d)}</td>
-            <td style="border: 1px solid black; padding: 8px; height: 40px; text-align: center;"></td>
+            <td style="border: 1.5px solid #000000; padding: ${cellPadding}; text-align: center; font-weight: bold; color: #000000;">${toMarathiNumber(i + 1)}</td>
+            <td style="border: 1.5px solid #000000; padding: ${cellPadding}; text-align: left; font-weight: bold; white-space: nowrap; color: #000000;">${d.gender === 'Female' ? 'श्रीमती.' : 'श्री.'} ${d.name}</td>
+            <td style="border: 1.5px solid #000000; padding: ${cellPadding}; text-align: center; font-weight: bold; color: #000000;">${d.village}</td>
+            <td style="border: 1.5px solid #000000; padding: ${cellPadding}; text-align: center; font-weight: bold; color: #000000;">${getDisplayDesignation(d)}</td>
+            <td style="border: 1.5px solid #000000; padding: ${cellPadding}; height: ${sigHeight}; text-align: center;"></td>
         </tr>
       `).join('');
 
     el.innerHTML = `
-        <div style="text-align: center; border-bottom: 2px solid #333; margin-bottom: 8px; padding-bottom: 4px;">
-            <h1 style="margin: 0; font-size: 16px; font-weight: bold;">${SOCIETY_FULL_NAME}</h1>
-            <p style="margin: 2px 0; font-size: ${headerFontSize}; font-weight: bold;">नोटीस मिळाल्याची स्वाक्षरी यादी (पावती रजिस्टर)</p>
+        <div style="text-align: center; border-bottom: 2px solid #000000; margin-bottom: 8px; padding-bottom: 4px; color: #000000;">
+            <h1 style="margin: 0; font-size: 16px; font-weight: bold; color: #000000;">${SOCIETY_FULL_NAME}</h1>
+            <p style="margin: 2px 0; font-size: ${headerFontSize}; font-weight: bold; color: #000000;">नोटीस मिळाल्याची स्वाक्षरी यादी (पावती रजिस्टर)</p>
         </div>
         
-        <div style="margin-bottom: 8px; font-size: ${headerFontSize}; display: flex; justify-content: space-between; font-weight: bold; background: #f3f4f6; padding: 6px; border-radius: 5px; border: 1px solid #ccc;">
+        <div style="margin-bottom: 8px; font-size: ${headerFontSize}; display: flex; justify-content: space-between; font-weight: bold; background: #e5e7eb; padding: 6px; border-radius: 5px; border: 1.5px solid #000000; color: #000000;">
             <span style="text-align: center; flex: 1;">सभेचा प्रकार: ${noticeMeetingType}</span>
             <span style="text-align: center; flex: 1;">तारीख: ${formatDateMarathi(noticeMeetingDate)}</span>
             <span style="text-align: center; flex: 1;">वेळ: ${noticeMeetingTimePeriod} ${formatTimeMarathi(noticeMeetingTime)}</span>
             <span style="text-align: center; flex: 1;">वार: ${noticeMeetingDay}</span>
         </div>
 
-        <p style="margin-bottom: 8px; font-size: ${headerFontSize}; text-indent: 30px; line-height: 1.4; text-align: justify;">
+        <p style="margin-bottom: 8px; font-size: ${headerFontSize}; font-weight: bold; text-indent: 30px; line-height: 1.4; text-align: justify; color: #000000;">
             संस्थेच्या संचालक मंडळाची वरील दिवशी व वेळी आयोजित केलेल्या सभेची नोटीस आम्हाला खालीलप्रमाणे प्रत्यक्ष वेळेत व स्वरूपात मिळाली असून आम्ही सभेला उपस्थित राहण्याचे मान्य करीत आहोत.
         </p>
 
-        <table style="width: 100%; border-collapse: collapse; font-size: ${tableFontSize};">
+        <table style="width: 100%; border-collapse: collapse; font-size: ${tableFontSize}; color: #000000;">
             <thead>
-                <tr style="background-color: #eee;">
-                    <th style="border: 1px solid black; padding: 10px; width: 40px; text-align: center;">अ.क्र.</th>
-                    <th style="border: 1px solid black; padding: 10px; text-align: left;">संचालकाचे नाव</th>
-                    <th style="border: 1px solid black; padding: 10px; width: 100px; text-align: center;">गाव</th>
-                    <th style="border: 1px solid black; padding: 10px; width: 100px; text-align: center;">पद</th>
-                    <th style="border: 1px solid black; padding: 10px; width: 250px; text-align: center;">स्वाक्षरी</th>
+                <tr style="background-color: #e5e7eb; color: #000000;">
+                    <th style="border: 1.5px solid #000000; padding: 8px; width: 42px; text-align: center; font-weight: bold;">अ.क्र.</th>
+                    <th style="border: 1.5px solid #000000; padding: 8px; text-align: left; font-weight: bold;">संचालकाचे नाव</th>
+                    <th style="border: 1.5px solid #000000; padding: 8px; width: 100px; text-align: center; font-weight: bold;">गाव</th>
+                    <th style="border: 1.5px solid #000000; padding: 8px; width: 100px; text-align: center; font-weight: bold;">पद</th>
+                    <th style="border: 1.5px solid #000000; padding: 8px; width: 230px; text-align: center; font-weight: bold;">स्वाक्षरी</th>
                 </tr>
             </thead>
             <tbody>
@@ -495,16 +509,16 @@ const Meetings = () => {
             </tbody>
         </table>
 
-        <div style="margin-top: auto; padding-top: 60px; display: flex; justify-content: space-between; text-align: center; font-weight: bold;">
+        <div style="margin-top: auto; padding-top: 20px; display: flex; justify-content: space-between; text-align: center; font-weight: bold; color: #000000;">
             <div style="width: 40%;">
-                <p>सचिव</p>
-                <p style="margin-top: 30px;">_________________</p>
-                <p style="font-size: 9px; margin-top: 5px;">${SOCIETY_FULL_NAME}</p>
+                <p style="margin: 0; font-size: 14px;">सचिव</p>
+                <p style="margin: 28px 0 0 0;">_________________</p>
+                <p style="font-size: 10px; margin: 5px 0 0 0;">${SOCIETY_FULL_NAME}</p>
             </div>
             <div style="width: 40%;">
-                <p>अध्यक्ष</p>
-                <p style="margin-top: 30px;">_________________</p>
-                <p style="font-size: 9px; margin-top: 5px;">${SOCIETY_FULL_NAME}</p>
+                <p style="margin: 0; font-size: 14px;">अध्यक्ष</p>
+                <p style="margin: 28px 0 0 0;">_________________</p>
+                <p style="font-size: 10px; margin: 5px 0 0 0;">${SOCIETY_FULL_NAME}</p>
             </div>
         </div>
       `;
@@ -534,9 +548,9 @@ const Meetings = () => {
 
       setPrintProgress({ current: 0, total: totalPages });
 
-      // Platform-specific canvas options
+      // Platform-specific canvas options (higher scale preserves sharp Devanagari strokes & borders)
       const canvasOptions = {
-        scale: Capacitor.isNativePlatform() ? 1.5 : 2,
+        scale: Capacitor.isNativePlatform() ? 1.5 : 2.5,
         logging: false,
         useCORS: true,
         backgroundColor: '#ffffff',
@@ -582,20 +596,13 @@ const Meetings = () => {
         printContainer.removeChild(container);
 
         if (i > 0) pdf.addPage();
-        // Use JPEG with 0.7 quality to reduce file size significantly
-        const imgData = canvas.toDataURL('image/jpeg', 0.7);
+        // Use high-quality JPEG so borders and dark Marathi strokes remain crisp in print
+        const imgData = canvas.toDataURL('image/jpeg', 0.92);
         pdf.addImage(imgData, 'JPEG', 0, 0, 297, 210);
       }
 
-      // Add signature page
-      pdf.addPage();
-      const sigOrientation = pdf.internal.pageSize.getWidth() < pdf.internal.pageSize.getHeight();
-      if (!sigOrientation) {
-        // Switch to portrait for signature page
-        const currentPageCount = pdf.internal.pages.length - 1;
-        pdf.deletePage(currentPageCount);
-        pdf.addPage('portrait');
-      }
+      // Add signature page in A4 Portrait (addPage signature: addPage(format, orientation))
+      pdf.addPage('a4', 'portrait');
       setPrintProgress({ current: totalPages, total: totalPages });
 
       const sigPageEl = renderSignaturePageTemplate();
@@ -608,8 +615,8 @@ const Meetings = () => {
       const sigCanvas = await html2canvas(sigPageEl, canvasOptions);
       printContainer.removeChild(sigPageEl);
 
-      // Use JPEG for signature page as well
-      const sigImgData = sigCanvas.toDataURL('image/jpeg', 0.7);
+      // High quality JPEG for crisp signature register text & borders
+      const sigImgData = sigCanvas.toDataURL('image/jpeg', 0.92);
       pdf.addImage(sigImgData, 'JPEG', 0, 0, 210, 297);
 
       document.body.removeChild(printContainer);
@@ -1029,53 +1036,57 @@ const Meetings = () => {
     const el = document.createElement('div');
     el.style.width = '140mm';
     el.style.height = '200mm';
-    el.style.border = '1px solid #ccc';
-    el.style.padding = '10mm';
+    el.style.border = '2px solid #000000';
+    el.style.padding = '9mm';
     el.style.fontFamily = "'DVOT SurekhMR', serif";
-    el.style.fontSize = '13px';
-    el.style.color = 'black';
-    el.style.lineHeight = '1.6';
-    el.style.backgroundColor = 'white';
+    el.style.fontSize = '13.5px';
+    el.style.fontWeight = 'bold';
+    el.style.color = '#000000';
+    el.style.lineHeight = '1.55';
+    el.style.backgroundColor = '#ffffff';
     el.style.boxSizing = 'border-box';
+    el.style.display = 'flex';
+    el.style.flexDirection = 'column';
 
-    const timeDisplay = `${noticeMeetingTimePeriod} ${formatTimeMarathi(noticeMeetingTime)}`;
+    const compactAgenda = agendaItems.length > 5;
+    const agendaGapStyle = compactAgenda ? 'margin-bottom: 2px; line-height: 1.45;' : 'margin-bottom: 4px; line-height: 1.65;';
 
     el.innerHTML = `
-      <div style="text-align: center; border-bottom: 2px solid #000; margin-bottom: 12px; padding-bottom: 8px;">
-        <h2 style="margin: 0; font-size: 16px; font-weight: bold; color: #000;">${SOCIETY_FULL_NAME}</h2>
-        <p style="margin: 2px 0; font-size: 11px; color: #000;">E-mail secretaryilada1425@gmail.com</p>
+      <div style="text-align: center; border-bottom: 2px solid #000000; margin-bottom: 10px; padding-bottom: 7px; color: #000000;">
+        <h2 style="margin: 0; font-size: 16.5px; font-weight: bold; color: #000000;">${SOCIETY_FULL_NAME}</h2>
+        <p style="margin: 2px 0 0 0; font-size: 11px; font-weight: bold; color: #000000;">E-mail <span style="font-family: Arial, 'Segoe UI', sans-serif; font-weight: bold;">secretaryilada1425@gmail.com</span></p>
       </div>
-      <div style="display: flex; justify-content: space-between; font-weight: normal; margin-bottom: 12px; font-size: 13px;">
+      <div style="display: flex; justify-content: space-between; font-weight: bold; margin-bottom: 10px; font-size: 13.5px; color: #000000;">
         <span>जा.क्र. ${noticeOutwardNo}</span>
         <span>दिनांक ${formatDateMarathi(noticeDate)}</span>
       </div>
-      <div style="text-align: center; margin-bottom: 12px;">
-        <h1 style="font-size: 22px; font-weight: bold; border-bottom: 2px solid black; display: inline-block; margin-bottom: 2px; padding-bottom: 2px;">सभेचे नोटीस</h1>
-        <div style="font-size: 13px; font-weight: normal; margin-top: 4px; font-style: italic;">साधारण/तातडीची/तहकुब सभा</div>
+      <div style="text-align: center; margin-bottom: 10px; color: #000000;">
+        <h1 style="font-size: 22px; font-weight: bold; border-bottom: 2.5px solid #000000; display: inline-block; margin: 0 0 2px 0; padding-bottom: 2px; color: #000000;">सभेचे नोटीस</h1>
+        <div style="font-size: 13.5px; font-weight: bold; margin-top: 4px; color: #000000;">(साधारण/तातडीची/तहकुब सभा)</div>
       </div>
-      <div style="margin-bottom: 12px; font-size: 13px;">
-        <p style="font-weight: normal; margin: 0;">प्रति,</p>
-        <p style="font-weight: normal; margin: 0; margin-left: 24px; font-size: 14px;">${getRecipientDesignation(director)}</p>
+      <div style="margin-bottom: 10px; font-size: 13.5px; font-weight: bold; color: #000000;">
+        <p style="font-weight: bold; margin: 0;">प्रति,</p>
+        <p style="font-weight: bold; margin: 2px 0 0 24px; font-size: 14.5px; color: #000000;">${getRecipientDesignation(director)}</p>
       </div>
-      <div style="text-align: justify; margin-bottom: 12px; text-indent: 40px; font-size: 14px; line-height: 1.8;">
-        ${getProcessedNoticeBody().replace(/<strong>/g, '<u><b>').replace(/<\/strong>/g, '</b></u>')}
+      <div style="text-align: justify; margin-bottom: 10px; text-indent: 40px; font-size: 14px; font-weight: bold; line-height: 1.75; color: #000000;">
+        ${getProcessedNoticeBody().replace(/<strong>/g, '<u style="text-decoration-thickness: 1.5px; text-underline-offset: 3px;"><b>').replace(/<\/strong>/g, '</b></u>')}
       </div>
-      <div style="margin-bottom: 16px;">
-        <h3 style="text-align: center; font-weight: bold; text-decoration: underline; margin-bottom: 8px; font-size: 14px;">-: सभेचे विषय :-</h3>
-        <div style="margin-left: 4px; font-size: 13px; line-height: 1.8;">
-          ${agendaItems.map((item, idx) => `<div style="display: flex; gap: 8px; margin-bottom: 4px;"><span style="font-weight: normal;">${toMarathiNumber(idx + 1)}</span> <span style="font-weight: normal; font-size: 14px;">${item}</span></div>`).join('')}
+      <div style="margin-bottom: 12px; color: #000000;">
+        <h3 style="text-align: center; font-weight: bold; text-decoration: underline; text-decoration-thickness: 1.5px; margin: 0 0 8px 0; font-size: 14.5px; color: #000000;">-: सभेचे विषय :-</h3>
+        <div style="margin-left: 4px; font-size: 13.5px; font-weight: bold; color: #000000;">
+          ${agendaItems.map((item, idx) => `<div style="display: flex; gap: 8px; ${agendaGapStyle}"><span style="font-weight: bold; flex-shrink: 0;">${toMarathiNumber(idx + 1)})</span> <span style="font-weight: bold; font-size: 14px;">${item}</span></div>`).join('')}
         </div>
       </div>
-      <div style="margin-top: 100px;">
-        <div style="display: flex; justify-content: space-between; text-align: center; margin-bottom: 4px;">
+      <div style="margin-top: auto; padding-top: 18px; color: #000000;">
+        <div style="display: flex; justify-content: space-between; text-align: center; margin-bottom: 6px; font-weight: bold;">
           <div style="width: 45%;">
-            <p style="font-size: 13px; font-weight: normal; margin: 0;">सचिव</p>
+            <p style="font-size: 13.5px; font-weight: bold; margin: 0; color: #000000;">सचिव</p>
           </div>
           <div style="width: 45%;">
-            <p style="font-size: 13px; font-weight: normal; margin: 0;">अध्यक्ष</p>
+            <p style="font-size: 13.5px; font-weight: bold; margin: 0; color: #000000;">अध्यक्ष</p>
           </div>
         </div>
-        <p style="font-size: 15px; font-weight: bold; font-style: italic; text-align: center; margin: 0;">${SOCIETY_FULL_NAME}</p>
+        <p style="font-size: 13px; font-weight: bold; text-align: center; margin: 0; white-space: nowrap; color: #000000;">${SOCIETY_FULL_NAME}</p>
       </div>
     `;
     return el;
@@ -1643,10 +1654,10 @@ const Meetings = () => {
                       type="text"
                       value={noticeOutwardPrefix}
                       onChange={e => setNoticeOutwardPrefix(e.target.value)}
-                      className="w-full p-2 border-y border-l dark:border-slate-600 rounded-l dark:bg-slate-700 dark:text-white focus:ring-2 focus:ring-purple-500 outline-none"
+                      className="w-full min-w-0 p-2 border-y border-l dark:border-slate-600 rounded-l dark:bg-slate-700 dark:text-white focus:ring-2 focus:ring-purple-500 outline-none"
                       placeholder="उदा. ६३७"
                     />
-                    <span className="p-2 border dark:border-slate-600 rounded-r bg-slate-50 dark:bg-slate-900 text-slate-500 dark:text-slate-400 font-bold border-l-0">
+                    <span className="p-2 border dark:border-slate-600 rounded-r bg-slate-50 dark:bg-slate-900 text-slate-500 dark:text-slate-400 font-bold border-l-0 whitespace-nowrap shrink-0">
                       /{toMarathiNumber(new Date(noticeDate).getFullYear())}
                     </span>
                   </div>
@@ -1730,47 +1741,49 @@ const Meetings = () => {
             </div>
 
             <div className={`bg-slate-100 dark:bg-slate-950 p-4 rounded-xl border-2 border-dashed border-slate-300 flex justify-center overflow-x-auto min-h-[600px] ${!showPreview ? 'hidden lg:flex' : ''}`}>
-              <div ref={noticePrintRef} className="bg-white text-black p-8 w-[140mm] shadow-2xl relative h-fit border border-slate-300" style={{ fontFamily: "'DVOT SurekhMR', serif" }}>
-                <div className="text-center border-b pb-2 mb-3 border-black">
-                  <h1 className="text-[16px] font-normal text-black">{SOCIETY_FULL_NAME}</h1>
-                  <div className="text-[11px] mt-0.5">E-mail secretaryilada1425@gmail.com</div>
+              <div ref={noticePrintRef} className="bg-white text-black p-8 w-[140mm] min-h-[200mm] flex flex-col shadow-2xl relative h-fit border-2 border-black font-bold" style={{ fontFamily: "'DVOT SurekhMR', serif" }}>
+                <div className="text-center border-b-2 pb-2 mb-3 border-black">
+                  <h1 className="text-[16.5px] font-bold text-black">{SOCIETY_FULL_NAME}</h1>
+                  <div className="text-[11px] font-bold mt-0.5 text-black">
+                    E-mail <span className="font-bold" style={{ fontFamily: "Arial, 'Segoe UI', sans-serif" }}>secretaryilada1425@gmail.com</span>
+                  </div>
                 </div>
-                <div className="flex justify-between font-normal mb-3 text-[13px]">
+                <div className="flex justify-between font-bold mb-3 text-[13.5px] text-black">
                   <span>जा.क्र. {noticeOutwardNo}</span>
                   <span>दिनांक {formatDateMarathi(noticeDate)}</span>
                 </div>
-                <div className="text-center mb-3">
-                  <h2 className="text-[22px] font-bold inline-block" style={{ borderBottom: '2px solid black', paddingBottom: '2px' }}>सभेचे नोटीस</h2>
-                  <div className="text-[13px] font-normal mt-1 italic">साधारण/तातडीची/तहकुब सभा</div>
+                <div className="text-center mb-3 text-black">
+                  <h2 className="text-[22px] font-bold inline-block" style={{ borderBottom: '2.5px solid black', paddingBottom: '2px' }}>सभेचे नोटीस</h2>
+                  <div className="text-[13.5px] font-bold mt-1">(साधारण/तातडीची/तहकुब सभा)</div>
                 </div>
-                <div className="mb-3 text-[13px]">
-                  <p className="font-normal">प्रति,</p>
-                  <p className="font-normal ml-6 text-[14px]" dangerouslySetInnerHTML={{ __html: selectedRecipient ? getRecipientDesignation(selectedRecipient) : 'अध्यक्ष/सचिव श्री. _____________________' }} />
+                <div className="mb-3 text-[13.5px] font-bold text-black">
+                  <p className="font-bold">प्रति,</p>
+                  <p className="font-bold ml-6 text-[14.5px]" dangerouslySetInnerHTML={{ __html: selectedRecipient ? getRecipientDesignation(selectedRecipient) : 'अध्यक्ष/सचिव श्री. _____________________' }} />
                 </div>
-                <div className="mb-3 text-[14px] leading-relaxed text-justify" style={{ textIndent: '40px' }}>
+                <div className="mb-3 text-[14px] font-bold leading-relaxed text-justify text-black" style={{ textIndent: '40px' }}>
                   <p dangerouslySetInnerHTML={{ __html: getProcessedNoticeBody().replace(/<strong>/g, '<u><b>').replace(/<\/strong>/g, '</b></u>') }} />
                 </div>
-                <div className="mb-4">
-                  <h3 className="text-center font-bold text-[14px] mb-2" style={{ textDecoration: 'underline' }}>-: सभेचे विषय :-</h3>
-                  <div className="space-y-1 text-[13px] leading-relaxed">
+                <div className="mb-4 text-black">
+                  <h3 className="text-center font-bold text-[14.5px] mb-2" style={{ textDecoration: 'underline' }}>-: सभेचे विषय :-</h3>
+                  <div className="space-y-1 text-[13.5px] font-bold leading-relaxed">
                     {agendaItems.map((item, idx) => (
                       <div key={idx} className="flex gap-2 ml-1">
-                        <span className="font-normal">{toMarathiNumber(idx + 1)})</span>
-                        <span className="font-normal" dangerouslySetInnerHTML={{ __html: item.replace(/माहे (\S+)/g, 'माहे <u>$1</u>').replace(/चा (\S+)/g, 'चा <u>$1</u>').replace(/(\d+)/g, '<u>$1</u>') }} />
+                        <span className="font-bold">{toMarathiNumber(idx + 1)})</span>
+                        <span className="font-bold" dangerouslySetInnerHTML={{ __html: item.replace(/माहे (\S+)/g, 'माहे <u>$1</u>').replace(/चा (\S+)/g, 'चा <u>$1</u>').replace(/(\d+)/g, '<u>$1</u>') }} />
                       </div>
                     ))}
                   </div>
                 </div>
-                <div style={{ marginTop: '100px' }}>
-                  <div className="flex justify-between text-center mb-1">
+                <div className="mt-auto pt-4 text-black">
+                  <div className="flex justify-between text-center mb-1.5 font-bold">
                     <div className="w-[45%]">
-                      <p className="text-[13px] font-normal">सचिव</p>
+                      <p className="text-[13.5px] font-bold">सचिव</p>
                     </div>
                     <div className="w-[45%]">
-                      <p className="text-[13px] font-normal">अध्यक्ष</p>
+                      <p className="text-[13.5px] font-bold">अध्यक्ष</p>
                     </div>
                   </div>
-                  <p className="text-[15px] font-normal italic text-center">आदिवासी विविध कार्यकारी सहकारी संस्था मर्यादित ईळदा र. नं. १४२५</p>
+                  <p className="text-[13px] font-bold text-center whitespace-nowrap text-black">{SOCIETY_FULL_NAME}</p>
                 </div>
               </div>
             </div>
