@@ -457,6 +457,51 @@ export interface CustomRegister {
   updatedAt: number;
 }
 
+export type UserRole = 'admin' | 'limited_entry' | 'member_view';
+
+export type LimitedEntryModule =
+  | 'dashboard'
+  | 'members'
+  | 'transactions'
+  | 'expenses'
+  | 'paddy'
+  | 'dispatch'
+  | 'custom_registers';
+
+export interface AuthorizedUser {
+  id: string;
+  email: string;
+  displayName?: string;
+  role: UserRole;
+  linkedMemberId?: string;
+  linkedMemberNo?: string;
+  linkedPaddyFarmerId?: string;
+  allowedModules?: LimitedEntryModule[];
+  isActive: boolean;
+  addedAt: number;
+  notes?: string;
+}
+
+export interface CurrentUserAccess {
+  role: UserRole;
+  isAdmin: boolean;
+  isLimitedEntry: boolean;
+  isMemberView: boolean;
+  isLocalBypass: boolean;
+  email: string;
+  displayName: string;
+  photoUrl?: string;
+  linkedMemberId?: string;
+  linkedMemberNo?: string;
+  linkedPaddyFarmerId?: string;
+  allowedModules: LimitedEntryModule[];
+  canCreate: boolean;
+  canEdit: boolean;
+  canDelete: boolean;
+  canManageSettings: boolean;
+  canManageFinanceSensitive: boolean;
+}
+
 export interface AppSettings {
   securityPin: string;
   societyName: string;
@@ -498,6 +543,7 @@ export interface AppSettings {
   nclYearLabel?: string;               // Year range title line (e.g. "सन २०२६-२०२७ ते २०२८-२०२९ पावेतो कमाल कर्ज मर्यादा पत्रके (NCL)")
   staffProfiles?: StaffMemberProfile[]; // Saved staff directory for quick monthly salary sheet generation
   salarySettings?: SalaryStatementSettings; // Header settings for Official Salary Excel & Print statement
+  authorizedUsers?: AuthorizedUser[]; // Google Sign-In allowlist & role assignments
 }
 
 export interface LocalSettings {

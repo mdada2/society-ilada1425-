@@ -69,12 +69,19 @@ const Expenses = () => {
         updateStaffSalary,
         deleteStaffSalary,
         settings,
-        updateSettings
+        updateSettings,
+        currentAccess
     } = useApp();
     const { showConfirm, showToast } = useDialog();
+    const isAdminUser = currentAccess?.isAdmin !== false;
 
     // Tab State
     const [activeTab, setActiveTab] = useState<'expenses' | 'salary'>('expenses');
+    useEffect(() => {
+        if (!isAdminUser && activeTab === 'salary') {
+            setActiveTab('expenses');
+        }
+    }, [isAdminUser, activeTab]);
 
     // Expense Modal & Register State
     const [showExpenseModal, setShowExpenseModal] = useState(false);
@@ -992,15 +999,17 @@ const Expenses = () => {
                 >
                     खर्च (Expenses)
                 </button>
-                <button
-                    onClick={() => setActiveTab('salary')}
-                    className={`px-6 py-3 rounded-xl font-black text-sm transition-all whitespace-nowrap ${activeTab === 'salary'
-                        ? 'bg-red-600 text-white shadow-lg'
-                        : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-700'
-                        }`}
-                >
-                    कर्मचारी पगार (Staff Salary)
-                </button>
+                {isAdminUser && (
+                    <button
+                        onClick={() => setActiveTab('salary')}
+                        className={`px-6 py-3 rounded-xl font-black text-sm transition-all whitespace-nowrap ${activeTab === 'salary'
+                            ? 'bg-red-600 text-white shadow-lg'
+                            : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-700'
+                            }`}
+                    >
+                        कर्मचारी पगार (Staff Salary)
+                    </button>
+                )}
             </div>
 
             {/* Expenses Tab Content */}
@@ -1018,7 +1027,7 @@ const Expenses = () => {
                                         <h4 className="text-lg font-black text-slate-800 dark:text-white">
                                             ₹{formatSalaryAmount(totalExpense, numeralStyle)} / ₹{formatSalaryAmount(effectiveBudgetLimit, numeralStyle)}
                                         </h4>
-                                        {!isEditingBudget ? (
+                                        {isAdminUser && (!isEditingBudget ? (
                                             <button
                                                 type="button"
                                                 onClick={() => {
@@ -1054,7 +1063,7 @@ const Expenses = () => {
                                                     ×
                                                 </button>
                                             </div>
-                                        )}
+                                        ))}
                                     </div>
                                 </div>
                                 <span className={`text-xs font-black shrink-0 ${budgetProgress > 90 ? 'text-red-600' : 'text-green-600'}`}>
@@ -1307,38 +1316,42 @@ const Expenses = () => {
                                                         </div>
                                                     </td>
                                                     <td className="p-2.5 text-center whitespace-nowrap">
-                                                        <div className="flex items-center justify-center gap-1">
-                                                            <button
-                                                                type="button"
-                                                                onClick={() => handleEditExpense(t)}
-                                                                className="p-1.5 text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-900/30 rounded"
-                                                                title="सुधारा"
-                                                            >
-                                                                <Edit size={14} />
-                                                            </button>
-                                                            <button
-                                                                type="button"
-                                                                onClick={async () => {
-                                                                    const confirmed = await showConfirm({
-                                                                        title: 'Delete Expense?',
-                                                                        titleMr: 'खर्च हटवायचा?',
-                                                                        message: 'This expense record will be permanently deleted.',
-                                                                        messageMr: 'हा खर्च रेकॉर्ड कायमचा हटवला जाईल.',
-                                                                        icon: '🗑️',
-                                                                        confirmText: 'Delete',
-                                                                        confirmTextMr: 'हटवा',
-                                                                        confirmColor: 'red',
-                                                                        requirePin: settings.securityPin || '1234',
-                                                                        pinLabelMr: 'खर्च काढण्यासाठी Security PIN टाका'
-                                                                    });
-                                                                    if (confirmed) deleteTransaction(t.id);
-                                                                }}
-                                                                className="p-1.5 text-red-500 hover:bg-red-50 dark:hover:bg-red-900/30 rounded"
-                                                                title="काढा"
-                                                            >
-                                                                <Trash2 size={14} />
-                                                            </button>
-                                                        </div>
+                                                        {isAdminUser ? (
+                                                            <div className="flex items-center justify-center gap-1">
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => handleEditExpense(t)}
+                                                                    className="p-1.5 text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-900/30 rounded"
+                                                                    title="सुधारा"
+                                                                >
+                                                                    <Edit size={14} />
+                                                                </button>
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={async () => {
+                                                                        const confirmed = await showConfirm({
+                                                                            title: 'Delete Expense?',
+                                                                            titleMr: 'खर्च हटवायचा?',
+                                                                            message: 'This expense record will be permanently deleted.',
+                                                                            messageMr: 'हा खर्च रेकॉर्ड कायमचा हटवला जाईल.',
+                                                                            icon: '🗑️',
+                                                                            confirmText: 'Delete',
+                                                                            confirmTextMr: 'हटवा',
+                                                                            confirmColor: 'red',
+                                                                            requirePin: settings.securityPin || '1234',
+                                                                            pinLabelMr: 'खर्च काढण्यासाठी Security PIN टाका'
+                                                                        });
+                                                                        if (confirmed) deleteTransaction(t.id);
+                                                                    }}
+                                                                    className="p-1.5 text-red-500 hover:bg-red-50 dark:hover:bg-red-900/30 rounded"
+                                                                    title="काढा"
+                                                                >
+                                                                    <Trash2 size={14} />
+                                                                </button>
+                                                            </div>
+                                                        ) : (
+                                                            <span className="text-[10px] text-slate-400">नोंद</span>
+                                                        )}
                                                     </td>
                                                 </tr>
                                             ))}
@@ -1394,34 +1407,38 @@ const Expenses = () => {
                                                         <Eye size={13} /> पावती
                                                     </button>
                                                 )}
-                                                <button
-                                                    type="button"
-                                                    onClick={() => handleEditExpense(t)}
-                                                    className="flex-1 py-1.5 rounded-lg bg-blue-600 text-white text-xs font-bold flex items-center justify-center gap-1"
-                                                >
-                                                    <Edit size={13} /> सुधारा
-                                                </button>
-                                                <button
-                                                    type="button"
-                                                    onClick={async () => {
-                                                        const confirmed = await showConfirm({
-                                                            title: 'Delete Expense?',
-                                                            titleMr: 'खर्च हटवायचा?',
-                                                            message: 'This expense record will be permanently deleted.',
-                                                            messageMr: 'हा खर्च रेकॉर्ड कायमचा हटवला जाईल.',
-                                                            icon: '🗑️',
-                                                            confirmText: 'Delete',
-                                                            confirmTextMr: 'हटवा',
-                                                            confirmColor: 'red',
-                                                            requirePin: settings.securityPin || '1234',
-                                                            pinLabelMr: 'खर्च काढण्यासाठी Security PIN टाका'
-                                                        });
-                                                        if (confirmed) deleteTransaction(t.id);
-                                                    }}
-                                                    className="flex-1 py-1.5 rounded-lg bg-red-600 text-white text-xs font-bold flex items-center justify-center gap-1"
-                                                >
-                                                    <Trash2 size={13} /> काढा
-                                                </button>
+                                                {isAdminUser && (
+                                                    <>
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => handleEditExpense(t)}
+                                                            className="flex-1 py-1.5 rounded-lg bg-blue-600 text-white text-xs font-bold flex items-center justify-center gap-1"
+                                                        >
+                                                            <Edit size={13} /> सुधारा
+                                                        </button>
+                                                        <button
+                                                            type="button"
+                                                            onClick={async () => {
+                                                                const confirmed = await showConfirm({
+                                                                    title: 'Delete Expense?',
+                                                                    titleMr: 'खर्च हटवायचा?',
+                                                                    message: 'This expense record will be permanently deleted.',
+                                                                    messageMr: 'हा खर्च रेकॉर्ड कायमचा हटवला जाईल.',
+                                                                    icon: '🗑️',
+                                                                    confirmText: 'Delete',
+                                                                    confirmTextMr: 'हटवा',
+                                                                    confirmColor: 'red',
+                                                                    requirePin: settings.securityPin || '1234',
+                                                                    pinLabelMr: 'खर्च काढण्यासाठी Security PIN टाका'
+                                                                });
+                                                                if (confirmed) deleteTransaction(t.id);
+                                                            }}
+                                                            className="flex-1 py-1.5 rounded-lg bg-red-600 text-white text-xs font-bold flex items-center justify-center gap-1"
+                                                        >
+                                                            <Trash2 size={13} /> काढा
+                                                        </button>
+                                                    </>
+                                                )}
                                             </div>
                                         </div>
                                     ))}

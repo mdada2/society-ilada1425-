@@ -1,8 +1,9 @@
 
 import React from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { LayoutDashboard, Users, UserCheck, IndianRupee, FileText, Settings, LogOut, X, Calculator, Handshake, Receipt, ShoppingBag, Cloud, CloudOff, AlertTriangle, RefreshCw, Loader2, Landmark, Truck, Package, Wrench, Search, Table2 } from 'lucide-react';
+import { LayoutDashboard, Users, UserCheck, IndianRupee, FileText, Settings, LogOut, X, Calculator, Handshake, Receipt, ShoppingBag, Cloud, CloudOff, AlertTriangle, RefreshCw, Loader2, Landmark, Truck, Package, Wrench, Search, Table2, ShieldCheck, UserCircle } from 'lucide-react';
 import { useApp } from '../context/AppContext';
+import { canAccessRoute } from '../utils/accessControl';
 
 interface SidebarProps {
   isOpen: boolean;
@@ -11,19 +12,35 @@ interface SidebarProps {
 }
 
 const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose, onOpenSearch }) => {
-  const { logout, isCloudSynced, isSyncing, cloudPermissionError, syncToCloud } = useApp();
+  const {
+    logout,
+    isCloudSynced,
+    isSyncing,
+    cloudPermissionError,
+    syncToCloud,
+    currentAccess,
+    isLocalHost,
+    devPreviewRole,
+    devPreviewMemberId,
+    setDevPreviewRole,
+    allMembersForAdmin,
+  } = useApp();
   const location = useLocation();
 
   const mainNavItems = [
+    { path: '/my-account', label: 'माझे खाते', icon: <UserCircle size={22} />, shortLabel: 'माझे खाते' },
     { path: '/', label: 'Dashboard', icon: <LayoutDashboard size={22} />, shortLabel: 'Home' },
     { path: '/members', label: 'Members', icon: <Users size={22} />, shortLabel: 'Members' },
     { path: '/transactions', label: 'Transactions', icon: <IndianRupee size={22} />, shortLabel: 'Money' },
+    { path: '/paddy-farmers', label: 'शेतकरी व टोकन', icon: <UserCheck size={22} />, shortLabel: 'टोकन' },
     { path: '/reports', label: 'Reports', icon: <FileText size={22} />, shortLabel: 'Reports' },
+    { path: '/loan-calculator', label: 'Calculator', icon: <Calculator size={22} />, shortLabel: 'व्याज' },
     { path: '/tools', label: 'Tools', icon: <Wrench size={22} />, shortLabel: 'Tools' },
     { path: '/settings', label: 'Settings', icon: <Settings size={22} />, shortLabel: 'Settings' },
-  ];
+  ].filter(item => canAccessRoute(currentAccess, item.path)).slice(0, 6);
 
   const allNavItems = [
+    { path: '/my-account', label: 'माझे सभासद खाते (My Account)', icon: <UserCircle size={20} /> },
     { path: '/', label: 'Dashboard', icon: <LayoutDashboard size={20} /> },
     { path: '/members', label: 'Members', icon: <Users size={20} /> },
     { path: '/transactions', label: 'Daily Transactions', icon: <IndianRupee size={20} /> },
@@ -41,7 +58,19 @@ const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose, onOpenSearch }) => {
     { path: '/loan-calculator', label: 'Loan Calculator', icon: <Calculator size={20} /> },
     { path: '/tools', label: 'Tools', icon: <Wrench size={20} /> },
     { path: '/settings', label: 'Settings', icon: <Settings size={20} /> },
-  ];
+  ].filter(item => canAccessRoute(currentAccess, item.path));
+
+  const roleBadgeLabel = currentAccess?.isAdmin
+    ? 'Admin'
+    : currentAccess?.isLimitedEntry
+      ? 'Limited Entry'
+      : 'Self Member View';
+
+  const roleBadgeClass = currentAccess?.isAdmin
+    ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+    : currentAccess?.isLimitedEntry
+      ? 'bg-amber-500/20 text-amber-300 border-amber-500/40'
+      : 'bg-blue-500/20 text-blue-300 border-blue-500/40';
 
   return (
     <>
@@ -87,23 +116,25 @@ const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose, onOpenSearch }) => {
           </button>
         </div>
 
-        {/* Global Quick Search Trigger */}
-        <div className="px-3 pt-3 pb-1">
-          <button
-            type="button"
-            onClick={() => { onClose(); onOpenSearch(); }}
-            className="w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-ios-lg bg-ios-gray-900 hover:bg-ios-gray-800 border border-ios-gray-800 text-ios-gray-300 transition-all ios-touch group"
-            title="ग्लोबल क्विक सर्च (Ctrl+K)"
-          >
-            <span className="flex items-center gap-2 text-xs font-medium truncate">
-              <Search size={15} className="text-ios-blue shrink-0 group-hover:scale-110 transition-transform" />
-              <span className="truncate">झटपट शोधा (Search)...</span>
-            </span>
-            <kbd className="hidden md:inline-block px-1.5 py-0.5 text-[10px] font-bold bg-ios-gray-800 text-ios-gray-400 rounded border border-ios-gray-700 shrink-0">
-              Ctrl+K
-            </kbd>
-          </button>
-        </div>
+        {/* Global Quick Search Trigger (Admin only) */}
+        {currentAccess?.isAdmin && (
+          <div className="px-3 pt-3 pb-1">
+            <button
+              type="button"
+              onClick={() => { onClose(); onOpenSearch(); }}
+              className="w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-ios-lg bg-ios-gray-900 hover:bg-ios-gray-800 border border-ios-gray-800 text-ios-gray-300 transition-all ios-touch group"
+              title="ग्लोबल क्विक सर्च (Ctrl+K)"
+            >
+              <span className="flex items-center gap-2 text-xs font-medium truncate">
+                <Search size={15} className="text-ios-blue shrink-0 group-hover:scale-110 transition-transform" />
+                <span className="truncate">झटपट शोधा (Search)...</span>
+              </span>
+              <kbd className="hidden md:inline-block px-1.5 py-0.5 text-[10px] font-bold bg-ios-gray-800 text-ios-gray-400 rounded border border-ios-gray-700 shrink-0">
+                Ctrl+K
+              </kbd>
+            </button>
+          </div>
+        )}
 
         <nav className="flex-1 p-3 space-y-1 overflow-y-auto">
           {allNavItems.map((item) => {
@@ -130,45 +161,125 @@ const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose, onOpenSearch }) => {
           })}
         </nav>
 
-        {/* Cloud Sync Status */}
-        <div className="px-4 py-3 border-t border-ios-gray-800">
-          {cloudPermissionError ? (
-            <Link
-              to="/settings"
-              onClick={onClose}
-              className="flex flex-col gap-1 p-3 rounded-ios-lg bg-ios-red/20 border border-ios-red/50 group hover:bg-ios-red/30 transition ios-touch"
-            >
-              <span className="flex items-center gap-2 text-[10px] uppercase font-bold tracking-wider text-ios-red">
-                <AlertTriangle size={14} className="animate-pulse" /> Rules Error
-              </span>
-              <span className="text-[9px] text-ios-red/80">Click to fix Firebase Rules</span>
-            </Link>
-          ) : (
-            <div className={`flex flex-col gap-2 p-3 rounded-ios-lg ${isCloudSynced ? 'bg-ios-green/10' : 'bg-ios-gray-900'}`}>
-              <div className="flex items-center justify-between">
-                <span className={`flex items-center gap-2 text-[10px] uppercase font-bold tracking-wider ${isCloudSynced ? 'text-ios-green' : 'text-ios-orange'}`}>
-                  {isSyncing ? (
-                    <><Loader2 size={12} className="animate-spin" /> Syncing...</>
-                  ) : isCloudSynced ? (
-                    <><Cloud size={12} /> Cloud Synced</>
-                  ) : (
-                    <><CloudOff size={12} /> Sync Pending</>
-                  )}
+        {/* Signed-in Access Info + Cloud Sync Status */}
+        <div className="px-3 py-2.5 border-t border-ios-gray-800 space-y-2">
+          {currentAccess && (
+            <div className="px-2.5 py-2 rounded-ios-lg bg-ios-gray-900 border border-ios-gray-800 space-y-1">
+              <div className="flex items-center justify-between gap-1.5">
+                <span className="text-[11px] font-bold text-white truncate flex items-center gap-1.5">
+                  <ShieldCheck size={13} className="text-ios-blue shrink-0" />
+                  {currentAccess.displayName}
                 </span>
-                {!isCloudSynced && !isSyncing && (
-                  <button
-                    onClick={(e) => { e.preventDefault(); syncToCloud(); }}
-                    className="text-ios-blue hover:text-white transition ios-touch"
-                    title="Retry Sync"
-                  >
-                    <RefreshCw size={12} />
-                  </button>
-                )}
+                <span className={`px-1.5 py-0.5 rounded text-[9px] font-bold border shrink-0 ${roleBadgeClass}`}>
+                  {roleBadgeLabel}
+                </span>
               </div>
-              {!isCloudSynced && !isSyncing && (
-                <p className="text-[9px] text-ios-gray-500">Wait or click refresh to sync</p>
+              <div className="text-[10px] text-ios-gray-400 truncate font-mono">
+                {currentAccess.email}
+              </div>
+            </div>
+          )}
+
+          {isLocalHost && (
+            <div className="px-2.5 py-2 rounded-ios-lg bg-slate-900/90 border border-indigo-500/30 space-y-1.5">
+              <div className="text-[9px] font-bold uppercase tracking-wider text-indigo-300 flex items-center justify-between">
+                <span>Localhost Open Mode</span>
+                <span className="text-emerald-400">Unlocked</span>
+              </div>
+              <div className="grid grid-cols-2 gap-1 text-[10px]">
+                <button
+                  type="button"
+                  onClick={() => setDevPreviewRole(null)}
+                  className={`px-1.5 py-1 rounded font-semibold transition ${
+                    !devPreviewRole || devPreviewRole === 'admin'
+                      ? 'bg-emerald-600 text-white'
+                      : 'bg-ios-gray-800 text-ios-gray-300 hover:bg-ios-gray-700'
+                  }`}
+                >
+                  Admin (Full)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDevPreviewRole('limited_entry')}
+                  className={`px-1.5 py-1 rounded font-semibold transition ${
+                    devPreviewRole === 'limited_entry'
+                      ? 'bg-amber-600 text-white'
+                      : 'bg-ios-gray-800 text-ios-gray-300 hover:bg-ios-gray-700'
+                  }`}
+                >
+                  Limited Entry
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDevPreviewRole('member_view', devPreviewMemberId || allMembersForAdmin[0]?.id)}
+                  className={`px-1.5 py-1 rounded font-semibold transition ${
+                    devPreviewRole === 'member_view'
+                      ? 'bg-blue-600 text-white'
+                      : 'bg-ios-gray-800 text-ios-gray-300 hover:bg-ios-gray-700'
+                  }`}
+                >
+                  Member View
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDevPreviewRole('logged_out')}
+                  className="px-1.5 py-1 rounded font-semibold bg-ios-gray-800 text-ios-gray-300 hover:bg-ios-gray-700 transition"
+                >
+                  Test Login
+                </button>
+              </div>
+              {devPreviewRole === 'member_view' && allMembersForAdmin.length > 0 && (
+                <select
+                  value={devPreviewMemberId || allMembersForAdmin[0]?.id || ''}
+                  onChange={(e) => setDevPreviewRole('member_view', e.target.value)}
+                  className="w-full text-[10px] bg-ios-gray-800 text-white border border-ios-gray-700 rounded px-1.5 py-1"
+                >
+                  {allMembersForAdmin.slice(0, 150).map(m => (
+                    <option key={m.id} value={m.id}>
+                      {m.memberNo} - {m.name}
+                    </option>
+                  ))}
+                </select>
               )}
             </div>
+          )}
+
+          {currentAccess?.isAdmin && (
+            cloudPermissionError ? (
+              <Link
+                to="/settings"
+                onClick={onClose}
+                className="flex flex-col gap-1 p-2.5 rounded-ios-lg bg-ios-red/20 border border-ios-red/50 group hover:bg-ios-red/30 transition ios-touch"
+              >
+                <span className="flex items-center gap-2 text-[10px] uppercase font-bold tracking-wider text-ios-red">
+                  <AlertTriangle size={14} className="animate-pulse" /> Rules Error
+                </span>
+                <span className="text-[9px] text-ios-red/80">Click to fix Firebase Rules</span>
+              </Link>
+            ) : (
+              <div className={`flex flex-col gap-1 p-2.5 rounded-ios-lg ${isCloudSynced ? 'bg-ios-green/10' : 'bg-ios-gray-900'}`}>
+                <div className="flex items-center justify-between">
+                  <span className={`flex items-center gap-2 text-[10px] uppercase font-bold tracking-wider ${isCloudSynced ? 'text-ios-green' : 'text-ios-orange'}`}>
+                    {isSyncing ? (
+                      <><Loader2 size={12} className="animate-spin" /> Syncing...</>
+                    ) : isCloudSynced ? (
+                      <><Cloud size={12} /> Cloud Synced</>
+                    ) : (
+                      <><CloudOff size={12} /> Sync Pending</>
+                    )}
+                  </span>
+                  {!isCloudSynced && !isSyncing && (
+                    <button
+                      onClick={(e) => { e.preventDefault(); syncToCloud(); }}
+                      className="text-ios-blue hover:text-white transition ios-touch"
+                      title="Retry Sync"
+                    >
+                      <RefreshCw size={12} />
+                    </button>
+                  )}
+                </div>
+              </div>
+            )
           )}
         </div>
 

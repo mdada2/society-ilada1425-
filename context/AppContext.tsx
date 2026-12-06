@@ -5,12 +5,28 @@ import {
   Meeting, PaddyPurchaseRecord, PaddySeason, SocietyBank, AuditNote, DispatchRecord,
   InventoryAdjustment, StaffSalary, PaddyDO, NclRecord,
   PaddyCommissionConfig, PaddySocietyBill, PaddyFarmerProfile, PaddyTokenRecord,
-  CustomRegister, CustomRegisterRow, OfficialLetterRecord
+  CustomRegister, CustomRegisterRow, OfficialLetterRecord,
+  CurrentUserAccess, UserRole
 } from '../types';
-import { db, auth, signInWithEmail, signUpWithEmail, signOutUser, sendPasswordResetEmail as sendResetEmail, setupRecaptcha, signInWithPhone, verifyOTP, clearRecaptcha } from '../services/firebase';
+import {
+  db, auth, signInWithEmail, signUpWithEmail, signOutUser,
+  sendPasswordResetEmail as sendResetEmail, setupRecaptcha,
+  signInWithPhone, verifyOTP, clearRecaptcha,
+  signInWithGooglePopup, checkGoogleRedirectResult, signInWithGoogleIdToken
+} from '../services/firebase';
 import { doc, setDoc, getDoc, onSnapshot } from 'firebase/firestore';
 import { onAuthStateChanged, User, ConfirmationResult, ApplicationVerifier } from 'firebase/auth';
+import { Capacitor } from '@capacitor/core';
+import { SocialLogin } from '@capgo/capacitor-social-login';
 import { computeSatbaraTotals, mergeSatbaraLists } from '../utils/paddySatbara';
+import {
+  filterMemberViewData,
+  isLocalHostEnvironment,
+  isPrimaryAdminEmail,
+  PRIMARY_ADMIN_EMAIL,
+  resolveUserAccess
+} from '../utils/accessControl';
+import { showAppToast } from '../utils/toastBus';
 
 interface AppContextType {
   members: Member[];
@@ -34,10 +50,19 @@ interface AppContextType {
   settings: AppSettings;
   localSettings: LocalSettings;
   isAuthenticated: boolean;
+  authLoading: boolean;
   currentUser: User | null;
+  currentAccess: CurrentUserAccess | null;
+  accessDeniedInfo: { email: string; reason: 'not_authorized' | 'inactive' } | null;
+  isLocalHost: boolean;
+  devPreviewRole: UserRole | 'logged_out' | null;
+  devPreviewMemberId?: string;
+  setDevPreviewRole: (role: UserRole | 'logged_out' | null, memberId?: string) => void;
+  allMembersForAdmin: Member[];
   isCloudSynced: boolean;
   isSyncing: boolean;
   cloudPermissionError: boolean;
+  loginWithGoogle: () => Promise<void>;
   login: (email: string, password: string) => Promise<void>;
   signup: (email: string, password: string) => Promise<void>;
   logout: () => Promise<void>;
@@ -170,7 +195,8 @@ export const defaultSettings: AppSettings = {
   nclRevenueCircleDefault: 'कनेरी',
   nclBankName: 'दि गोंदिया डिस्ट्रिक्ट सेंट्रल को-ऑपरेटिव्ह बँक लि., गोंदिया',
   nclSocietySubtitle: 'आदिवासी विविध कार्यकारी सहकारी संस्था मर्यादित ईळदा र. न. १४२५ विकास खंड - अर्जुनी/मोर.',
-  nclYearLabel: 'सन २०२६-२०२७ ते २०२८-२०२९ पावेतो कमाल कर्ज मर्यादा पत्रके (NCL)'
+  nclYearLabel: 'सन २०२६-२०२७ ते २०२८-२०२९ पावेतो कमाल कर्ज मर्यादा पत्रके (NCL)',
+  authorizedUsers: []
 };
 
 export const defaultLocalSettings: LocalSettings = {
@@ -272,8 +298,32 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     return saved ? { ...defaultLocalSettings, ...JSON.parse(saved) } : defaultLocalSettings;
   });
 
-  const [isAuthenticated, setIsAuthenticated] = useState(false);
+  const isLocalHost = useMemo(() => isLocalHostEnvironment(Capacitor.isNativePlatform()), []);
+  const [authLoading, setAuthLoading] = useState<boolean>(() => !isLocalHost);
   const [currentUser, setCurrentUser] = useState<User | null>(null);
+  const [devPreviewRole, setDevPreviewRoleState] = useState<UserRole | 'logged_out' | null>(() => {
+    if (typeof window === 'undefined') return null;
+    return (sessionStorage.getItem('dev_access_preview') as UserRole | 'logged_out' | null) || null;
+  });
+  const [devPreviewMemberId, setDevPreviewMemberIdState] = useState<string | undefined>(() => {
+    if (typeof window === 'undefined') return undefined;
+    return sessionStorage.getItem('dev_preview_member_id') || undefined;
+  });
+
+  const setDevPreviewRole = (role: UserRole | 'logged_out' | null, memberId?: string) => {
+    if (!isLocalHost) return;
+    setDevPreviewRoleState(role);
+    if (typeof window !== 'undefined') {
+      if (role) sessionStorage.setItem('dev_access_preview', role);
+      else sessionStorage.removeItem('dev_access_preview');
+      if (memberId !== undefined) {
+        setDevPreviewMemberIdState(memberId || undefined);
+        if (memberId) sessionStorage.setItem('dev_preview_member_id', memberId);
+        else sessionStorage.removeItem('dev_preview_member_id');
+      }
+    }
+  };
+
   const [isCloudSynced, setIsCloudSynced] = useState(false);
   const [isSyncing, setIsSyncing] = useState(false);
   const [cloudPermissionError, setCloudPermissionError] = useState(false);
@@ -287,14 +337,72 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     return [...activeTransactions, ...archivedTransactions];
   }, [activeTransactions, archivedTransactions]);
 
-  // Firebase Auth State Listener
-  useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, (user) => {
-      setCurrentUser(user);
-      setIsAuthenticated(!!user);
+  const accessResolution = useMemo(() => {
+    const previewMemberTargetId = devPreviewMemberId || members[0]?.id;
+    const previewMemberTarget = members.find(m => m.id === previewMemberTargetId) || members[0];
+    return resolveUserAccess({
+      signedInEmail: currentUser?.email,
+      signedInName: currentUser?.displayName,
+      signedInPhoto: currentUser?.photoURL,
+      authorizedUsers: settings.authorizedUsers,
+      isLocalBypass: isLocalHost,
+      devPreviewRole: isLocalHost ? devPreviewRole : null,
+      devPreviewMemberId: isLocalHost ? previewMemberTarget?.id : undefined,
+      devPreviewMemberNo: isLocalHost ? previewMemberTarget?.memberNo : undefined,
     });
-    return () => unsubscribe();
-  }, []);
+  }, [
+    currentUser?.email,
+    currentUser?.displayName,
+    currentUser?.photoURL,
+    settings.authorizedUsers,
+    isLocalHost,
+    devPreviewRole,
+    devPreviewMemberId,
+    members,
+  ]);
+
+  const currentAccess = accessResolution.access;
+  const isAuthenticated = Boolean(currentAccess);
+  const accessDeniedInfo = accessResolution.deniedEmail
+    ? {
+        email: accessResolution.deniedEmail,
+        reason: (accessResolution.reason === 'inactive' ? 'inactive' : 'not_authorized') as 'not_authorized' | 'inactive',
+      }
+    : null;
+
+  // Firebase Auth State Listener + Google Redirect / Allowlist sync
+  useEffect(() => {
+    let active = true;
+    checkGoogleRedirectResult().catch(() => null);
+
+    const unsubscribe = onAuthStateChanged(auth, async (user) => {
+      if (!active) return;
+      setCurrentUser(user);
+      if (user) {
+        setCloudPermissionError(false);
+        if (!isLocalHost && !isPrimaryAdminEmail(user.email) && navigator.onLine) {
+          try {
+            const snap = await getDoc(doc(db, "societies", "ilada_main"));
+            if (active && snap.exists()) {
+              const data = snap.data();
+              if (data.settings) {
+                isRestoring.current = true;
+                setSettings(prev => ({ ...prev, ...data.settings }));
+                setTimeout(() => { isRestoring.current = false; }, 1000);
+              }
+            }
+          } catch (e) {
+            console.warn('Allowlist check warning:', e);
+          }
+        }
+      }
+      if (active) setAuthLoading(false);
+    });
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, [isLocalHost]);
 
   useEffect(() => {
     const root = window.document.documentElement;
@@ -438,12 +546,12 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         }
       }, (error) => { console.warn('Firebase connection error (paddy):', error.code); });
 
-      return () => { unsubCore(); unsubMembers(); unsubTxn(); unsubArchive(); unsubPaddy(); };
+      return () => { unsubCore(); chunkUnsubs.forEach(u => u()); unsubMembers(); unsubTxn(); unsubArchive(); unsubPaddy(); };
     };
 
     const unsubscribe = setupListener();
     return () => unsubscribe();
-  }, []);
+  }, [currentUser?.uid]);
 
   // Season-isolated Firestore listeners for Farmer Profiles & Paddy Tokens (keeps ilada_main_paddy under 1 MB limit)
   const seasonCodesKey = useMemo(() => {
@@ -483,10 +591,11 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     );
 
     return () => { unsubs.forEach(u => u()); };
-  }, [seasonCodesKey]);
+  }, [seasonCodesKey, currentUser?.uid]);
 
   const syncToCloud = async () => {
     if (!isInitialized.current || !navigator.onLine || isRestoring.current) return;
+    if (!currentAccess || !currentAccess.canCreate) return;
     setIsSyncing(true);
     try {
       const timestamp = Date.now();
@@ -572,13 +681,17 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         }
       });
 
-      await Promise.all([
-        setDoc(doc(db, "societies", "ilada_main"), coreDoc),
+      const syncPromises: Promise<any>[] = [
         ...memberChunkPromises,
         setDoc(doc(db, "societies", "ilada_main_txn"), txnDoc),
         setDoc(doc(db, "societies", "ilada_main_paddy"), paddyDoc),
         ...seasonDocPromises,
-      ]);
+      ];
+      if (currentAccess?.isAdmin) {
+        syncPromises.unshift(setDoc(doc(db, "societies", "ilada_main"), coreDoc));
+      }
+
+      await Promise.all(syncPromises);
 
       lastCloudTimestamp.current = timestamp;
       setIsCloudSynced(true);
@@ -593,6 +706,10 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   };
 
   const restoreFromCloud = async (): Promise<boolean> => {
+    if (currentAccess && !currentAccess.isAdmin && !isLocalHost) {
+      showAppToast('Cloud Restore फक्त Admin करू शकतात.', 'error', 'प्रवेश नाकारला');
+      return false;
+    }
     if (!navigator.onLine) { alert("इंटरनेट आवश्यक आहे."); return false; }
     try {
       const chunkPromises = [0, 1, 2, 3, 4].map(i => getDoc(doc(db, "societies", `ilada_main_members_${i}`)));
@@ -691,6 +808,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
   useEffect(() => {
     if (!isInitialized.current || isRestoring.current) return;
+    if (!currentAccess || !currentAccess.canCreate) return;
     localStorage.setItem('members', JSON.stringify(members));
     localStorage.setItem('transactions', JSON.stringify(activeTransactions));
     localStorage.setItem('archived_transactions', JSON.stringify(archivedTransactions));
@@ -718,6 +836,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
   // Database Auto-Repair Migration for Negative Loan Principal or Interest
   useEffect(() => {
+    if (!currentAccess?.isAdmin) return;
     if (members && members.length > 0 && transactions && transactions.length > 0) {
       let needsUpdate = false;
       const repairedMembers = members.map(m => {
@@ -762,6 +881,53 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     }
   }, [members, transactions]);
 
+  const guardWrite = (action: 'create' | 'edit' | 'delete' | 'admin', customMsg?: string): boolean => {
+    if (!currentAccess) {
+      showAppToast('कृपया आधी लॉगिन करा.', 'warning', 'प्रवेश नाकारला');
+      return false;
+    }
+    if (currentAccess.isAdmin) return true;
+    if (action === 'create' && currentAccess.canCreate) return true;
+    const msg =
+      customMsg ||
+      (action === 'delete'
+        ? 'डिलीट करण्याचा अधिकार फक्त Admin कडे आहे.'
+        : action === 'edit'
+          ? 'जुनी नोंद बदलण्याचा (Edit) अधिकार फक्त Admin कडे आहे.'
+          : 'हा बदल करण्याचा अधिकार फक्त Admin कडे आहे.');
+    showAppToast(msg, 'error', 'मर्यादित प्रवेश');
+    return false;
+  };
+
+  const GOOGLE_WEB_CLIENT_ID = '17723786712-nt8kpbjv0rbi2u9v75r9ouq7eqconhd2.apps.googleusercontent.com';
+
+  const loginWithGoogle = async (): Promise<void> => {
+    if (Capacitor.isNativePlatform()) {
+      try {
+        await SocialLogin.initialize({
+          google: {
+            webClientId: GOOGLE_WEB_CLIENT_ID,
+            mode: 'online',
+          },
+        });
+        const res = await SocialLogin.login({
+          provider: 'google',
+          options: {
+            scopes: ['email', 'profile'],
+          },
+        });
+        const idToken = (res?.result as any)?.idToken;
+        if (idToken) {
+          await signInWithGoogleIdToken(idToken);
+          return;
+        }
+      } catch (nativeErr) {
+        console.warn('Native SocialLogin fallback to web Google Sign-In:', nativeErr);
+      }
+    }
+    await signInWithGooglePopup();
+  };
+
   const login = async (email: string, password: string): Promise<void> => {
     await signInWithEmail(email, password);
   };
@@ -771,6 +937,14 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   };
 
   const logout = async (): Promise<void> => {
+    if (isLocalHost && !currentUser) {
+      setDevPreviewRole('logged_out');
+      return;
+    }
+    setDevPreviewRole(null);
+    if (Capacitor.isNativePlatform()) {
+      await SocialLogin.logout({ provider: 'google' }).catch(() => {});
+    }
     await signOutUser();
   };
 
@@ -796,18 +970,35 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const clearPhoneAuth = (): void => {
     clearRecaptcha();
   };
-  const addMember = (member: Member) => setMembers(prev => [...prev, member]);
-  const updateMember = (updatedMember: Member) => setMembers(prev => prev.map(m => m.id === updatedMember.id ? updatedMember : m));
+  const addMember = (member: Member) => {
+    if (!guardWrite('create')) return;
+    setMembers(prev => [...prev, member]);
+  };
+  const updateMember = (updatedMember: Member) => {
+    if (!guardWrite('edit')) return;
+    setMembers(prev => prev.map(m => m.id === updatedMember.id ? updatedMember : m));
+  };
   const updateMembers = (updatedMembers: Member[]) => {
+    if (!guardWrite('admin')) return;
     const updatesMap = new Map(updatedMembers.map(m => [m.id, m]));
     setMembers(prev => prev.map(m => updatesMap.has(m.id) ? updatesMap.get(m.id)! : m));
   };
-  const deleteMember = (id: string) => setMembers(prev => prev.filter(m => m.id !== id));
-  const updateSettings = (newSettings: Partial<AppSettings>) => setSettings(prev => ({ ...prev, ...newSettings }));
+  const deleteMember = (id: string) => {
+    if (!guardWrite('delete')) return;
+    setMembers(prev => prev.filter(m => m.id !== id));
+  };
+  const updateSettings = (newSettings: Partial<AppSettings>) => {
+    if (!guardWrite('admin', 'Settings फक्त Admin बदलू शकतात.')) return;
+    setSettings(prev => ({ ...prev, ...newSettings }));
+  };
   const updateLocalSettings = (newLocal: Partial<LocalSettings>) => setLocalSettings(prev => ({ ...prev, ...newLocal }));
-  const importMembers = (newMembers: Member[]) => setMembers(prev => [...prev, ...newMembers]);
+  const importMembers = (newMembers: Member[]) => {
+    if (!guardWrite('admin')) return;
+    setMembers(prev => [...prev, ...newMembers]);
+  };
 
   const addTransaction = (transaction: Transaction, memberUpdates?: Partial<Member>) => {
+    if (!guardWrite('create')) return;
     if (transaction.memberId) {
       setMembers(prevMembers => prevMembers.map(member => {
         if (member.id === transaction.memberId) {
@@ -865,6 +1056,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   };
 
   const updateTransaction = (updatedTxn: Transaction): boolean => {
+    if (!guardWrite('edit')) return false;
     const inActive = activeTransactions.find(t => t.id === updatedTxn.id);
     const inArchive = !inActive ? archivedTransactions.find(t => t.id === updatedTxn.id) : undefined;
     const existing = inActive || inArchive;
@@ -895,6 +1087,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   };
 
   const deleteTransaction = (transactionId: string): boolean => {
+    if (!guardWrite('delete')) return false;
     const transaction = transactions.find(t => t.id === transactionId);
     if (!transaction) return false;
     if (transaction.memberId) {
@@ -949,16 +1142,17 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     return true;
   };
 
-  const addMeeting = (meeting: Meeting) => setMeetings(prev => [meeting, ...prev]);
-  const updateMeeting = (updatedMeeting: Meeting) => setMeetings(prev => prev.map(m => m.id === updatedMeeting.id ? updatedMeeting : m));
-  const deleteMeeting = (id: string) => setMeetings(prev => prev.filter(m => m.id !== id));
+  const addMeeting = (meeting: Meeting) => { if (!guardWrite('admin')) return; setMeetings(prev => [meeting, ...prev]); };
+  const updateMeeting = (updatedMeeting: Meeting) => { if (!guardWrite('admin')) return; setMeetings(prev => prev.map(m => m.id === updatedMeeting.id ? updatedMeeting : m)); };
+  const deleteMeeting = (id: string) => { if (!guardWrite('delete')) return; setMeetings(prev => prev.filter(m => m.id !== id)); };
 
-  const addPaddyPurchase = (record: PaddyPurchaseRecord) => setPaddyPurchases(prev => [record, ...prev]);
-  const updatePaddyPurchase = (updatedRecord: PaddyPurchaseRecord) => setPaddyPurchases(prev => prev.map(p => p.id === updatedRecord.id ? updatedRecord : p));
-  const deletePaddyPurchase = (id: string) => setPaddyPurchases(prev => prev.filter(p => p.id !== id));
+  const addPaddyPurchase = (record: PaddyPurchaseRecord) => { if (!guardWrite('create')) return; setPaddyPurchases(prev => [record, ...prev]); };
+  const updatePaddyPurchase = (updatedRecord: PaddyPurchaseRecord) => { if (!guardWrite('edit')) return; setPaddyPurchases(prev => prev.map(p => p.id === updatedRecord.id ? updatedRecord : p)); };
+  const deletePaddyPurchase = (id: string) => { if (!guardWrite('delete')) return; setPaddyPurchases(prev => prev.filter(p => p.id !== id)); };
 
   // Season Management
   const addPaddySeason = (season: PaddySeason) => {
+    if (!guardWrite('admin')) return;
     // If this season is active, deactivate all others
     if (season.isActive) {
       setPaddySeasons(prev => prev.map(s => ({ ...s, isActive: false })));
@@ -968,6 +1162,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   };
 
   const updatePaddySeason = (updatedSeason: PaddySeason) => {
+    if (!guardWrite('admin')) return;
     if (updatedSeason.isActive) {
       setPaddySeasons(prev => prev.map(s => s.id === updatedSeason.id ? updatedSeason : { ...s, isActive: false }));
       updateSettings({ paddySettings: { ...settings.paddySettings, godownCapacity: settings.paddySettings?.godownCapacity || 10000, shedCapacity: settings.paddySettings?.shedCapacity || 5000, currentSeason: updatedSeason.code } });
@@ -976,9 +1171,10 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     }
   };
 
-  const deletePaddySeason = (id: string) => setPaddySeasons(prev => prev.filter(s => s.id !== id));
+  const deletePaddySeason = (id: string) => { if (!guardWrite('delete')) return; setPaddySeasons(prev => prev.filter(s => s.id !== id)); };
 
   const setActiveSeason = (seasonCode: string) => {
+    if (!guardWrite('admin')) return;
     setPaddySeasons(prev => prev.map(s => ({ ...s, isActive: s.code === seasonCode })));
     updateSettings({ paddySettings: { ...settings.paddySettings, godownCapacity: settings.paddySettings?.godownCapacity || 10000, shedCapacity: settings.paddySettings?.shedCapacity || 5000, currentSeason: seasonCode } });
   };
@@ -1025,20 +1221,21 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     return null;
   };
 
-  const addDispatch = (record: DispatchRecord) => setDispatches(prev => [record, ...prev]);
-  const updateDispatch = (updatedRecord: DispatchRecord) => setDispatches(prev => prev.map(p => p.id === updatedRecord.id ? updatedRecord : p));
-  const deleteDispatch = (id: string) => setDispatches(prev => prev.filter(p => p.id !== id));
+  const addDispatch = (record: DispatchRecord) => { if (!guardWrite('create')) return; setDispatches(prev => [record, ...prev]); };
+  const updateDispatch = (updatedRecord: DispatchRecord) => { if (!guardWrite('edit')) return; setDispatches(prev => prev.map(p => p.id === updatedRecord.id ? updatedRecord : p)); };
+  const deleteDispatch = (id: string) => { if (!guardWrite('delete')) return; setDispatches(prev => prev.filter(p => p.id !== id)); };
 
-  const addPaddyDO = (record: PaddyDO) => setPaddyDOs(prev => [record, ...prev]);
-  const updatePaddyDO = (updatedRecord: PaddyDO) => setPaddyDOs(prev => prev.map(p => p.id === updatedRecord.id ? updatedRecord : p));
-  const deletePaddyDO = (id: string) => setPaddyDOs(prev => prev.filter(p => p.id !== id));
+  const addPaddyDO = (record: PaddyDO) => { if (!guardWrite('create')) return; setPaddyDOs(prev => [record, ...prev]); };
+  const updatePaddyDO = (updatedRecord: PaddyDO) => { if (!guardWrite('edit')) return; setPaddyDOs(prev => prev.map(p => p.id === updatedRecord.id ? updatedRecord : p)); };
+  const deletePaddyDO = (id: string) => { if (!guardWrite('delete')) return; setPaddyDOs(prev => prev.filter(p => p.id !== id)); };
 
-  const addInventoryAdjustment = (record: InventoryAdjustment) => setInventoryAdjustments(prev => [record, ...prev]);
-  const updateInventoryAdjustment = (updatedRecord: InventoryAdjustment) => setInventoryAdjustments(prev => prev.map(p => p.id === updatedRecord.id ? updatedRecord : p));
-  const deleteInventoryAdjustment = (id: string) => setInventoryAdjustments(prev => prev.filter(p => p.id !== id));
+  const addInventoryAdjustment = (record: InventoryAdjustment) => { if (!guardWrite('create')) return; setInventoryAdjustments(prev => [record, ...prev]); };
+  const updateInventoryAdjustment = (updatedRecord: InventoryAdjustment) => { if (!guardWrite('edit')) return; setInventoryAdjustments(prev => prev.map(p => p.id === updatedRecord.id ? updatedRecord : p)); };
+  const deleteInventoryAdjustment = (id: string) => { if (!guardWrite('delete')) return; setInventoryAdjustments(prev => prev.filter(p => p.id !== id)); };
 
   // Paddy Billing & Farmer Token CRUD
   const upsertPaddyCommissionConfig = (config: PaddyCommissionConfig) => {
+    if (!guardWrite('admin')) return;
     setPaddyCommissionConfigs(prev => {
       const idx = prev.findIndex(c => c.season === config.season);
       if (idx >= 0) return prev.map((c, i) => (i === idx ? config : c));
@@ -1046,11 +1243,12 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     });
   };
 
-  const addPaddySocietyBill = (bill: PaddySocietyBill) => setPaddySocietyBills(prev => [bill, ...prev]);
-  const updatePaddySocietyBill = (bill: PaddySocietyBill) => setPaddySocietyBills(prev => prev.map(b => b.id === bill.id ? bill : b));
-  const deletePaddySocietyBill = (id: string) => setPaddySocietyBills(prev => prev.filter(b => b.id !== id));
+  const addPaddySocietyBill = (bill: PaddySocietyBill) => { if (!guardWrite('admin')) return; setPaddySocietyBills(prev => [bill, ...prev]); };
+  const updatePaddySocietyBill = (bill: PaddySocietyBill) => { if (!guardWrite('admin')) return; setPaddySocietyBills(prev => prev.map(b => b.id === bill.id ? bill : b)); };
+  const deletePaddySocietyBill = (id: string) => { if (!guardWrite('delete')) return; setPaddySocietyBills(prev => prev.filter(b => b.id !== id)); };
 
   const upsertPaddyFarmerProfiles = (profiles: PaddyFarmerProfile[]) => {
+    if (!guardWrite('create')) return;
     setPaddyFarmerProfiles(prev => {
       const map = new Map<string, PaddyFarmerProfile>();
       prev.forEach(p => map.set(`${sanitizeSeasonCode(p.season)}_${p.paddyFarmerId.trim().toLowerCase()}`, p));
@@ -1103,6 +1301,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   };
 
   const savePaddyFarmerProfile = (profile: PaddyFarmerProfile) => {
+    if (!guardWrite('create')) return;
     const normalized = normalizeFarmerProfile(profile);
     setPaddyFarmerProfiles(prev => {
       const targetKey = `${sanitizeSeasonCode(normalized.season)}_${normalized.paddyFarmerId.trim().toLowerCase()}`;
@@ -1115,6 +1314,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   };
 
   const updateFarmerProfileAndTokens = (profile: PaddyFarmerProfile, previousPaddyFarmerId?: string) => {
+    if (!guardWrite('edit')) return;
     const normalized = normalizeFarmerProfile(profile);
     const seasonKey = sanitizeSeasonCode(normalized.season);
     const prevIdKey = (previousPaddyFarmerId || normalized.paddyFarmerId).trim().toLowerCase();
@@ -1156,12 +1356,14 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     );
   };
 
-  const deletePaddyFarmerProfile = (profileId: string) =>
+  const deletePaddyFarmerProfile = (profileId: string) => {
+    if (!guardWrite('delete')) return;
     setPaddyFarmerProfiles(prev => prev.filter(p => p.id !== profileId));
+  };
 
-  const addPaddyToken = (token: PaddyTokenRecord) => setPaddyTokens(prev => [token, ...prev]);
-  const updatePaddyToken = (token: PaddyTokenRecord) => setPaddyTokens(prev => prev.map(t => t.id === token.id ? token : t));
-  const deletePaddyToken = (id: string) => setPaddyTokens(prev => prev.filter(t => t.id !== id));
+  const addPaddyToken = (token: PaddyTokenRecord) => { if (!guardWrite('create')) return; setPaddyTokens(prev => [token, ...prev]); };
+  const updatePaddyToken = (token: PaddyTokenRecord) => { if (!guardWrite('edit')) return; setPaddyTokens(prev => prev.map(t => t.id === token.id ? token : t)); };
+  const deletePaddyToken = (id: string) => { if (!guardWrite('delete')) return; setPaddyTokens(prev => prev.filter(t => t.id !== id)); };
 
   const importPaddyTokensAndProfiles = (
     profiles: PaddyFarmerProfile[],
@@ -1169,6 +1371,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     memberUpdates?: Array<{ memberId: string; farmerId?: string; paddyFarmerId?: string; nameEn?: string; villageEn?: string }>,
     options?: { overwriteExistingIds?: boolean }
   ) => {
+    if (!guardWrite('admin', 'Excel इम्पोर्ट फक्त Admin करू शकतात.')) return;
     const overwriteIds = !!options?.overwriteExistingIds;
     if (profiles.length > 0) upsertPaddyFarmerProfiles(profiles);
     if (tokens.length > 0) {
@@ -1202,35 +1405,48 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     }
   };
 
-  const addSocietyBank = (bank: SocietyBank) => setSocietyBanks(prev => [...prev, bank]);
-  const updateSocietyBank = (bank: SocietyBank) => setSocietyBanks(prev => prev.map(b => b.id === bank.id ? bank : b));
-  const deleteSocietyBank = (id: string) => setSocietyBanks(prev => prev.filter(b => b.id !== id));
+  const addSocietyBank = (bank: SocietyBank) => { if (!guardWrite('admin')) return; setSocietyBanks(prev => [...prev, bank]); };
+  const updateSocietyBank = (bank: SocietyBank) => { if (!guardWrite('admin')) return; setSocietyBanks(prev => prev.map(b => b.id === bank.id ? bank : b)); };
+  const deleteSocietyBank = (id: string) => { if (!guardWrite('delete')) return; setSocietyBanks(prev => prev.filter(b => b.id !== id)); };
 
-  const addAuditNote = (note: AuditNote) => setAuditNotes(prev => [note, ...prev]);
-  const updateAuditNote = (note: AuditNote) => setAuditNotes(prev => prev.map(n => n.id === note.id ? note : n));
-  const deleteAuditNote = (id: string) => setAuditNotes(prev => prev.filter(n => n.id !== id));
+  const addAuditNote = (note: AuditNote) => { if (!guardWrite('admin')) return; setAuditNotes(prev => [note, ...prev]); };
+  const updateAuditNote = (note: AuditNote) => { if (!guardWrite('admin')) return; setAuditNotes(prev => prev.map(n => n.id === note.id ? note : n)); };
+  const deleteAuditNote = (id: string) => { if (!guardWrite('delete')) return; setAuditNotes(prev => prev.filter(n => n.id !== id)); };
 
-  const addOfficialLetter = (letter: OfficialLetterRecord) =>
+  const addOfficialLetter = (letter: OfficialLetterRecord) => {
+    if (!guardWrite('admin')) return;
     setOfficialLetters(prev => [letter, ...prev]);
-  const updateOfficialLetter = (letter: OfficialLetterRecord) =>
+  };
+  const updateOfficialLetter = (letter: OfficialLetterRecord) => {
+    if (!guardWrite('admin')) return;
     setOfficialLetters(prev => prev.map(l => (l.id === letter.id ? letter : l)));
-  const deleteOfficialLetter = (id: string) =>
+  };
+  const deleteOfficialLetter = (id: string) => {
+    if (!guardWrite('delete')) return;
     setOfficialLetters(prev => prev.filter(l => l.id !== id));
+  };
 
-  const addNclRecord = (record: NclRecord) => setNclRecords(prev => [record, ...prev]);
-  const updateNclRecord = (record: NclRecord) => setNclRecords(prev => prev.map(r => r.id === record.id ? record : r));
-  const deleteNclRecord = (id: string) => setNclRecords(prev => prev.filter(r => r.id !== id));
+  const addNclRecord = (record: NclRecord) => { if (!guardWrite('admin')) return; setNclRecords(prev => [record, ...prev]); };
+  const updateNclRecord = (record: NclRecord) => { if (!guardWrite('admin')) return; setNclRecords(prev => prev.map(r => r.id === record.id ? record : r)); };
+  const deleteNclRecord = (id: string) => { if (!guardWrite('delete')) return; setNclRecords(prev => prev.filter(r => r.id !== id)); };
 
-  const addCustomRegister = (reg: CustomRegister) => setCustomRegisters(prev => [reg, ...prev]);
-  const updateCustomRegister = (reg: CustomRegister) =>
+  const addCustomRegister = (reg: CustomRegister) => { if (!guardWrite('admin')) return; setCustomRegisters(prev => [reg, ...prev]); };
+  const updateCustomRegister = (reg: CustomRegister) => {
+    if (!guardWrite('admin')) return;
     setCustomRegisters(prev => prev.map(r => (r.id === reg.id ? reg : r)));
-  const deleteCustomRegister = (id: string) =>
+  };
+  const deleteCustomRegister = (id: string) => {
+    if (!guardWrite('delete')) return;
     setCustomRegisters(prev => prev.filter(r => r.id !== id));
-  const addCustomRegisterRow = (registerId: string, row: CustomRegisterRow) =>
+  };
+  const addCustomRegisterRow = (registerId: string, row: CustomRegisterRow) => {
+    if (!guardWrite('create')) return;
     setCustomRegisters(prev =>
       prev.map(r => (r.id === registerId ? { ...r, rows: [row, ...r.rows], updatedAt: Date.now() } : r))
     );
-  const updateCustomRegisterRow = (registerId: string, row: CustomRegisterRow) =>
+  };
+  const updateCustomRegisterRow = (registerId: string, row: CustomRegisterRow) => {
+    if (!guardWrite('edit')) return;
     setCustomRegisters(prev =>
       prev.map(r =>
         r.id === registerId
@@ -1238,19 +1454,23 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           : r
       )
     );
-  const deleteCustomRegisterRow = (registerId: string, rowId: string) =>
+  };
+  const deleteCustomRegisterRow = (registerId: string, rowId: string) => {
+    if (!guardWrite('delete')) return;
     setCustomRegisters(prev =>
       prev.map(r =>
         r.id === registerId ? { ...r, rows: r.rows.filter(x => x.id !== rowId), updatedAt: Date.now() } : r
       )
     );
+  };
 
-  const addStaffSalary = (salary: StaffSalary) => setStaffSalaries(prev => [salary, ...prev]);
-  const updateStaffSalary = (salary: StaffSalary) => setStaffSalaries(prev => prev.map(s => s.id === salary.id ? salary : s));
-  const deleteStaffSalary = (id: string) => setStaffSalaries(prev => prev.filter(s => s.id !== id));
-  const getStaffSalariesByMonth = (month: string): StaffSalary[] => staffSalaries.filter(s => s.month === month);
+  const addStaffSalary = (salary: StaffSalary) => { if (!guardWrite('admin', 'कर्मचारी पगार फक्त Admin व्यवस्थापित करू शकतात.')) return; setStaffSalaries(prev => [salary, ...prev]); };
+  const updateStaffSalary = (salary: StaffSalary) => { if (!guardWrite('admin', 'कर्मचारी पगार फक्त Admin व्यवस्थापित करू शकतात.')) return; setStaffSalaries(prev => prev.map(s => s.id === salary.id ? salary : s)); };
+  const deleteStaffSalary = (id: string) => { if (!guardWrite('delete')) return; setStaffSalaries(prev => prev.filter(s => s.id !== id)); };
+  const getStaffSalariesByMonth = (month: string): StaffSalary[] => (currentAccess?.isMemberView ? [] : staffSalaries.filter(s => s.month === month));
 
   const archivePastTransactions = async (): Promise<{ success: boolean; count?: number; message?: string }> => {
+    if (!guardWrite('admin')) return { success: false, message: 'हा अधिकार फक्त Admin कडे आहे.' };
     if (!settings.financialYearStart) return { success: false, message: "Financial year settings not found." };
     const cutoff = new Date(settings.financialYearStart);
     
@@ -1286,6 +1506,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   };
 
   const resetData = (data: any) => {
+    if (!guardWrite('admin')) return;
     isRestoring.current = true;
     setMembers(data.members || []);
     setActiveTransactions(data.transactions || []);
@@ -1375,13 +1596,113 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     };
   };
 
-  const getMember = (id: string) => members.find(m => m.id === id);
- 
+  const memberScopedData = useMemo(() => {
+    if (!currentAccess?.isMemberView) return null;
+    return filterMemberViewData({
+      members: displayedMembers,
+      transactions,
+      paddyFarmerProfiles,
+      paddyTokens,
+      nclRecords,
+      linkedMemberId: currentAccess.linkedMemberId,
+      linkedMemberNo: currentAccess.linkedMemberNo,
+      linkedPaddyFarmerId: currentAccess.linkedPaddyFarmerId,
+    });
+  }, [
+    currentAccess?.isMemberView,
+    currentAccess?.linkedMemberId,
+    currentAccess?.linkedMemberNo,
+    currentAccess?.linkedPaddyFarmerId,
+    displayedMembers,
+    transactions,
+    paddyFarmerProfiles,
+    paddyTokens,
+    nclRecords,
+  ]);
+
+  const exposedSettings = useMemo(() => {
+    if (currentAccess?.isAdmin) return settings;
+    const {
+      securityPin: _pin,
+      geminiApiKey: _gKey,
+      openaiApiKey: _oKey,
+      claudeApiKey: _cKey,
+      authorizedUsers: _users,
+      ...rest
+    } = settings;
+    return { ...rest, securityPin: '', authorizedUsers: undefined } as AppSettings;
+  }, [settings, currentAccess?.isAdmin]);
+
+  const allMembersForAdmin = useMemo(() => {
+    if (isLocalHost || currentAccess?.isAdmin) return displayedMembers;
+    return [];
+  }, [isLocalHost, currentAccess?.isAdmin, displayedMembers]);
+
+  const safeMembers = currentAccess?.isMemberView ? (memberScopedData?.members || []) : displayedMembers;
+  const safeTransactions = currentAccess?.isMemberView ? (memberScopedData?.transactions || []) : transactions;
+  const safeArchivedTransactions = currentAccess?.isMemberView ? [] : archivedTransactions;
+  const safeMeetings = currentAccess?.isMemberView ? [] : meetings;
+  const safePaddyPurchases = currentAccess?.isMemberView ? [] : paddyPurchases;
+  const safeDispatches = currentAccess?.isMemberView ? [] : dispatches;
+  const safePaddyDOs = currentAccess?.isMemberView ? [] : paddyDOs;
+  const safeInventoryAdjustments = currentAccess?.isMemberView ? [] : inventoryAdjustments;
+  const safePaddySocietyBills = currentAccess?.isMemberView ? [] : paddySocietyBills;
+  const safePaddyFarmerProfiles = currentAccess?.isMemberView ? (memberScopedData?.paddyFarmerProfiles || []) : paddyFarmerProfiles;
+  const safePaddyTokens = currentAccess?.isMemberView ? (memberScopedData?.paddyTokens || []) : paddyTokens;
+  const safeSocietyBanks = currentAccess?.isAdmin ? societyBanks : [];
+  const safeAuditNotes = currentAccess?.isAdmin ? auditNotes : [];
+  const safeOfficialLetters = currentAccess?.isAdmin ? officialLetters : [];
+  const safeStaffSalaries = currentAccess?.isAdmin ? staffSalaries : [];
+  const safeNclRecords = currentAccess?.isMemberView ? (memberScopedData?.nclRecords || []) : (currentAccess?.isAdmin ? nclRecords : []);
+  const safeCustomRegisters = currentAccess?.isMemberView ? [] : customRegisters;
+
+  const getMember = (id: string) => safeMembers.find(m => m.id === id);
+
    return (
      <AppContext.Provider value={{
-       members: displayedMembers, transactions: transactions, archivedTransactions, meetings, paddyPurchases, paddySeasons, dispatches, paddyDOs, inventoryAdjustments, paddyCommissionConfigs, paddySocietyBills, paddyFarmerProfiles, paddyTokens, societyBanks, auditNotes, officialLetters, staffSalaries, nclRecords, customRegisters, settings, localSettings, isAuthenticated, currentUser, isCloudSynced, isSyncing, cloudPermissionError,
-      setTransactions: setActiveTransactions as React.Dispatch<React.SetStateAction<Transaction[]>>, setSocietyBanks,
-      login, signup, logout, resetPassword, loginWithPhone, verifyPhoneOTP, setupPhoneAuth, clearPhoneAuth, addMember, deleteMember, addTransaction, updateTransaction, deleteTransaction,
+       members: safeMembers,
+       transactions: safeTransactions,
+       archivedTransactions: safeArchivedTransactions,
+       meetings: safeMeetings,
+       paddyPurchases: safePaddyPurchases,
+       paddySeasons,
+       dispatches: safeDispatches,
+       paddyDOs: safePaddyDOs,
+       inventoryAdjustments: safeInventoryAdjustments,
+       paddyCommissionConfigs,
+       paddySocietyBills: safePaddySocietyBills,
+       paddyFarmerProfiles: safePaddyFarmerProfiles,
+       paddyTokens: safePaddyTokens,
+       societyBanks: safeSocietyBanks,
+       auditNotes: safeAuditNotes,
+       officialLetters: safeOfficialLetters,
+       staffSalaries: safeStaffSalaries,
+       nclRecords: safeNclRecords,
+       customRegisters: safeCustomRegisters,
+       settings: exposedSettings,
+       localSettings,
+       isAuthenticated,
+       authLoading,
+       currentUser,
+       currentAccess,
+       accessDeniedInfo,
+       isLocalHost,
+       devPreviewRole,
+       devPreviewMemberId,
+       setDevPreviewRole,
+       allMembersForAdmin,
+       isCloudSynced,
+       isSyncing,
+       cloudPermissionError,
+       setTransactions: ((val: any) => {
+         if (!guardWrite('admin')) return;
+         setActiveTransactions(val);
+       }) as React.Dispatch<React.SetStateAction<Transaction[]>>,
+       setSocietyBanks: ((val: any) => {
+         if (!guardWrite('admin')) return;
+         setSocietyBanks(val);
+       }) as React.Dispatch<React.SetStateAction<SocietyBank[]>>,
+       loginWithGoogle, login, signup, logout, resetPassword, loginWithPhone, verifyPhoneOTP, setupPhoneAuth, clearPhoneAuth, addMember, deleteMember, addTransaction, updateTransaction, deleteTransaction,
       addMeeting, updateMeeting, deleteMeeting,
       addPaddyPurchase, updatePaddyPurchase, deletePaddyPurchase,
       addPaddySeason, updatePaddySeason, deletePaddySeason, setActiveSeason, getActiveSeason, getPurchasesBySeason, getSuggestedSeason,

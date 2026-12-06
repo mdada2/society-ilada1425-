@@ -12,7 +12,8 @@ import { generateNarration } from '../services/ai';
 import { downloadBlob } from '../utils/downloadUtils';
 
 const Transactions = () => {
-    const { members, addTransaction, deleteTransaction, transactions, settings, societyBanks, nclRecords } = useApp();
+    const { members, addTransaction, deleteTransaction, transactions, settings, societyBanks, nclRecords, currentAccess } = useApp();
+    const isAdminUser = currentAccess?.isAdmin !== false;
     const location = useLocation();
     const navigate = useNavigate();
 
@@ -1118,13 +1119,17 @@ const Transactions = () => {
                                         </div>
                                     </td>
                                     <td className="p-4 text-right whitespace-nowrap">
-                                        <button
-                                            onClick={() => setShowDeleteConfirm(t.id)}
-                                            className="p-2 text-red-500 hover:bg-red-50 dark:hover:bg-red-900/20 rounded-lg transition-colors"
-                                            title="Delete Transaction"
-                                        >
-                                            <Trash2 size={18} />
-                                        </button>
+                                        {isAdminUser ? (
+                                            <button
+                                                onClick={() => setShowDeleteConfirm(t.id)}
+                                                className="p-2 text-red-500 hover:bg-red-50 dark:hover:bg-red-900/20 rounded-lg transition-colors"
+                                                title="Delete Transaction"
+                                            >
+                                                <Trash2 size={18} />
+                                            </button>
+                                        ) : (
+                                            <span className="text-[10px] text-slate-400">नोंद</span>
+                                        )}
                                     </td>
                                 </tr>
                             ))}

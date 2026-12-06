@@ -35,8 +35,10 @@ const MemberDetails = () => {
         addPaddyToken,
         updatePaddyToken,
         deletePaddyToken,
-        savePaddyFarmerProfile
+        savePaddyFarmerProfile,
+        currentAccess
     } = useApp();
+    const isAdminUser = currentAccess?.isAdmin !== false;
     const { showConfirm, showToast } = useDialog();
     const member = getMember(id || '');
 
@@ -472,11 +474,11 @@ const MemberDetails = () => {
                                 <Save size={18} /> Save
                             </button>
                         </>
-                    ) : (
+                    ) : isAdminUser ? (
                         <button onClick={() => setIsEditing(true)} className="px-3 py-1.5 md:px-4 md:py-2 bg-blue-100 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300 rounded hover:bg-blue-200 dark:hover:bg-blue-900/50 flex items-center gap-2 font-medium transition text-sm md:text-base">
                             <Edit size={18} /> Edit Profile
                         </button>
-                    )}
+                    ) : null}
                 </div>
             </div>
 
@@ -1101,16 +1103,18 @@ const MemberDetails = () => {
                                             {t.type === TransactionType.CREDIT ? '+' : '-'}₹{t.amount.toLocaleString()}
                                         </td>
                                         <td className="p-3 text-right no-print">
-                                            <div className="relative z-10">
-                                                <button
-                                                    type="button"
-                                                    onClick={(e) => { e.stopPropagation(); initiateDelete(t.id); }}
-                                                    className="p-2 bg-red-50 text-red-600 border border-red-100 rounded hover:bg-red-100 dark:bg-red-900/30 dark:text-red-400 dark:border-red-800 dark:hover:bg-red-900/50 transition shadow-sm cursor-pointer"
-                                                    title="Delete Transaction"
-                                                >
-                                                    <Trash2 size={16} className="pointer-events-none" />
-                                                </button>
-                                            </div>
+                                            {isAdminUser && (
+                                                <div className="relative z-10">
+                                                    <button
+                                                        type="button"
+                                                        onClick={(e) => { e.stopPropagation(); initiateDelete(t.id); }}
+                                                        className="p-2 bg-red-50 text-red-600 border border-red-100 rounded hover:bg-red-100 dark:bg-red-900/30 dark:text-red-400 dark:border-red-800 dark:hover:bg-red-900/50 transition shadow-sm cursor-pointer"
+                                                        title="Delete Transaction"
+                                                    >
+                                                        <Trash2 size={16} className="pointer-events-none" />
+                                                    </button>
+                                                </div>
+                                            )}
                                         </td>
                                     </tr>
                                 ))}
@@ -1214,7 +1218,7 @@ const MemberDetails = () => {
                                             </td>
                                             <td className="p-2.5 text-right whitespace-nowrap no-print">
                                                 <div className="flex items-center justify-end gap-1">
-                                                    {t.paymentStatus !== 'Paid' && (
+                                                    {isAdminUser && t.paymentStatus !== 'Paid' && (
                                                         <button
                                                             type="button"
                                                             onClick={() => handleMarkMemberTokenPaid(t)}
@@ -1223,22 +1227,26 @@ const MemberDetails = () => {
                                                             जमा करा
                                                         </button>
                                                     )}
-                                                    <button
-                                                        type="button"
-                                                        onClick={() => { setEditingPaddyToken(t); setShowPaddyTokenModal(true); }}
-                                                        className="p-1.5 text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-900/30 rounded"
-                                                        title="टोकन बदला"
-                                                    >
-                                                        <Edit size={14} />
-                                                    </button>
-                                                    <button
-                                                        type="button"
-                                                        onClick={() => handleDeleteMemberToken(t)}
-                                                        className="p-1.5 text-red-500 hover:bg-red-50 dark:hover:bg-red-900/30 rounded"
-                                                        title="टोकन काढा"
-                                                    >
-                                                        <Trash2 size={14} />
-                                                    </button>
+                                                    {isAdminUser && (
+                                                        <>
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => { setEditingPaddyToken(t); setShowPaddyTokenModal(true); }}
+                                                                className="p-1.5 text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-900/30 rounded"
+                                                                title="टोकन बदला"
+                                                            >
+                                                                <Edit size={14} />
+                                                            </button>
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => handleDeleteMemberToken(t)}
+                                                                className="p-1.5 text-red-500 hover:bg-red-50 dark:hover:bg-red-900/30 rounded"
+                                                                title="टोकन काढा"
+                                                            >
+                                                                <Trash2 size={14} />
+                                                            </button>
+                                                        </>
+                                                    )}
                                                 </div>
                                             </td>
                                         </tr>

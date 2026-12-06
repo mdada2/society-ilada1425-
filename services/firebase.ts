@@ -6,6 +6,11 @@ import {
   createUserWithEmailAndPassword,
   signOut,
   sendPasswordResetEmail as firebaseSendPasswordResetEmail,
+  GoogleAuthProvider,
+  signInWithPopup,
+  signInWithRedirect,
+  getRedirectResult,
+  signInWithCredential,
   User,
   RecaptchaVerifier,
   signInWithPhoneNumber,
@@ -70,6 +75,40 @@ export const sendPasswordResetEmail = async (email: string): Promise<void> => {
 
 export const getCurrentUser = (): User | null => {
   return auth.currentUser;
+};
+
+export const signInWithGooglePopup = async (): Promise<User | null> => {
+  const provider = new GoogleAuthProvider();
+  provider.setCustomParameters({ prompt: 'select_account' });
+  try {
+    const result = await signInWithPopup(auth, provider);
+    return result.user;
+  } catch (err: any) {
+    if (
+      err?.code === 'auth/popup-blocked' ||
+      err?.code === 'auth/operation-not-supported-in-this-environment'
+    ) {
+      await signInWithRedirect(auth, provider);
+      return null;
+    }
+    throw err;
+  }
+};
+
+export const checkGoogleRedirectResult = async (): Promise<User | null> => {
+  try {
+    const result = await getRedirectResult(auth);
+    return result?.user || null;
+  } catch (err) {
+    console.warn('Google redirect result check warning:', err);
+    return null;
+  }
+};
+
+export const signInWithGoogleIdToken = async (idToken: string): Promise<User> => {
+  const credential = GoogleAuthProvider.credential(idToken);
+  const result = await signInWithCredential(auth, credential);
+  return result.user;
 };
 
 // Phone Authentication Helper Functions

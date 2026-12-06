@@ -9,7 +9,8 @@ import { exportDispatchesToExcel, exportPaddyDOsToExcel } from '../services/exce
 import * as XLSX from 'xlsx';
 
 const Dispatch = () => {
-    const { dispatches, addDispatch, updateDispatch, deleteDispatch, paddyDOs, addPaddyDO, updatePaddyDO, deletePaddyDO, paddySeasons, getActiveSeason, settings } = useApp();
+    const { dispatches, addDispatch, updateDispatch, deleteDispatch, paddyDOs, addPaddyDO, updatePaddyDO, deletePaddyDO, paddySeasons, getActiveSeason, settings, currentAccess } = useApp();
+    const isAdminUser = currentAccess?.isAdmin !== false;
     const { showConfirm } = useDialog();
 
     // Tab state
@@ -795,8 +796,12 @@ const Dispatch = () => {
                                             </div>
                                             <div className="flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
                                                 <button onClick={() => handleShare(d)} className="p-2 text-slate-400 hover:text-green-500 transition" title="Share via WhatsApp"><Send size={18} /></button>
-                                                <button onClick={() => handleEdit(d)} className="p-2 text-slate-400 hover:text-amber-500 transition"><Edit size={18} /></button>
-                                                <button onClick={() => initiateDelete(d.id)} className="p-2 text-slate-400 hover:text-red-500 transition"><Trash2 size={18} /></button>
+                                                {isAdminUser && (
+                                                    <>
+                                                        <button onClick={() => handleEdit(d)} className="p-2 text-slate-400 hover:text-amber-500 transition"><Edit size={18} /></button>
+                                                        <button onClick={() => initiateDelete(d.id)} className="p-2 text-slate-400 hover:text-red-500 transition"><Trash2 size={18} /></button>
+                                                    </>
+                                                )}
                                             </div>
                                         </div>
                                     </div>
@@ -951,10 +956,14 @@ const Dispatch = () => {
                                                         </div>
                                                     </td>
                                                     <td className="p-4 text-right">
-                                                        <div className="flex gap-1 justify-end opacity-80 hover:opacity-100">
-                                                            <button onClick={() => handleDoEdit(d)} className="p-1.5 text-slate-400 hover:text-amber-500 transition"><Edit size={16} /></button>
-                                                            <button onClick={() => initiateDoDelete(d.id)} className="p-1.5 text-slate-400 hover:text-red-500 transition"><Trash2 size={16} /></button>
-                                                        </div>
+                                                        {isAdminUser ? (
+                                                            <div className="flex gap-1 justify-end opacity-80 hover:opacity-100">
+                                                                <button onClick={() => handleDoEdit(d)} className="p-1.5 text-slate-400 hover:text-amber-500 transition"><Edit size={16} /></button>
+                                                                <button onClick={() => initiateDoDelete(d.id)} className="p-1.5 text-slate-400 hover:text-red-500 transition"><Trash2 size={16} /></button>
+                                                            </div>
+                                                        ) : (
+                                                            <span className="text-[10px] text-slate-400">नोंद</span>
+                                                        )}
                                                     </td>
                                                 </tr>
                                             );

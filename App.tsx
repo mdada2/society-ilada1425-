@@ -23,11 +23,13 @@ import InventoryEntry from './pages/InventoryEntry';
 import BankAudit from './pages/BankAudit';
 import Tools from './pages/Tools';
 import NclManager from './pages/NclManager';
+import MyAccount from './pages/MyAccount';
 import AIChatWidget from './components/AIChatWidget';
 import GlobalSearchModal from './components/GlobalSearchModal';
-import { ShieldCheck, Menu, KeyRound, RotateCcw, Smartphone, Mail, ArrowLeft, ArrowUp, Search } from 'lucide-react';
+import { ShieldCheck, Menu, ArrowUp, Search, LogOut, Ban, Loader2, Unlock } from 'lucide-react';
 import { StatusBar, Style } from '@capacitor/status-bar';
 import { App as CapacitorApp } from '@capacitor/app';
+import { canAccessRoute, getDefaultRouteForAccess, PRIMARY_ADMIN_EMAIL } from './utils/accessControl';
 
 // Initialize Status Bar for Android
 if (typeof window !== 'undefined' && (window as any).Capacitor) {
@@ -36,505 +38,168 @@ if (typeof window !== 'undefined' && (window as any).Capacitor) {
   StatusBar.setOverlaysWebView({ overlay: false }).catch(() => { });
 }
 
+const GoogleLogoIcon = () => (
+  <svg className="w-5 h-5 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+    <path
+      fill="#4285F4"
+      d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"
+    />
+    <path
+      fill="#34A853"
+      d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z"
+    />
+    <path
+      fill="#FBBC05"
+      d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z"
+    />
+    <path
+      fill="#EA4335"
+      d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z"
+    />
+  </svg>
+);
+
 const LoginScreen = () => {
-  const { login, resetPassword, loginWithPhone, verifyPhoneOTP, setupPhoneAuth, clearPhoneAuth } = useApp();
-  const [loginMethod, setLoginMethod] = useState<'email' | 'phone'>('email');
-  const [showReset, setShowReset] = useState(false);
-  const navigate = useNavigate();
+  const {
+    loginWithGoogle,
+    logout,
+    accessDeniedInfo,
+    isLocalHost,
+    devPreviewRole,
+    setDevPreviewRole,
+  } = useApp();
+  const [error, setError] = useState('');
+  const [loading, setLoading] = useState(false);
+
+  const handleGoogleLogin = async () => {
+    setError('');
+    setLoading(true);
+    try {
+      await loginWithGoogle();
+    } catch (err: any) {
+      const code = err?.code || '';
+      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+        setError('Google साइन-इन रद्द केले. कृपया पुन्हा प्रयत्न करा.');
+      } else if (code === 'auth/operation-not-allowed') {
+        setError('Firebase Console मध्ये Google Sign-In सुरू (Enable) केलेले नाही.');
+      } else if (code === 'auth/unauthorized-domain') {
+        setError('हा डोमेन Firebase Authorized Domains मध्ये जोडलेला नाही.');
+      } else if (code === 'auth/network-request-failed') {
+        setError('इंटरनेट कनेक्शन तपासा आणि पुन्हा प्रयत्न करा.');
+      } else {
+        setError(err?.message || 'Google Sign-In अयशस्वी. कृपया पुन्हा प्रयत्न करा.');
+      }
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  if (accessDeniedInfo) {
+    return (
+      <div className="min-h-screen flex flex-col items-center justify-center bg-slate-900 text-white p-4">
+        <div className="bg-slate-800 p-7 md:p-8 rounded-2xl shadow-2xl w-full max-w-md border border-red-500/40 text-center space-y-5">
+          <div className="w-16 h-16 mx-auto rounded-full bg-red-500/20 border border-red-500/40 flex items-center justify-center text-red-400">
+            <Ban size={34} />
+          </div>
+          <div>
+            <h1 className="text-xl font-extrabold text-white">प्रवेश नाकारला (Access Denied)</h1>
+            <p className="text-xs text-slate-300 mt-2 leading-relaxed">
+              {accessDeniedInfo.reason === 'inactive'
+                ? 'तुमचा Google अकाउंट तात्पुरता निष्क्रिय (Inactive) केला आहे.'
+                : 'हा Google ईमेल या App च्या अधिकृत वापरकर्ता यादीत नाही.'}
+            </p>
+          </div>
+          <div className="p-3 rounded-xl bg-slate-900 border border-slate-700 text-xs">
+            <span className="text-slate-400">साइन-इन केलेला ईमेल:</span>
+            <div className="font-mono font-bold text-amber-400 mt-0.5 break-all">
+              {accessDeniedInfo.email}
+            </div>
+          </div>
+          <p className="text-[11px] text-slate-400 leading-relaxed">
+            प्रवेशासाठी Admin (<span className="text-blue-300 font-mono">{PRIMARY_ADMIN_EMAIL}</span>) यांच्याशी संपर्क साधा.
+          </p>
+          <div className="space-y-2.5 pt-1">
+            <button
+              type="button"
+              onClick={handleGoogleLogin}
+              disabled={loading}
+              className="w-full py-3 px-4 rounded-xl bg-white text-slate-900 hover:bg-slate-100 font-bold text-sm flex items-center justify-center gap-3 shadow transition disabled:opacity-50"
+            >
+              <GoogleLogoIcon />
+              <span>{loading ? 'साइन-इन होत आहे...' : 'दुसऱ्या Google अकाउंटने Sign-In करा'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => logout()}
+              className="w-full py-2.5 px-4 rounded-xl bg-slate-700 hover:bg-slate-600 text-slate-200 font-semibold text-xs flex items-center justify-center gap-2 transition"
+            >
+              <LogOut size={15} />
+              Sign Out करा
+            </button>
+          </div>
+          {error && <p className="text-red-400 text-xs">{error}</p>}
+        </div>
+      </div>
+    );
+  }
 
   return (
-    <div className="h-screen flex flex-col items-center justify-center bg-slate-900 text-white p-4">
-      <div className="bg-slate-800 p-8 rounded-2xl shadow-2xl w-full max-w-md border border-slate-700">
-        <div className="flex justify-center mb-6">
-          <div className="bg-blue-600 p-4 rounded-full">
-            <ShieldCheck size={48} className="text-white" />
+    <div className="min-h-screen flex flex-col items-center justify-center bg-slate-900 text-white p-4">
+      <div className="bg-slate-800 p-7 md:p-8 rounded-2xl shadow-2xl w-full max-w-md border border-slate-700 space-y-6">
+        <div className="text-center space-y-2">
+          <div className="flex justify-center mb-3">
+            <div className="bg-blue-600 p-4 rounded-2xl shadow-lg shadow-blue-600/30">
+              <ShieldCheck size={44} className="text-white" />
+            </div>
           </div>
+          <h1 className="text-2xl font-extrabold">Society Ilada Manager</h1>
+          <p className="text-xs text-slate-300">
+            आदिवासी विविध कार्यकारी सहकारी संस्था मर्या. ईळदा र.नं. १४२५
+          </p>
+          <p className="text-xs text-slate-400 pt-1">
+            सुरक्षित प्रवेशासाठी फक्त अधिकृत Google अकाउंटने Sign-In करा
+          </p>
         </div>
-        <h1 className="text-2xl font-bold text-center mb-2">Society Ilada Manager</h1>
-        <p className="text-slate-400 text-center mb-8">Secure Login Required</p>
 
-        {!showReset ? (
-          <>
-            {/* Login Method Tabs */}
-            <div className="flex gap-2 mb-6 bg-slate-900 p-1 rounded-lg">
-              <button
-                type="button"
-                onClick={() => setLoginMethod('email')}
-                className={`flex-1 flex items-center justify-center gap-2 py-2 px-4 rounded-md transition ${loginMethod === 'email'
-                  ? 'bg-blue-600 text-white'
-                  : 'text-slate-400 hover:text-white'
-                  }`}
-              >
-                <Mail size={18} />
-                <span>Email</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setLoginMethod('phone')}
-                className={`flex-1 flex items-center justify-center gap-2 py-2 px-4 rounded-md transition ${loginMethod === 'phone'
-                  ? 'bg-blue-600 text-white'
-                  : 'text-slate-400 hover:text-white'
-                  }`}
-              >
-                <Smartphone size={18} />
-                <span>Phone</span>
-              </button>
-            </div>
+        <button
+          type="button"
+          onClick={handleGoogleLogin}
+          disabled={loading}
+          className="w-full py-3.5 px-4 rounded-xl bg-white hover:bg-slate-100 text-slate-900 font-bold text-sm flex items-center justify-center gap-3 shadow-lg transition active:scale-[0.99] disabled:opacity-50"
+        >
+          {loading ? <Loader2 size={20} className="animate-spin text-blue-600" /> : <GoogleLogoIcon />}
+          <span>{loading ? 'Google तपासणी सुरू आहे...' : 'Google द्वारे Sign-In करा'}</span>
+        </button>
 
-            {/* Email Login Form */}
-            {loginMethod === 'email' && <EmailLoginForm />}
+        {error && (
+          <div className="p-3 rounded-xl bg-red-500/15 border border-red-500/40 text-red-300 text-xs text-center">
+            {error}
+          </div>
+        )}
 
-            {/* Phone Login Form */}
-            {loginMethod === 'phone' && <PhoneLoginForm />}
+        <div className="p-3.5 rounded-xl bg-slate-900/80 border border-slate-700/80 text-[11px] text-slate-400 space-y-1.5">
+          <div className="font-semibold text-slate-300">प्रवेश स्तर (Authorized Access):</div>
+          <div>• <b>Admin:</b> <span className="font-mono text-blue-300">{PRIMARY_ADMIN_EMAIL}</span></div>
+          <div>• <b>साधा User:</b> Admin ने मान्यता दिलेले <b>Limited Entry</b> किंवा <b>Self Member View</b> Google ईमेल्स</div>
+        </div>
 
-            <div className="flex justify-between items-center mt-4">
-              {loginMethod === 'email' && (
-                <button
-                  type="button"
-                  onClick={() => setShowReset(true)}
-                  className="text-sm text-slate-400 hover:text-white underline"
-                >
-                  Forgot Password?
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => navigate('/signup')}
-                className="text-sm text-blue-400 hover:text-blue-300 underline font-medium ml-auto"
-              >
-                Sign Up
-              </button>
-            </div>
-          </>
-        ) : (
-          <PasswordResetForm onCancel={() => setShowReset(false)} />
+        {isLocalHost && devPreviewRole === 'logged_out' && (
+          <button
+            type="button"
+            onClick={() => setDevPreviewRole(null)}
+            className="w-full py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs flex items-center justify-center gap-2 transition"
+          >
+            <Unlock size={15} />
+            Localhost पूर्ण App उघडा (Bypass Login)
+          </button>
         )}
       </div>
     </div>
   );
 };
 
-// Email Login Form Component
-const EmailLoginForm = () => {
-  const { login } = useApp();
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
-  const [error, setError] = useState('');
-  const [loading, setLoading] = useState(false);
-
-  const handleLogin = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setError('');
-    setLoading(true);
-    try {
-      await login(email, password);
-    } catch (err: any) {
-      setError(err.message || 'Login failed. Please check your credentials.');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  return (
-    <form onSubmit={handleLogin} className="space-y-4">
-      <div>
-        <label className="block text-sm font-medium mb-2 text-slate-300">Email</label>
-        <input
-          type="email"
-          value={email}
-          onChange={(e) => setEmail(e.target.value)}
-          className="w-full p-3 bg-slate-900 border border-slate-600 rounded-lg focus:ring-2 focus:ring-blue-500 outline-none text-white placeholder-slate-600"
-          placeholder="your@email.com"
-          required
-          autoFocus
-        />
-      </div>
-      <div>
-        <label className="block text-sm font-medium mb-2 text-slate-300">Password</label>
-        <input
-          type="password"
-          value={password}
-          onChange={(e) => setPassword(e.target.value)}
-          className="w-full p-3 bg-slate-900 border border-slate-600 rounded-lg focus:ring-2 focus:ring-blue-500 outline-none text-white placeholder-slate-600"
-          placeholder="••••••••"
-          required
-        />
-      </div>
-      {error && <p className="text-red-500 text-center text-sm">{error}</p>}
-      <button
-        type="submit"
-        disabled={loading}
-        className="w-full bg-blue-600 py-3 rounded-lg font-bold hover:bg-blue-700 transition text-white disabled:opacity-50 disabled:cursor-not-allowed"
-      >
-        {loading ? 'Logging in...' : 'Login'}
-      </button>
-    </form>
-  );
-};
-
-// Phone Login Form Component
-const PhoneLoginForm = () => {
-  const { loginWithPhone, verifyPhoneOTP, setupPhoneAuth, clearPhoneAuth } = useApp();
-  const [phoneNumber, setPhoneNumber] = useState('');
-  const [otp, setOtp] = useState('');
-  const [error, setError] = useState('');
-  const [loading, setLoading] = useState(false);
-  const [otpSent, setOtpSent] = useState(false);
-  const [confirmationResult, setConfirmationResult] = useState<any>(null);
-  const [resendTimer, setResendTimer] = useState(0);
-
-  useEffect(() => {
-    // Cleanup on unmount
-    return () => {
-      clearPhoneAuth();
-    };
-  }, [clearPhoneAuth]);
-
-  useEffect(() => {
-    if (resendTimer > 0) {
-      const timer = setTimeout(() => setResendTimer(resendTimer - 1), 1000);
-      return () => clearTimeout(timer);
-    }
-  }, [resendTimer]);
-
-  const handleSendOTP = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setError('');
-    setLoading(true);
-
-    try {
-      // Validate phone number
-      const { isValidIndianPhoneNumber, toE164Format } = await import('./utils/phoneValidation');
-
-      if (!isValidIndianPhoneNumber(phoneNumber)) {
-        setError('Invalid phone number. Enter 10-digit Indian mobile number.');
-        setLoading(false);
-        return;
-      }
-
-      const formattedPhone = toE164Format(phoneNumber);
-      if (!formattedPhone) {
-        setError('Failed to format phone number.');
-        setLoading(false);
-        return;
-      }
-
-      // Setup reCAPTCHA
-      const appVerifier = setupPhoneAuth('recaptcha-container');
-
-      // Send OTP
-      const result = await loginWithPhone(formattedPhone, appVerifier);
-      setConfirmationResult(result);
-      setOtpSent(true);
-      setResendTimer(30);
-    } catch (err: any) {
-      console.error('OTP send error:', err);
-      if (err.code === 'auth/invalid-phone-number') {
-        setError('Invalid phone number format.');
-      } else if (err.code === 'auth/too-many-requests') {
-        setError('Too many requests. Please try again later.');
-      } else {
-        setError(err.message || 'Failed to send OTP. Please try again.');
-      }
-      clearPhoneAuth();
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleVerifyOTP = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setError('');
-    setLoading(true);
-
-    try {
-      await verifyPhoneOTP(confirmationResult, otp);
-      // Navigation handled by auth state change
-    } catch (err: any) {
-      console.error('OTP verification error:', err);
-      if (err.code === 'auth/invalid-verification-code') {
-        setError('Invalid OTP. Please check and try again.');
-      } else if (err.code === 'auth/code-expired') {
-        setError('OTP expired. Please request a new one.');
-      } else {
-        setError(err.message || 'OTP verification failed.');
-      }
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleResendOTP = () => {
-    setOtpSent(false);
-    setOtp('');
-    setConfirmationResult(null);
-    clearPhoneAuth();
-  };
-
-  if (!otpSent) {
-    return (
-      <form onSubmit={handleSendOTP} className="space-y-4">
-        <div>
-          <label className="block text-sm font-medium mb-2 text-slate-300">Phone Number</label>
-          <div className="flex gap-2">
-            <div className="bg-slate-900 border border-slate-600 rounded-lg px-3 py-3 text-slate-400 font-medium">
-              +91
-            </div>
-            <input
-              type="tel"
-              value={phoneNumber}
-              onChange={(e) => setPhoneNumber(e.target.value.replace(/\D/g, '').slice(0, 10))}
-              className="flex-1 p-3 bg-slate-900 border border-slate-600 rounded-lg focus:ring-2 focus:ring-blue-500 outline-none text-white placeholder-slate-600"
-              placeholder="9876543210"
-              required
-              maxLength={10}
-              autoFocus
-            />
-          </div>
-          <p className="text-xs text-slate-500 mt-1">Enter 10-digit mobile number</p>
-        </div>
-
-        {/* reCAPTCHA Container */}
-        <div id="recaptcha-container" className="flex justify-center"></div>
-
-        {error && <p className="text-red-500 text-center text-sm">{error}</p>}
-        <button
-          type="submit"
-          disabled={loading || phoneNumber.length !== 10}
-          className="w-full bg-blue-600 py-3 rounded-lg font-bold hover:bg-blue-700 transition text-white disabled:opacity-50 disabled:cursor-not-allowed"
-        >
-          {loading ? 'Sending OTP...' : 'Send OTP'}
-        </button>
-      </form>
-    );
-  }
-
-  return (
-    <form onSubmit={handleVerifyOTP} className="space-y-4">
-      <div className="text-center mb-4">
-        <p className="text-sm text-slate-400">OTP sent to</p>
-        <p className="text-lg font-bold text-blue-400">+91 {phoneNumber}</p>
-      </div>
-      <div>
-        <label className="block text-sm font-medium mb-2 text-slate-300">Enter OTP</label>
-        <input
-          type="text"
-          value={otp}
-          onChange={(e) => setOtp(e.target.value.replace(/\D/g, '').slice(0, 6))}
-          className="w-full p-3 bg-slate-900 border border-slate-600 rounded-lg text-center text-2xl tracking-widest focus:ring-2 focus:ring-blue-500 outline-none text-white placeholder-slate-600"
-          placeholder="••••••"
-          required
-          maxLength={6}
-          autoFocus
-        />
-        <p className="text-xs text-slate-500 mt-1 text-center">6-digit code</p>
-      </div>
-      {error && <p className="text-red-500 text-center text-sm">{error}</p>}
-      <button
-        type="submit"
-        disabled={loading || otp.length !== 6}
-        className="w-full bg-blue-600 py-3 rounded-lg font-bold hover:bg-blue-700 transition text-white disabled:opacity-50 disabled:cursor-not-allowed"
-      >
-        {loading ? 'Verifying...' : 'Verify OTP'}
-      </button>
-      <div className="flex justify-between items-center">
-        <button
-          type="button"
-          onClick={handleResendOTP}
-          disabled={resendTimer > 0}
-          className="text-sm text-slate-400 hover:text-white disabled:opacity-50 disabled:cursor-not-allowed"
-        >
-          {resendTimer > 0 ? `Resend in ${resendTimer}s` : 'Resend OTP'}
-        </button>
-        <button
-          type="button"
-          onClick={() => { setOtpSent(false); setOtp(''); clearPhoneAuth(); }}
-          className="text-sm text-blue-400 hover:text-blue-300"
-        >
-          <ArrowLeft size={16} className="inline" /> Change Number
-        </button>
-      </div>
-    </form>
-  );
-};
-
-// Password Reset Form Component
-const PasswordResetForm = ({ onCancel }: { onCancel: () => void }) => {
-  const { resetPassword } = useApp();
-  const [resetEmail, setResetEmail] = useState('');
-  const [error, setError] = useState('');
-  const [loading, setLoading] = useState(false);
-
-  const handleResetPassword = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setError('');
-    setLoading(true);
-    try {
-      await resetPassword(resetEmail);
-      alert('Password reset email sent! Check your inbox.');
-      onCancel();
-      setResetEmail('');
-    } catch (err: any) {
-      setError(err.message || 'Failed to send reset email.');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  return (
-    <form onSubmit={handleResetPassword} className="space-y-4 animate-fade-in">
-      <div className="text-center mb-4">
-        <div className="inline-block p-2 bg-amber-900/30 text-amber-500 rounded-full mb-2">
-          <KeyRound size={24} />
-        </div>
-        <h3 className="text-lg font-bold text-amber-500">Reset Password</h3>
-        <p className="text-xs text-slate-400">Enter your email to receive reset link</p>
-      </div>
-      <div>
-        <label className="block text-sm font-medium mb-2 text-slate-300">Email</label>
-        <input
-          type="email"
-          value={resetEmail}
-          onChange={(e) => setResetEmail(e.target.value)}
-          className="w-full p-3 bg-slate-900 border border-slate-600 rounded-lg focus:ring-2 focus:ring-amber-500 outline-none text-white"
-          placeholder="your@email.com"
-          required
-        />
-      </div>
-      {error && <p className="text-red-500 text-center text-sm">{error}</p>}
-      <button
-        type="submit"
-        disabled={loading}
-        className="w-full bg-amber-600 py-3 rounded-lg font-bold hover:bg-amber-700 transition text-white flex justify-center items-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
-      >
-        <RotateCcw size={18} /> {loading ? 'Sending...' : 'Send Reset Link'}
-      </button>
-      <button
-        type="button"
-        onClick={() => { onCancel(); setError(''); }}
-        className="w-full text-sm text-slate-400 hover:text-white mt-2"
-      >
-        Cancel
-      </button>
-    </form>
-  );
-};
-
-const SignupScreen = () => {
-  const { signup } = useApp();
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
-  const [confirmPassword, setConfirmPassword] = useState('');
-  const [error, setError] = useState('');
-  const [loading, setLoading] = useState(false);
-  const navigate = useNavigate();
-
-  const handleSignup = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setError('');
-
-    if (password !== confirmPassword) {
-      setError('Passwords do not match!');
-      return;
-    }
-
-    if (password.length < 6) {
-      setError('Password must be at least 6 characters long.');
-      return;
-    }
-
-    setLoading(true);
-    try {
-      await signup(email, password);
-      // Navigation handled by auth state change
-    } catch (err: any) {
-      if (err.code === 'auth/email-already-in-use') {
-        setError('This email is already registered. Please login.');
-      } else if (err.code === 'auth/invalid-email') {
-        setError('Invalid email address.');
-      } else if (err.code === 'auth/weak-password') {
-        setError('Password is too weak. Use at least 6 characters.');
-      } else {
-        setError(err.message || 'Signup failed. Please try again.');
-      }
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  return (
-    <div className="h-screen flex flex-col items-center justify-center bg-slate-900 text-white p-4">
-      <div className="bg-slate-800 p-8 rounded-2xl shadow-2xl w-full max-w-md border border-slate-700">
-        <div className="flex justify-center mb-6">
-          <div className="bg-green-600 p-4 rounded-full">
-            <ShieldCheck size={48} className="text-white" />
-          </div>
-        </div>
-        <h1 className="text-2xl font-bold text-center mb-2">Create Account</h1>
-        <p className="text-slate-400 text-center mb-8">Join Society Ilada Manager</p>
-
-        <form onSubmit={handleSignup} className="space-y-4">
-          <div>
-            <label className="block text-sm font-medium mb-2 text-slate-300">Email</label>
-            <input
-              type="email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              className="w-full p-3 bg-slate-900 border border-slate-600 rounded-lg focus:ring-2 focus:ring-green-500 outline-none text-white placeholder-slate-600"
-              placeholder="your@email.com"
-              required
-              autoFocus
-            />
-          </div>
-          <div>
-            <label className="block text-sm font-medium mb-2 text-slate-300">Password</label>
-            <input
-              type="password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              className="w-full p-3 bg-slate-900 border border-slate-600 rounded-lg focus:ring-2 focus:ring-green-500 outline-none text-white placeholder-slate-600"
-              placeholder="••••••••"
-              required
-              minLength={6}
-            />
-            <p className="text-xs text-slate-500 mt-1">Minimum 6 characters</p>
-          </div>
-          <div>
-            <label className="block text-sm font-medium mb-2 text-slate-300">Confirm Password</label>
-            <input
-              type="password"
-              value={confirmPassword}
-              onChange={(e) => setConfirmPassword(e.target.value)}
-              className="w-full p-3 bg-slate-900 border border-slate-600 rounded-lg focus:ring-2 focus:ring-green-500 outline-none text-white placeholder-slate-600"
-              placeholder="••••••••"
-              required
-            />
-          </div>
-          {error && <p className="text-red-500 text-center text-sm">{error}</p>}
-          <button
-            type="submit"
-            disabled={loading}
-            className="w-full bg-green-600 py-3 rounded-lg font-bold hover:bg-green-700 transition text-white disabled:opacity-50 disabled:cursor-not-allowed"
-          >
-            {loading ? 'Creating Account...' : 'Sign Up'}
-          </button>
-          <div className="text-center mt-4">
-            <button
-              type="button"
-              onClick={() => navigate('/login')}
-              className="text-sm text-slate-400 hover:text-white"
-            >
-              Already have an account? <span className="text-blue-400 hover:text-blue-300 underline">Login</span>
-            </button>
-          </div>
-        </form>
-      </div>
-    </div>
-  );
-};
-
 const MainLayout = () => {
-  const { isAuthenticated } = useApp();
+  const { isAuthenticated, authLoading, currentAccess } = useApp();
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
   const [isGlobalSearchOpen, setIsGlobalSearchOpen] = useState(false);
   const isGlobalSearchOpenRef = React.useRef(isGlobalSearchOpen);
@@ -545,9 +210,9 @@ const MainLayout = () => {
     isGlobalSearchOpenRef.current = isGlobalSearchOpen;
   }, [isGlobalSearchOpen]);
 
-  // Global Keyboard Shortcut (Ctrl+K / Cmd+K or '/') for Quick Search
+  // Global Keyboard Shortcut (Ctrl+K / Cmd+K or '/') for Quick Search (Admin only)
   useEffect(() => {
-    if (!isAuthenticated) return;
+    if (!isAuthenticated || !currentAccess?.isAdmin) return;
     const handleGlobalKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
@@ -565,7 +230,7 @@ const MainLayout = () => {
     };
     window.addEventListener('keydown', handleGlobalKeyDown);
     return () => window.removeEventListener('keydown', handleGlobalKeyDown);
-  }, [isAuthenticated]);
+  }, [isAuthenticated, currentAccess?.isAdmin]);
 
   // Handle Android hardware back button for step-by-step navigation
   useEffect(() => {
@@ -599,10 +264,19 @@ const MainLayout = () => {
 
   // Redirect to login if not authenticated
   useEffect(() => {
-    if (!isAuthenticated && location.pathname !== '/login' && location.pathname !== '/signup') {
-      navigate('/login');
+    if (authLoading) return;
+    if (!isAuthenticated && location.pathname !== '/login') {
+      navigate('/login', { replace: true });
     }
-  }, [isAuthenticated, location.pathname, navigate]);
+  }, [authLoading, isAuthenticated, location.pathname, navigate]);
+
+  // Redirect role-restricted routes cleanly
+  useEffect(() => {
+    if (!isAuthenticated || !currentAccess) return;
+    if (!canAccessRoute(currentAccess, location.pathname)) {
+      navigate(getDefaultRouteForAccess(currentAccess), { replace: true });
+    }
+  }, [isAuthenticated, currentAccess, location.pathname, navigate]);
 
   const [showScrollTop, setShowScrollTop] = useState(false);
 
@@ -614,16 +288,28 @@ const MainLayout = () => {
     return () => window.removeEventListener('scroll', handleScroll);
   }, []);
 
-  // Show login/signup screens for unauthenticated users
-  if (!isAuthenticated) {
+  if (authLoading) {
+    return (
+      <div className="min-h-screen flex flex-col items-center justify-center bg-slate-900 text-white gap-3">
+        <Loader2 className="w-10 h-10 animate-spin text-blue-500" />
+        <p className="text-xs text-slate-400">प्रवेश तपासणी सुरू आहे...</p>
+      </div>
+    );
+  }
+
+  // Show Google Sign-In screen for unauthenticated / unauthorized users
+  if (!isAuthenticated || !currentAccess) {
     return (
       <Routes>
         <Route path="/login" element={<LoginScreen />} />
-        <Route path="/signup" element={<SignupScreen />} />
-        <Route path="*" element={<Navigate to="/login" />} />
+        <Route path="*" element={<Navigate to="/login" replace />} />
       </Routes>
     );
   }
+
+  const defaultRoute = getDefaultRouteForAccess(currentAccess);
+  const guardElement = (path: string, element: React.ReactElement) =>
+    canAccessRoute(currentAccess, path) ? element : <Navigate to={defaultRoute} replace />;
 
   // Protected routes for authenticated users
   return (
@@ -633,45 +319,50 @@ const MainLayout = () => {
         <div className="md:hidden flex items-center justify-between bg-slate-900 text-white fixed top-0 left-0 right-0 z-50 shadow-md no-print h-16 px-4 w-full" style={{ paddingTop: 'env(safe-area-inset-top, 0px)' }}>
           <div className="font-bold text-base text-blue-400">Society Ilada</div>
           <div className="flex items-center gap-2">
-            <button
-              onClick={() => setIsGlobalSearchOpen(true)}
-              className="flex items-center gap-1.5 px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-full border border-slate-700 text-xs font-semibold transition active:scale-95"
-              title="झटपट शोधा (Quick Search)"
-            >
-              <Search size={14} className="text-blue-400" />
-              <span>शोधा</span>
-            </button>
+            {currentAccess.isAdmin && (
+              <button
+                onClick={() => setIsGlobalSearchOpen(true)}
+                className="flex items-center gap-1.5 px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-full border border-slate-700 text-xs font-semibold transition active:scale-95"
+                title="झटपट शोधा (Quick Search)"
+              >
+                <Search size={14} className="text-blue-400" />
+                <span>शोधा</span>
+              </button>
+            )}
             <button onClick={() => setIsSidebarOpen(true)} className="p-1.5 text-slate-300 hover:text-white hover:bg-slate-800 rounded-full transition"><Menu size={20} /></button>
           </div>
         </div>
         <Routes>
-          <Route path="/" element={<Dashboard />} />
-          <Route path="/members" element={<Members />} />
-          <Route path="/members/:id" element={<MemberDetails />} />
-          <Route path="/transactions" element={<Transactions />} />
-          <Route path="/expenses" element={<Expenses />} />
-          <Route path="/bank-audit" element={<BankAudit />} />
-          <Route path="/meetings" element={<Meetings />} />
-          <Route path="/paddy-purchase" element={<PaddyPurchase />} />
-          <Route path="/paddy-farmers" element={<PaddyFarmers />} />
-          <Route path="/paddy-billing" element={<PaddyBilling />} />
-          <Route path="/paddy-farmer/:season/:farmerKey" element={<PaddyFarmerProfile />} />
-          <Route path="/custom-registers" element={<CustomRegisters />} />
-          <Route path="/dispatch" element={<Dispatch />} />
-          <Route path="/inventory-entry" element={<InventoryEntry />} />
-          <Route path="/reports" element={<Reports />} />
-          <Route path="/reports/:categoryId" element={<Reports />} />
-          <Route path="/reports/:categoryId/:subTab" element={<Reports />} />
-          <Route path="/reports/:categoryId/*" element={<Reports />} />
-          <Route path="/loan-calculator" element={<LoanCalculatorPage />} />
-          <Route path="/ncl" element={<NclManager />} />
-          <Route path="/tools" element={<Tools />} />
-          <Route path="/settings" element={<Settings />} />
-          <Route path="*" element={<Navigate to="/" />} />
+          <Route path="/my-account" element={guardElement('/my-account', <MyAccount />)} />
+          <Route path="/" element={guardElement('/', <Dashboard />)} />
+          <Route path="/members" element={guardElement('/members', <Members />)} />
+          <Route path="/members/:id" element={guardElement('/members/detail', <MemberDetails />)} />
+          <Route path="/transactions" element={guardElement('/transactions', <Transactions />)} />
+          <Route path="/expenses" element={guardElement('/expenses', <Expenses />)} />
+          <Route path="/bank-audit" element={guardElement('/bank-audit', <BankAudit />)} />
+          <Route path="/meetings" element={guardElement('/meetings', <Meetings />)} />
+          <Route path="/paddy-purchase" element={guardElement('/paddy-purchase', <PaddyPurchase />)} />
+          <Route path="/paddy-farmers" element={guardElement('/paddy-farmers', <PaddyFarmers />)} />
+          <Route path="/paddy-billing" element={guardElement('/paddy-billing', <PaddyBilling />)} />
+          <Route path="/paddy-farmer/:season/:farmerKey" element={guardElement('/paddy-farmer/item/key', <PaddyFarmerProfile />)} />
+          <Route path="/custom-registers" element={guardElement('/custom-registers', <CustomRegisters />)} />
+          <Route path="/dispatch" element={guardElement('/dispatch', <Dispatch />)} />
+          <Route path="/inventory-entry" element={guardElement('/inventory-entry', <InventoryEntry />)} />
+          <Route path="/reports" element={guardElement('/reports', <Reports />)} />
+          <Route path="/reports/:categoryId" element={guardElement('/reports', <Reports />)} />
+          <Route path="/reports/:categoryId/:subTab" element={guardElement('/reports', <Reports />)} />
+          <Route path="/reports/:categoryId/*" element={guardElement('/reports', <Reports />)} />
+          <Route path="/loan-calculator" element={guardElement('/loan-calculator', <LoanCalculatorPage />)} />
+          <Route path="/ncl" element={guardElement('/ncl', <NclManager />)} />
+          <Route path="/tools" element={guardElement('/tools', <Tools />)} />
+          <Route path="/settings" element={guardElement('/settings', <Settings />)} />
+          <Route path="*" element={<Navigate to={defaultRoute} replace />} />
         </Routes>
       </div>
-      <AIChatWidget />
-      <GlobalSearchModal isOpen={isGlobalSearchOpen} onClose={() => setIsGlobalSearchOpen(false)} />
+      {currentAccess.isAdmin && <AIChatWidget />}
+      {currentAccess.isAdmin && (
+        <GlobalSearchModal isOpen={isGlobalSearchOpen} onClose={() => setIsGlobalSearchOpen(false)} />
+      )}
       {showScrollTop && (
         <button
           onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}

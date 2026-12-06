@@ -6,6 +6,7 @@ import { ThemeMode } from '../types';
 import { format } from 'date-fns';
 import { downloadBlob } from '../utils/downloadUtils';
 import { useGoogleDrive } from '../utils/googleDrive';
+import UserAccessManager from '../components/UserAccessManager';
 
 const Settings = () => {
     const { settings, localSettings, updateSettings, updateLocalSettings, restoreFromCloud, cloudPermissionError, getStorageMetrics, transactions, archivedTransactions, archivePastTransactions } = useApp();
@@ -332,6 +333,8 @@ const Settings = () => {
             )}
 
             <h2 className="text-2xl font-bold mb-2 text-slate-800 dark:text-white">Settings</h2>
+
+            <UserAccessManager />
 
             {cloudPermissionError && (
                 <div className="bg-red-50 dark:bg-red-900/30 p-3 rounded-xl border-2 border-red-500 shadow-lg mb-2">

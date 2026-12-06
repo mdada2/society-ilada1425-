@@ -101,8 +101,9 @@ const PaddyPurchase = () => {
         getActiveSeason, getPurchasesBySeason, getSuggestedSeason,
         paddyTokens, members,
         paddyCommissionConfigs, upsertPaddyCommissionConfig,
-        settings, updateSettings
+        settings, updateSettings, currentAccess
     } = useApp();
+    const isAdminUser = currentAccess?.isAdmin !== false;
     const { showToast } = useDialog();
 
     // Settings & Calculator UI State
@@ -2128,12 +2129,16 @@ const PaddyPurchase = () => {
                                             <button onClick={() => handleShare(record)} className="p-2 text-slate-500 hover:text-green-600 transition" title="Share Info">
                                                 <Share2 size={18} />
                                             </button>
-                                            <button onClick={() => handleEdit(record)} className="p-2 text-slate-500 hover:text-amber-600 transition" title="Edit Entry">
-                                                <Edit size={18} />
-                                            </button>
-                                            <button onClick={() => initiateDelete(record.id)} className="p-2 text-slate-500 hover:text-red-600 transition" title="Delete Entry">
-                                                <Trash2 size={18} />
-                                            </button>
+                                            {isAdminUser && (
+                                                <>
+                                                    <button onClick={() => handleEdit(record)} className="p-2 text-slate-500 hover:text-amber-600 transition" title="Edit Entry">
+                                                        <Edit size={18} />
+                                                    </button>
+                                                    <button onClick={() => initiateDelete(record.id)} className="p-2 text-slate-500 hover:text-red-600 transition" title="Delete Entry">
+                                                        <Trash2 size={18} />
+                                                    </button>
+                                                </>
+                                            )}
                                         </div>
                                     </div>
 

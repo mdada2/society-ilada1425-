@@ -6,7 +6,8 @@ import { PackagePlus, Save, Trash2, Edit, X, Archive, History, AlertCircle, Shie
 import { InventoryAdjustment } from '../types';
 
 const InventoryEntry = () => {
-    const { inventoryAdjustments, addInventoryAdjustment, updateInventoryAdjustment, deleteInventoryAdjustment, settings } = useApp();
+    const { inventoryAdjustments, addInventoryAdjustment, updateInventoryAdjustment, deleteInventoryAdjustment, settings, currentAccess } = useApp();
+    const isAdminUser = currentAccess?.isAdmin !== false;
 
     // Delete Security State
     const [showDeleteModal, setShowDeleteModal] = useState(false);
@@ -180,10 +181,12 @@ const InventoryEntry = () => {
                                         </div>
                                     </div>
                                 </div>
-                                <div className="flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
-                                    <button onClick={() => handleEdit(a)} className="p-1.5 text-slate-400 hover:text-amber-500 transition"><Edit size={16} /></button>
-                                    <button onClick={() => initiateDelete(a.id)} className="p-1.5 text-slate-400 hover:text-red-500 transition"><Trash2 size={16} /></button>
-                                </div>
+                                {isAdminUser && (
+                                    <div className="flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                                        <button onClick={() => handleEdit(a)} className="p-1.5 text-slate-400 hover:text-amber-500 transition"><Edit size={16} /></button>
+                                        <button onClick={() => initiateDelete(a.id)} className="p-1.5 text-slate-400 hover:text-red-500 transition"><Trash2 size={16} /></button>
+                                    </div>
+                                )}
                             </div>
                         ))}
                     </div>

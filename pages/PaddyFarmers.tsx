@@ -76,8 +76,10 @@ const PaddyFarmers: React.FC = () => {
     deletePaddyToken,
     importPaddyTokensAndProfiles,
     updateMember,
-    settings
+    settings,
+    currentAccess
   } = useApp();
+  const isAdminUser = currentAccess?.isAdmin !== false;
 
   const { showConfirm, showToast } = useDialog();
   const activeSeasonObj = getActiveSeason();
@@ -1134,12 +1136,14 @@ const PaddyFarmers: React.FC = () => {
             >
               <Download size={14} /> Template
             </button>
-            <button
-              onClick={() => { setImportSummary(null); setShowImportModal(true); }}
-              className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg font-bold flex items-center gap-1 shadow-sm"
-            >
-              <Upload size={14} /> महामंडळ यादी / टोकन Import
-            </button>
+            {isAdminUser && (
+              <button
+                onClick={() => { setImportSummary(null); setShowImportModal(true); }}
+                className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg font-bold flex items-center gap-1 shadow-sm"
+              >
+                <Upload size={14} /> महामंडळ यादी / टोकन Import
+              </button>
+            )}
             <button
               onClick={openNewTokenModal}
               className="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg font-bold flex items-center gap-1 shadow-sm"
@@ -1371,7 +1375,7 @@ const PaddyFarmers: React.FC = () => {
                         </td>
                         <td className="px-3 py-2.5 text-right whitespace-nowrap">
                           <div className="flex items-center justify-end gap-1.5">
-                            {t.paymentStatus !== 'Paid' && (
+                            {isAdminUser && t.paymentStatus !== 'Paid' && (
                               <button
                                 onClick={() => handleMarkTokenPaid(t)}
                                 className="px-2 py-1 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300 rounded text-[11px] font-bold"
@@ -1379,36 +1383,40 @@ const PaddyFarmers: React.FC = () => {
                                 जमा करा
                               </button>
                             )}
-                            <button
-                              onClick={() => openEditTokenModal(t)}
-                              className="p-1.5 text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-900/30 rounded"
-                            >
-                              <Edit size={15} />
-                            </button>
-                            <button
-                              onClick={async () => {
-                                const confirmed = await showConfirm({
-                                  title: 'Delete Token Entry',
-                                  titleMr: 'टोकन नोंद काढून टाका',
-                                  message: 'Remove this farmer token record permanently?',
-                                  messageMr: `टोकन क्र. ${t.tokenNumber} (${t.farmerName}) ही नोंद काढायची का?`,
-                                  icon: '🗑️',
-                                  confirmText: 'Delete',
-                                  confirmTextMr: 'होय, काढा',
-                                  cancelText: 'Cancel',
-                                  cancelTextMr: 'रद्द करा',
-                                  confirmColor: 'red',
-                                  requirePin: settings.securityPin || '1234',
-                                  pinLabelMr: 'टोकन नोंद काढण्यासाठी Security PIN टाका',
-                                });
-                                if (!confirmed) return;
-                                deletePaddyToken(t.id);
-                                showToast('टोकन नोंद काढून टाकली!', 'success', 'डिलीट पूर्ण');
-                              }}
-                              className="p-1.5 text-red-500 hover:bg-red-50 dark:hover:bg-red-900/30 rounded"
-                            >
-                              <Trash2 size={15} />
-                            </button>
+                            {isAdminUser && (
+                              <>
+                                <button
+                                  onClick={() => openEditTokenModal(t)}
+                                  className="p-1.5 text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-900/30 rounded"
+                                >
+                                  <Edit size={15} />
+                                </button>
+                                <button
+                                  onClick={async () => {
+                                    const confirmed = await showConfirm({
+                                      title: 'Delete Token Entry',
+                                      titleMr: 'टोकन नोंद काढून टाका',
+                                      message: 'Remove this farmer token record permanently?',
+                                      messageMr: `टोकन क्र. ${t.tokenNumber} (${t.farmerName}) ही नोंद काढायची का?`,
+                                      icon: '🗑️',
+                                      confirmText: 'Delete',
+                                      confirmTextMr: 'होय, काढा',
+                                      cancelText: 'Cancel',
+                                      cancelTextMr: 'रद्द करा',
+                                      confirmColor: 'red',
+                                      requirePin: settings.securityPin || '1234',
+                                      pinLabelMr: 'टोकन नोंद काढण्यासाठी Security PIN टाका',
+                                    });
+                                    if (!confirmed) return;
+                                    deletePaddyToken(t.id);
+                                    showToast('टोकन नोंद काढून टाकली!', 'success', 'डिलीट पूर्ण');
+                                  }}
+                                  className="p-1.5 text-red-500 hover:bg-red-50 dark:hover:bg-red-900/30 rounded"
+                                >
+                                  <Trash2 size={15} />
+                                </button>
+                              </>
+                            )}
                           </div>
                         </td>
                       </tr>
@@ -1523,31 +1531,35 @@ const PaddyFarmers: React.FC = () => {
                             >
                               <Plus size={12} /> टोकन
                             </button>
-                            <button
-                              type="button"
-                              onClick={() => openFarmerEditModal(f)}
-                              className="p-1.5 text-indigo-600 hover:bg-indigo-50 dark:text-indigo-400 dark:hover:bg-indigo-900/30 rounded"
-                              title="शेतकरी माहिती Edit / सभासद लिंक करा"
-                            >
-                              <Edit size={15} />
-                            </button>
-                            {f.tokenCount === 0 && f.profileId && (
-                              <button
-                                type="button"
-                                onClick={() => handleDeleteFarmerProfile({
-                                  profileId: f.profileId,
-                                  season: f.season,
-                                  paddyFarmerId: f.paddyFarmerId,
-                                  name: f.name,
-                                  village: f.village,
-                                  satbaraList: f.satbaraList,
-                                  tokenCount: f.tokenCount
-                                })}
-                                className="p-1.5 text-red-500 hover:bg-red-50 dark:hover:bg-red-900/30 rounded"
-                                title="ही ०-टोकन शेतकरी नोंद काढून टाका"
-                              >
-                                <Trash2 size={15} />
-                              </button>
+                            {isAdminUser && (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => openFarmerEditModal(f)}
+                                  className="p-1.5 text-indigo-600 hover:bg-indigo-50 dark:text-indigo-400 dark:hover:bg-indigo-900/30 rounded"
+                                  title="शेतकरी माहिती Edit / सभासद लिंक करा"
+                                >
+                                  <Edit size={15} />
+                                </button>
+                                {f.tokenCount === 0 && f.profileId && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDeleteFarmerProfile({
+                                      profileId: f.profileId,
+                                      season: f.season,
+                                      paddyFarmerId: f.paddyFarmerId,
+                                      name: f.name,
+                                      village: f.village,
+                                      satbaraList: f.satbaraList,
+                                      tokenCount: f.tokenCount
+                                    })}
+                                    className="p-1.5 text-red-500 hover:bg-red-50 dark:hover:bg-red-900/30 rounded"
+                                    title="ही ०-टोकन शेतकरी नोंद काढून टाका"
+                                  >
+                                    <Trash2 size={15} />
+                                  </button>
+                                )}
+                              </>
                             )}
                           </div>
                         </td>

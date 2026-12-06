@@ -16,7 +16,8 @@ import * as XLSX from 'xlsx';
 import XLSXStyle from 'xlsx-js-style';
 
 const Members = () => {
-  const { members, addMember, deleteMember, settings, importMembers, updateMembers, addTransaction, transactions, nclRecords, societyBanks, setSocietyBanks, paddyFarmerProfiles, paddyTokens } = useApp();
+  const { members, addMember, deleteMember, settings, importMembers, updateMembers, addTransaction, transactions, nclRecords, societyBanks, setSocietyBanks, paddyFarmerProfiles, paddyTokens, currentAccess } = useApp();
+  const isAdminUser = currentAccess?.isAdmin !== false;
   const paddyFarmerCount = useMemo(() => {
     const keys = new Set<string>();
     paddyFarmerProfiles.forEach(p => keys.add(`${p.season}__${(p.paddyFarmerId || p.name).trim().toLowerCase()}`));
@@ -2035,7 +2036,11 @@ const Members = () => {
                     <td className="p-4 text-slate-600 dark:text-slate-300 whitespace-nowrap"><span className="px-2 py-1 bg-slate-100 dark:bg-slate-700 rounded text-xs font-bold">{member.category}</span></td>
                     <td className="p-4 text-slate-600 dark:text-slate-300 whitespace-nowrap text-xs">{member.farmerType || 'Small Farmer'}</td>
                     <td className="p-4 text-right whitespace-nowrap">
-                      <button onClick={() => initiateDelete(member.id)} className="text-red-400 hover:text-red-600 p-2 transition"><Trash2 size={18} /></button>
+                      {isAdminUser ? (
+                        <button onClick={() => initiateDelete(member.id)} className="text-red-400 hover:text-red-600 p-2 transition"><Trash2 size={18} /></button>
+                      ) : (
+                        <span className="text-[10px] text-slate-400">नोंद</span>
+                      )}
                     </td>
                   </tr>
                 ))}

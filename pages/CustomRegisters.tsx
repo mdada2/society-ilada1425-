@@ -103,8 +103,10 @@ const CustomRegisters: React.FC = () => {
     addCustomRegisterRow,
     updateCustomRegisterRow,
     deleteCustomRegisterRow,
-    settings
+    settings,
+    currentAccess
   } = useApp();
+  const isAdminUser = currentAccess?.isAdmin !== false;
   const { showConfirm, showToast } = useDialog();
 
   const [selectedId, setSelectedId] = useState<string>(
@@ -538,14 +540,16 @@ const CustomRegisters: React.FC = () => {
                     >
                       <FileSpreadsheet size={14} /> Excel
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => handleDeleteTable(activeRegister)}
-                      className="p-1.5 rounded-lg bg-red-50 hover:bg-red-100 text-red-600 dark:bg-red-900/30 dark:text-red-300"
-                      title="हे टेबल काढा"
-                    >
-                      <Trash2 size={15} />
-                    </button>
+                    {isAdminUser && (
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteTable(activeRegister)}
+                        className="p-1.5 rounded-lg bg-red-50 hover:bg-red-100 text-red-600 dark:bg-red-900/30 dark:text-red-300"
+                        title="हे टेबल काढा"
+                      >
+                        <Trash2 size={15} />
+                      </button>
+                    )}
                   </div>
                 </div>
 
@@ -636,24 +640,28 @@ const CustomRegisters: React.FC = () => {
                           );
                         })}
                         <td className="px-3 py-2.5 text-right whitespace-nowrap">
-                          <div className="flex items-center justify-end gap-1">
-                            <button
-                              type="button"
-                              onClick={() => openEditRowModal(row)}
-                              className="p-1.5 text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-900/30 rounded"
-                              title="Edit"
-                            >
-                              <Edit size={14} />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleDeleteRow(row)}
-                              className="p-1.5 text-red-500 hover:bg-red-50 dark:hover:bg-red-900/30 rounded"
-                              title="Delete"
-                            >
-                              <Trash2 size={14} />
-                            </button>
-                          </div>
+                          {isAdminUser ? (
+                            <div className="flex items-center justify-end gap-1">
+                              <button
+                                type="button"
+                                onClick={() => openEditRowModal(row)}
+                                className="p-1.5 text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-900/30 rounded"
+                                title="Edit"
+                              >
+                                <Edit size={14} />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteRow(row)}
+                                className="p-1.5 text-red-500 hover:bg-red-50 dark:hover:bg-red-900/30 rounded"
+                                title="Delete"
+                              >
+                                <Trash2 size={14} />
+                              </button>
+                            </div>
+                          ) : (
+                            <span className="text-[10px] text-slate-400">नोंद</span>
+                          )}
                         </td>
                       </tr>
                     ))}
