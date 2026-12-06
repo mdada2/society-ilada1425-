@@ -146,7 +146,7 @@ const LoanCalculatorPage = () => {
     };
 
     return (
-        <div className="p-4 md:p-6 md:pt-1 max-w-3xl mx-auto">
+        <div className="w-full min-w-0 p-3 sm:p-4 md:p-6 md:pt-1 pb-36 md:pb-10 max-w-3xl mx-auto overflow-x-hidden">
             <h2 className="text-2xl font-bold mb-2 text-slate-800 dark:text-white flex items-center gap-2">
                 <Calculator className="text-blue-600" /> Calculators (कर्ज व्याज गणक)
             </h2>
@@ -564,12 +564,13 @@ const LoanCalculatorPage = () => {
                     {/* Results Display */}
                     {monthlyResult && (
                         <div className="bg-white dark:bg-slate-800 p-4 md:p-6 rounded-xl shadow-sm border dark:border-slate-700 animate-fade-in space-y-4">
-                            <div className="flex items-center justify-between border-b dark:border-slate-700 pb-3">
-                                <h3 className="text-lg font-bold text-slate-800 dark:text-slate-100 flex items-center gap-2">
-                                    <Coins className="text-emerald-600" size={20} /> हिशोब तपशील (Calculation Result)
+                            <div className="flex flex-wrap items-center justify-between gap-2 border-b dark:border-slate-700 pb-3">
+                                <h3 className="text-base sm:text-lg font-bold text-slate-800 dark:text-slate-100 flex items-center gap-2">
+                                    <Coins className="text-emerald-600 shrink-0" size={20} />
+                                    <span>हिशोब तपशील <span className="text-xs sm:text-sm font-semibold text-slate-500 dark:text-slate-400">(Calculation Result)</span></span>
                                 </h3>
-                                <span className="text-xs font-bold px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300">
-                                    दरमहा ₹{monthlyResult.rate}% शेकडा
+                                <span className="text-xs font-bold px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300 shrink-0">
+                                    दरमहा {monthlyResult.rate}% (₹{monthlyResult.rate} शेकडा)
                                 </span>
                             </div>
 
@@ -605,7 +606,7 @@ const LoanCalculatorPage = () => {
                             </div>
 
                             {/* Summary Highlight Banner */}
-                            <div className="p-4 bg-gradient-to-r from-emerald-500/10 via-teal-500/10 to-blue-500/10 rounded-xl border border-emerald-200 dark:border-emerald-800 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+                            <div className="p-3.5 sm:p-4 bg-gradient-to-r from-emerald-500/10 via-teal-500/10 to-blue-500/10 rounded-xl border border-emerald-200 dark:border-emerald-800 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
                                 <div>
                                     <p className="text-xs font-semibold text-slate-600 dark:text-slate-400">
                                         कालावधी: <span className="font-bold text-slate-800 dark:text-slate-200">{monthlyResult.months} महिने {monthlyResult.days} दिवस</span>
@@ -615,8 +616,8 @@ const LoanCalculatorPage = () => {
                                         वार्षिक समतुल्य दर: <span className="font-bold text-slate-700 dark:text-slate-300">{monthlyResult.annualRate}% प्रति वर्ष</span> | एका दिवसाचे व्याज: <span className="font-bold text-slate-700 dark:text-slate-300">₹{monthlyResult.dailyInterest}</span>
                                     </p>
                                 </div>
-                                <div className="text-right shrink-0">
-                                    <span className="text-xs text-slate-500 block">मुद्दल + व्याज परतफेड</span>
+                                <div className="w-full sm:w-auto flex items-center justify-between sm:block sm:text-right border-t sm:border-t-0 border-emerald-200/70 dark:border-emerald-800/50 pt-2.5 sm:pt-0 shrink-0">
+                                    <span className="text-xs font-medium text-slate-500 sm:block">मुद्दल + व्याज परतफेड</span>
                                     <span className="text-2xl sm:text-3xl font-black text-emerald-600 dark:text-emerald-400">
                                         ₹{monthlyResult.totalAmount.toLocaleString('en-IN')}
                                     </span>
@@ -626,7 +627,7 @@ const LoanCalculatorPage = () => {
                             {/* Breakdown Steps */}
                             <div className="space-y-1.5 pt-1">
                                 <p className="text-xs font-bold text-slate-500 uppercase tracking-wider">हिशोबाची पायरीवार फोड (Step-by-Step Breakdown)</p>
-                                <div className="text-xs sm:text-sm text-slate-700 dark:text-slate-300 font-mono bg-slate-50 dark:bg-slate-900 p-3 rounded-lg border dark:border-slate-700 space-y-1.5">
+                                <div className="text-xs sm:text-sm text-slate-700 dark:text-slate-300 font-mono bg-slate-50 dark:bg-slate-900 p-3 rounded-lg border dark:border-slate-700 space-y-1.5 break-words">
                                     <div>१) १ महिन्याचे व्याज = मुद्दल (₹{monthlyResult.principal.toLocaleString('en-IN')}) × दर ({monthlyResult.rate}%) = <span className="font-bold text-blue-600">₹{monthlyResult.monthlyInterest}</span></div>
                                     {monthlyResult.days > 0 && (
                                         <div>२) १ दिवसाचे व्याज = महिन्याचे व्याज (₹{monthlyResult.monthlyInterest}) ÷ ३० दिवस = <span className="font-bold">₹{monthlyResult.dailyInterest}</span> प्रति दिवस</div>
