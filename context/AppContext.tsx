@@ -27,6 +27,9 @@ import {
   resolveUserAccess
 } from '../utils/accessControl';
 import { showAppToast } from '../utils/toastBus';
+import { buildBackupPayload, FullBackupPayload, validateAndNormalizeBackup } from '../utils/backupUtils';
+import { downloadBlob } from '../utils/downloadUtils';
+import { format } from 'date-fns';
 
 interface AppContextType {
   members: Member[];
@@ -148,6 +151,8 @@ interface AppContextType {
   importMembers: (newMembers: Member[]) => void;
   syncToCloud: () => Promise<void>;
   restoreFromCloud: () => Promise<boolean>;
+  getFullBackupData: () => FullBackupPayload;
+  restoreFromJsonBackup: (rawData: any) => Promise<boolean>;
   archivePastTransactions: () => Promise<{ success: boolean; count?: number; message?: string }>;
   getStorageMetrics: () => {
     core: { name: string; size: number; limit: number };
@@ -593,107 +598,155 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     return () => { unsubs.forEach(u => u()); };
   }, [seasonCodesKey, currentUser?.uid]);
 
+  const pushSnapshotToCloud = async (snapData?: {
+    settings: AppSettings;
+    members: Member[];
+    activeTransactions: Transaction[];
+    archivedTransactions?: Transaction[];
+    meetings: Meeting[];
+    paddyPurchases: PaddyPurchaseRecord[];
+    paddySeasons: PaddySeason[];
+    dispatches: DispatchRecord[];
+    paddyDOs: PaddyDO[];
+    inventoryAdjustments: InventoryAdjustment[];
+    staffSalaries: StaffSalary[];
+    nclRecords: NclRecord[];
+    customRegisters: CustomRegister[];
+    paddyCommissionConfigs: PaddyCommissionConfig[];
+    paddySocietyBills: PaddySocietyBill[];
+    paddyFarmerProfiles: PaddyFarmerProfile[];
+    paddyTokens: PaddyTokenRecord[];
+    societyBanks: SocietyBank[];
+    auditNotes: AuditNote[];
+    officialLetters: OfficialLetterRecord[];
+    includeArchive?: boolean;
+  }) => {
+    const d = snapData || {
+      settings,
+      members,
+      activeTransactions,
+      archivedTransactions,
+      meetings,
+      paddyPurchases,
+      paddySeasons,
+      dispatches,
+      paddyDOs,
+      inventoryAdjustments,
+      staffSalaries,
+      nclRecords,
+      customRegisters,
+      paddyCommissionConfigs,
+      paddySocietyBills,
+      paddyFarmerProfiles,
+      paddyTokens,
+      societyBanks,
+      auditNotes,
+      officialLetters,
+      includeArchive: false,
+    };
+
+    const timestamp = Date.now();
+
+    // Prepare settings for sync - exclude interest rates if not locked
+    let settingsToSync = { ...d.settings };
+    if (!d.settings.interestRatesLocked) {
+      const { firstYearInterestRate, subsequentYearInterestRate, ...restSettings } = settingsToSync;
+      settingsToSync = restSettings;
+    }
+
+    const sanitize = (data: any) => JSON.parse(JSON.stringify(data));
+
+    const coreDoc = sanitize({
+      settings: settingsToSync,
+      societyBanks: d.societyBanks,
+      meetings: d.meetings,
+      auditNotes: d.auditNotes,
+      officialLetters: d.officialLetters,
+      lastUpdated: timestamp
+    });
+
+    const CHUNK_SIZE = 1000;
+    const memberChunkPromises = [];
+    for (let i = 0; i < 5; i++) {
+      const chunk = d.members.slice(i * CHUNK_SIZE, (i + 1) * CHUNK_SIZE);
+      memberChunkPromises.push(
+        setDoc(doc(db, "societies", `ilada_main_members_${i}`), sanitize({ members: chunk, lastUpdated: timestamp }))
+      );
+    }
+
+    const txnDoc = sanitize({
+      transactions: d.activeTransactions,
+      lastUpdated: timestamp
+    });
+
+    const paddyDoc = sanitize({
+      paddyPurchases: d.paddyPurchases,
+      paddySeasons: d.paddySeasons,
+      dispatches: d.dispatches,
+      paddyDOs: d.paddyDOs,
+      inventoryAdjustments: d.inventoryAdjustments,
+      staffSalaries: d.staffSalaries,
+      nclRecords: d.nclRecords,
+      customRegisters: d.customRegisters,
+      paddyCommissionConfigs: d.paddyCommissionConfigs,
+      paddySocietyBills: d.paddySocietyBills,
+      lastUpdated: timestamp
+    });
+
+    const seasonCodesToSync = new Set<string>();
+    d.paddySeasons.forEach(s => { if (s.code) seasonCodesToSync.add(sanitizeSeasonCode(s.code)); });
+    if (d.settings.paddySettings?.currentSeason) seasonCodesToSync.add(sanitizeSeasonCode(d.settings.paddySettings.currentSeason));
+    d.paddyFarmerProfiles.forEach(p => { if (p.season) seasonCodesToSync.add(sanitizeSeasonCode(p.season)); });
+    d.paddyTokens.forEach(t => { if (t.season) seasonCodesToSync.add(sanitizeSeasonCode(t.season)); });
+
+    const currentSeasonCode = sanitizeSeasonCode(d.settings.paddySettings?.currentSeason);
+    const seasonDocPromises: Promise<void>[] = [];
+    seasonCodesToSync.forEach(code => {
+      const seasonProfiles = d.paddyFarmerProfiles.filter(p => sanitizeSeasonCode(p.season) === code);
+      const seasonTokens = d.paddyTokens.filter(t => sanitizeSeasonCode(t.season) === code);
+      if (seasonProfiles.length > 0 || seasonTokens.length > 0 || code === currentSeasonCode) {
+        seasonDocPromises.push(
+          setDoc(
+            doc(db, "societies", `ilada_paddy_season_${code}`),
+            sanitize({
+              season: code,
+              farmerProfiles: seasonProfiles,
+              tokens: seasonTokens,
+              lastUpdated: timestamp
+            })
+          )
+        );
+      }
+    });
+
+    const syncPromises: Promise<any>[] = [
+      ...memberChunkPromises,
+      setDoc(doc(db, "societies", "ilada_main_txn"), txnDoc),
+      setDoc(doc(db, "societies", "ilada_main_paddy"), paddyDoc),
+      ...seasonDocPromises,
+    ];
+    if (d.includeArchive && Array.isArray(d.archivedTransactions)) {
+      syncPromises.push(
+        setDoc(doc(db, "societies", "ilada_main_txn_archive"), sanitize({
+          archivedTransactions: d.archivedTransactions,
+          lastUpdated: timestamp
+        }))
+      );
+    }
+    if (currentAccess?.isAdmin) {
+      syncPromises.unshift(setDoc(doc(db, "societies", "ilada_main"), coreDoc));
+    }
+
+    await Promise.all(syncPromises);
+    lastCloudTimestamp.current = timestamp;
+  };
+
   const syncToCloud = async () => {
     if (!isInitialized.current || !navigator.onLine || isRestoring.current) return;
     if (!currentAccess || !currentAccess.canCreate) return;
     setIsSyncing(true);
     try {
-      const timestamp = Date.now();
-
-      // Prepare settings for sync - exclude interest rates if not locked
-      let settingsToSync = { ...settings };
-      if (!settings.interestRatesLocked) {
-        const { firstYearInterestRate, subsequentYearInterestRate, ...restSettings } = settingsToSync;
-        settingsToSync = restSettings;
-      }
-
-      const sanitize = (data: any) => JSON.parse(JSON.stringify(data));
-
-      // Doc 1: Metadata - settings, banks, meetings, audit notes
-      const coreDoc = sanitize({
-        settings: settingsToSync,
-        societyBanks,
-        meetings,
-        auditNotes,
-        officialLetters,
-        lastUpdated: timestamp
-      });
-
-      // Doc 2: Members list only (Legacy full save for fallback, optional, but we skip it to save space)
-      // We will chunk members into arrays of 1000
-      const CHUNK_SIZE = 1000;
-      const memberChunkPromises = [];
-      for (let i = 0; i < 5; i++) {
-        const chunk = members.slice(i * CHUNK_SIZE, (i + 1) * CHUNK_SIZE);
-        if (chunk.length > 0 || i === 0) { // always write chunk 0 to clear it if empty
-          memberChunkPromises.push(setDoc(doc(db, "societies", `ilada_main_members_${i}`), sanitize({ members: chunk, lastUpdated: timestamp })));
-        } else {
-          // Empty chunk, we could delete it, but writing empty array is fine and clears old data
-          memberChunkPromises.push(setDoc(doc(db, "societies", `ilada_main_members_${i}`), sanitize({ members: [], lastUpdated: timestamp })));
-        }
-      }
-
-      // Doc 3: Transactions only (active ones)
-      const txnDoc = sanitize({
-        transactions: activeTransactions,
-        lastUpdated: timestamp
-      });
-
-      // Doc 4: Paddy + billing config/bills (lightweight)
-      const paddyDoc = sanitize({
-        paddyPurchases,
-        paddySeasons,
-        dispatches,
-        paddyDOs,
-        inventoryAdjustments,
-        staffSalaries,
-        nclRecords,
-        customRegisters,
-        paddyCommissionConfigs,
-        paddySocietyBills,
-        lastUpdated: timestamp
-      });
-
-      // Doc 5+: Season-isolated Paddy Farmer Profiles & Tokens
-      const seasonCodesToSync = new Set<string>();
-      paddySeasons.forEach(s => { if (s.code) seasonCodesToSync.add(sanitizeSeasonCode(s.code)); });
-      if (settings.paddySettings?.currentSeason) seasonCodesToSync.add(sanitizeSeasonCode(settings.paddySettings.currentSeason));
-      paddyFarmerProfiles.forEach(p => { if (p.season) seasonCodesToSync.add(sanitizeSeasonCode(p.season)); });
-      paddyTokens.forEach(t => { if (t.season) seasonCodesToSync.add(sanitizeSeasonCode(t.season)); });
-
-      const currentSeasonCode = sanitizeSeasonCode(settings.paddySettings?.currentSeason);
-      const seasonDocPromises: Promise<void>[] = [];
-      seasonCodesToSync.forEach(code => {
-        const seasonProfiles = paddyFarmerProfiles.filter(p => sanitizeSeasonCode(p.season) === code);
-        const seasonTokens = paddyTokens.filter(t => sanitizeSeasonCode(t.season) === code);
-        if (seasonProfiles.length > 0 || seasonTokens.length > 0 || code === currentSeasonCode) {
-          seasonDocPromises.push(
-            setDoc(
-              doc(db, "societies", `ilada_paddy_season_${code}`),
-              sanitize({
-                season: code,
-                farmerProfiles: seasonProfiles,
-                tokens: seasonTokens,
-                lastUpdated: timestamp
-              })
-            )
-          );
-        }
-      });
-
-      const syncPromises: Promise<any>[] = [
-        ...memberChunkPromises,
-        setDoc(doc(db, "societies", "ilada_main_txn"), txnDoc),
-        setDoc(doc(db, "societies", "ilada_main_paddy"), paddyDoc),
-        ...seasonDocPromises,
-      ];
-      if (currentAccess?.isAdmin) {
-        syncPromises.unshift(setDoc(doc(db, "societies", "ilada_main"), coreDoc));
-      }
-
-      await Promise.all(syncPromises);
-
-      lastCloudTimestamp.current = timestamp;
+      await pushSnapshotToCloud();
       setIsCloudSynced(true);
       setCloudPermissionError(false);
     } catch (e: any) {
@@ -936,7 +989,162 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     await signUpWithEmail(email, password);
   };
 
+  const getFullBackupData = (): FullBackupPayload => {
+    const timestamp = Date.now();
+    return buildBackupPayload(
+      {
+        settings,
+        members,
+        transactions: activeTransactions,
+        archived_transactions: archivedTransactions,
+        meetings,
+        paddyPurchases,
+        paddySeasons,
+        dispatches,
+        paddyDOs,
+        inventoryAdjustments,
+        paddyCommissionConfigs,
+        paddySocietyBills,
+        paddyFarmerProfiles,
+        paddyTokens,
+        societyBanks,
+        auditNotes,
+        officialLetters,
+        staffSalaries,
+        nclRecords,
+        customRegisters,
+      },
+      timestamp
+    );
+  };
+
+  const restoreFromJsonBackup = async (rawData: any): Promise<boolean> => {
+    if (!guardWrite('admin', 'बॅकअप रिस्टोअर फक्त Admin करू शकतात.')) return false;
+    const norm = validateAndNormalizeBackup(rawData);
+    if (!norm.isValid) {
+      showAppToast(norm.error || 'अवैध बॅकअप फाइल.', 'error', 'रिस्टोअर अयशस्वी');
+      return false;
+    }
+
+    const nextMembers = norm.arrays.members || [];
+    const nextActiveTxns = norm.arrays.transactions || [];
+    const nextArchivedTxns = norm.arrays.archived_transactions ?? archivedTransactions;
+    const nextMeetings = norm.arrays.meetings ?? meetings;
+    const nextPaddyPurchases = norm.arrays.paddyPurchases ?? paddyPurchases;
+    const nextPaddySeasons = norm.arrays.paddySeasons ?? paddySeasons;
+    const nextDispatches = norm.arrays.dispatches ?? dispatches;
+    const nextPaddyDOs = norm.arrays.paddyDOs ?? paddyDOs;
+    const nextInventory = norm.arrays.inventoryAdjustments ?? inventoryAdjustments;
+    const nextCommissionConfigs = norm.arrays.paddyCommissionConfigs ?? paddyCommissionConfigs;
+    const nextSocietyBills = norm.arrays.paddySocietyBills ?? paddySocietyBills;
+    const nextFarmerProfiles = norm.arrays.paddyFarmerProfiles ?? paddyFarmerProfiles;
+    const nextPaddyTokens = norm.arrays.paddyTokens ?? paddyTokens;
+    const nextBanks = norm.arrays.societyBanks ?? societyBanks;
+    const nextAuditNotes = norm.arrays.auditNotes ?? auditNotes;
+    const nextOfficialLetters = norm.arrays.officialLetters ?? officialLetters;
+    const nextStaffSalaries = norm.arrays.staffSalaries ?? staffSalaries;
+    const nextNclRecords = norm.arrays.nclRecords ?? nclRecords;
+    const nextCustomRegisters = norm.arrays.customRegisters ?? customRegisters;
+
+    const nextSettings: AppSettings = {
+      ...defaultSettings,
+      ...(norm.settings || settings),
+      authorizedUsers: Array.isArray(norm.settings?.authorizedUsers)
+        ? norm.settings!.authorizedUsers
+        : settings.authorizedUsers,
+      lastBackupDate: Date.now(),
+    };
+
+    isRestoring.current = true;
+    setMembers(nextMembers);
+    setActiveTransactions(nextActiveTxns);
+    setArchivedTransactions(nextArchivedTxns);
+    setMeetings(nextMeetings);
+    setPaddyPurchases(nextPaddyPurchases);
+    setPaddySeasons(nextPaddySeasons);
+    setDispatches(nextDispatches);
+    setPaddyDOs(nextPaddyDOs);
+    setInventoryAdjustments(nextInventory);
+    setPaddyCommissionConfigs(nextCommissionConfigs);
+    setPaddySocietyBills(nextSocietyBills);
+    setPaddyFarmerProfiles(nextFarmerProfiles);
+    setPaddyTokens(nextPaddyTokens);
+    setSocietyBanks(nextBanks);
+    setAuditNotes(nextAuditNotes);
+    setOfficialLetters(nextOfficialLetters);
+    setStaffSalaries(nextStaffSalaries);
+    setNclRecords(nextNclRecords);
+    setCustomRegisters(nextCustomRegisters);
+    setSettings(nextSettings);
+
+    localStorage.setItem('members', JSON.stringify(nextMembers));
+    localStorage.setItem('transactions', JSON.stringify(nextActiveTxns));
+    localStorage.setItem('archived_transactions', JSON.stringify(nextArchivedTxns));
+    localStorage.setItem('meetings', JSON.stringify(nextMeetings));
+    localStorage.setItem('paddyPurchases', JSON.stringify(nextPaddyPurchases));
+    localStorage.setItem('paddySeasons', JSON.stringify(nextPaddySeasons));
+    localStorage.setItem('dispatches', JSON.stringify(nextDispatches));
+    localStorage.setItem('paddyDOs', JSON.stringify(nextPaddyDOs));
+    localStorage.setItem('inventoryAdjustments', JSON.stringify(nextInventory));
+    localStorage.setItem('paddyCommissionConfigs', JSON.stringify(nextCommissionConfigs));
+    localStorage.setItem('paddySocietyBills', JSON.stringify(nextSocietyBills));
+    localStorage.setItem('paddyFarmerProfiles', JSON.stringify(nextFarmerProfiles));
+    localStorage.setItem('paddyTokens', JSON.stringify(nextPaddyTokens));
+    localStorage.setItem('societyBanks', JSON.stringify(nextBanks));
+    localStorage.setItem('auditNotes', JSON.stringify(nextAuditNotes));
+    localStorage.setItem('officialLetters', JSON.stringify(nextOfficialLetters));
+    localStorage.setItem('staffSalaries', JSON.stringify(nextStaffSalaries));
+    localStorage.setItem('nclRecords', JSON.stringify(nextNclRecords));
+    localStorage.setItem('customRegisters', JSON.stringify(nextCustomRegisters));
+    localStorage.setItem('settings', JSON.stringify(nextSettings));
+
+    if (navigator.onLine) {
+      try {
+        await pushSnapshotToCloud({
+          settings: nextSettings,
+          members: nextMembers,
+          activeTransactions: nextActiveTxns,
+          archivedTransactions: nextArchivedTxns,
+          meetings: nextMeetings,
+          paddyPurchases: nextPaddyPurchases,
+          paddySeasons: nextPaddySeasons,
+          dispatches: nextDispatches,
+          paddyDOs: nextPaddyDOs,
+          inventoryAdjustments: nextInventory,
+          staffSalaries: nextStaffSalaries,
+          nclRecords: nextNclRecords,
+          customRegisters: nextCustomRegisters,
+          paddyCommissionConfigs: nextCommissionConfigs,
+          paddySocietyBills: nextSocietyBills,
+          paddyFarmerProfiles: nextFarmerProfiles,
+          paddyTokens: nextPaddyTokens,
+          societyBanks: nextBanks,
+          auditNotes: nextAuditNotes,
+          officialLetters: nextOfficialLetters,
+          includeArchive: true,
+        });
+        setIsCloudSynced(true);
+      } catch (e) {
+        console.warn('Backup restored locally; cloud push failed:', e);
+        setIsCloudSynced(false);
+      }
+    }
+
+    setTimeout(() => { isRestoring.current = false; }, 1000);
+    return true;
+  };
+
   const logout = async (): Promise<void> => {
+    if (settings.autoBackupOnLogout && currentAccess?.isAdmin) {
+      try {
+        const backupData = getFullBackupData();
+        const fileName = `Society_Ilada_AutoBackup_${format(new Date(), 'dd-MM-yyyy_HH-mm')}.json`;
+        const blob = new Blob([JSON.stringify(backupData, null, 2)], { type: 'application/json' });
+        await downloadBlob(blob, fileName);
+      } catch (e) {
+        console.warn('Auto backup on logout warning:', e);
+      }
+    }
     if (isLocalHost && !currentUser) {
       setDevPreviewRole('logged_out');
       return;
@@ -1717,7 +1925,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       addStaffSalary, updateStaffSalary, deleteStaffSalary, getStaffSalariesByMonth,
       addNclRecord, updateNclRecord, deleteNclRecord,
       addCustomRegister, updateCustomRegister, deleteCustomRegister, addCustomRegisterRow, updateCustomRegisterRow, deleteCustomRegisterRow,
-      updateMember, updateMembers, updateSettings, updateLocalSettings, resetData, getMember, importMembers, syncToCloud, restoreFromCloud, getStorageMetrics, archivePastTransactions
+      updateMember, updateMembers, updateSettings, updateLocalSettings, resetData, getMember, importMembers, syncToCloud, restoreFromCloud, getFullBackupData, restoreFromJsonBackup, getStorageMetrics, archivePastTransactions
     }}>
       {children}
     </AppContext.Provider>

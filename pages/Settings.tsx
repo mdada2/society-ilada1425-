@@ -1,27 +1,34 @@
 import React, { useState } from 'react';
 import { useApp } from '../context/AppContext';
 import { useDialog } from '../context/DialogContext';
-import { Lock, Moon, Sun, Monitor, Download, Upload, HardDrive, CalendarRange, Loader2, Check, AlertTriangle, AlertCircle, Copy, CloudDownload, RefreshCw, Sliders, Bot, ToggleLeft, ToggleRight, Smartphone, Cloud, LogIn, LogOut, CheckCircle2 } from 'lucide-react';
+import { Lock, Moon, Sun, Monitor, Download, Upload, HardDrive, CalendarRange, Loader2, Check, AlertTriangle, AlertCircle, Copy, CloudDownload, RefreshCw, Sliders, Bot, ToggleLeft, ToggleRight, Smartphone, CheckCircle2 } from 'lucide-react';
 import { ThemeMode } from '../types';
 import { format } from 'date-fns';
 import { downloadBlob } from '../utils/downloadUtils';
-import { useGoogleDrive } from '../utils/googleDrive';
+import { validateAndNormalizeBackup } from '../utils/backupUtils';
 import UserAccessManager from '../components/UserAccessManager';
 
 const Settings = () => {
-    const { settings, localSettings, updateSettings, updateLocalSettings, restoreFromCloud, cloudPermissionError, getStorageMetrics, transactions, archivedTransactions, archivePastTransactions } = useApp();
+    const {
+        settings,
+        localSettings,
+        updateSettings,
+        updateLocalSettings,
+        restoreFromCloud,
+        getFullBackupData,
+        restoreFromJsonBackup,
+        cloudPermissionError,
+        getStorageMetrics,
+        transactions,
+        archivedTransactions,
+        archivePastTransactions,
+    } = useApp();
     const { showConfirm, showToast } = useDialog();
     const [newPin, setNewPin] = useState('');
     const [isLoading, setIsLoading] = useState(false);
     const [isRestoringCloud, setIsRestoringCloud] = useState(false);
     const [isArchiving, setIsArchiving] = useState(false);
     const [editingProvider, setEditingProvider] = useState<string | null>(null);
-
-    // Google Drive Hook
-    const { isInitialized, accessToken, user: googleUser, login: googleLogin, logout: googleLogout, uploadFile, findFile, downloadFile, error: googleError } = useGoogleDrive();
-    const [isBackingUpDrive, setIsBackingUpDrive] = useState(false);
-    const [isRestoringDrive, setIsRestoringDrive] = useState(false);
-    const [driveStatus, setDriveStatus] = useState<string | null>(null);
 
     const handleUpdatePin = () => {
         if (newPin.length < 4) return alert("PIN must be at least 4 digits");
@@ -83,51 +90,17 @@ const Settings = () => {
         updateLocalSettings({ enableAI: !localSettings.enableAI });
     };
 
-    const readJsonLocal = (key: string) => {
-        try {
-            const raw = localStorage.getItem(key);
-            return raw ? JSON.parse(raw) : [];
-        } catch (e) {
-            console.error(e);
-            return [];
-        }
-    };
-
-    const BACKUP_ARRAY_KEYS = [
-        'members',
-        'transactions',
-        'meetings',
-        'paddyPurchases',
-        'paddySeasons',
-        'dispatches',
-        'paddyDOs',
-        'inventoryAdjustments',
-        'paddyCommissionConfigs',
-        'paddySocietyBills',
-        'paddyFarmerProfiles',
-        'paddyTokens',
-        'nclRecords',
-        'customRegisters',
-        'officialLetters'
-    ] as const;
-
-    const applyBackupToLocalStorage = (data: Record<string, any>) => {
-        BACKUP_ARRAY_KEYS.forEach(key => {
-            if (data[key]) localStorage.setItem(key, JSON.stringify(data[key]));
-        });
-        if (data.settings) localStorage.setItem('settings', JSON.stringify(data.settings));
-    };
-
     const handleDownloadBackup = () => {
         setIsLoading(true);
-        setTimeout(() => {
+        setTimeout(async () => {
             const backupData = getFullBackupData();
             const fileName = `Society_Ilada_Backup_${format(new Date(), 'dd-MM-yyyy')}.json`;
             const blob = new Blob([JSON.stringify(backupData, null, 2)], { type: "application/json" });
-            downloadBlob(blob, fileName);
+            await downloadBlob(blob, fileName);
             updateSettings({ lastBackupDate: backupData.timestamp });
             setIsLoading(false);
-        }, 1000);
+            showToast('पूर्ण १९ विभागांचा JSON बॅकअप डाउनलोड झाला!', 'success', 'बॅकअप पूर्ण');
+        }, 400);
     };
 
     const handleUploadBackup = (event: React.ChangeEvent<HTMLInputElement>) => {
@@ -138,17 +111,18 @@ const Settings = () => {
         reader.onload = async (e) => {
             try {
                 const data = JSON.parse(e.target?.result as string);
-                
-                if (!data.members || !Array.isArray(data.members)) {
-                    alert("Invalid Backup File: 'members' list is missing or invalid.");
+                const check = validateAndNormalizeBackup(data);
+                if (!check.isValid) {
+                    showToast(check.error || "Invalid Backup File: 'members' list is missing.", 'error', 'अवैध फाइल');
                     return;
                 }
 
+                const { membersCount, transactionsCount, archivedCount, paddyTokensCount, staffSalariesCount, banksCount } = check.summary;
                 const confirmed = await showConfirm({
-                    title: 'Restore Data from File?',
-                    titleMr: 'फाईलवरून डेटा रिस्टोर करायचा?',
-                    message: `This will OVERWRITE all current data with the backup file containing ${data.members.length} members. This action cannot be undone!`,
-                    messageMr: `हे सध्याचा सर्व डेटा अपलोड केलेल्या फाईलने (${data.members.length} सभासद) बदलून टाकेल. ही क्रिया पूर्ववत करता येणार नाही!`,
+                    title: 'Restore Data from JSON File?',
+                    titleMr: 'JSON फाईलवरून डेटा रिस्टोर करायचा?',
+                    message: `This will replace current data with ${membersCount} members, ${transactionsCount} txns, ${paddyTokensCount} tokens.`,
+                    messageMr: `हे सध्याचा सर्व डेटा बदलून ${membersCount} सभासद, ${transactionsCount} व्यवहार${archivedCount > 0 ? `, ${archivedCount} आर्काइव्ह` : ''}${banksCount > 0 ? `, ${banksCount} बँक खाती` : ''}${staffSalariesCount > 0 ? `, ${staffSalariesCount} पगार नोंदी` : ''} व ${paddyTokensCount} धान टोकन रिस्टोर करेल (आणि Cloud वर सेव्ह करेल).`,
                     icon: '💾',
                     confirmText: 'Restore / रिस्टोर',
                     confirmTextMr: 'रिस्टोर करा',
@@ -157,13 +131,14 @@ const Settings = () => {
 
                 if (confirmed) {
                     setIsLoading(true);
-                    applyBackupToLocalStorage(data);
-
-                    showToast('डेटा यशस्वीरित्या रिस्टोअर झाला! अ‍ॅप पुन्हा सुरू होत आहे...', 'success', 'रिस्टोअर पूर्ण', 1200);
-                    setTimeout(() => window.location.reload(), 900);
+                    const ok = await restoreFromJsonBackup(data);
+                    setIsLoading(false);
+                    if (ok) {
+                        showToast('संपूर्ण डेटा यशस्वीरित्या रिस्टोअर व Cloud वर सिंक झाला!', 'success', 'रिस्टोअर पूर्ण');
+                    }
                 }
             } catch (err) {
-                alert("Failed to parse backup file: Make sure it is a valid JSON backup file.");
+                showToast('वैध JSON बॅकअप फाइल निवडा.', 'error', 'फाइल वाचता आली नाही');
                 console.error(err);
             }
         };
@@ -191,131 +166,6 @@ const Settings = () => {
                 setTimeout(() => window.location.reload(), 900);
             }
             else { setIsRestoringCloud(false); setIsLoading(false); }
-        }
-    };
-
-    const getFullBackupData = () => {
-        const timestamp = Date.now();
-        const backupObj: Record<string, any> = {
-            settings: { ...settings, lastBackupDate: timestamp },
-            timestamp,
-            version: "1.1",
-            appName: "Society Ilada Manager"
-        };
-        BACKUP_ARRAY_KEYS.forEach(key => {
-            backupObj[key] = readJsonLocal(key);
-        });
-        return backupObj;
-    };
-
-    const handleGoogleDriveBackup = async () => {
-        if (!accessToken) {
-            alert("Please sign in with Google first.");
-            return;
-        }
-        setIsBackingUpDrive(true);
-        setDriveStatus("Preparing Data...");
-
-        try {
-            const data = getFullBackupData();
-            const fileName = "society_ilada_backup.json";
-
-            setDriveStatus("Uploading to Drive...");
-            const success = await uploadFile(data, fileName);
-
-            if (success) {
-                const timestamp = format(new Date(), 'dd-MM-yyyy HH:mm a');
-                setDriveStatus(timestamp);
-                alert("Backup uploaded to Google Drive successfully!");
-            } else {
-                setDriveStatus("Configuration Required");
-                setTimeout(() => setDriveStatus(null), 8000);
-                alert(
-                    "⚠️ Google Drive Backup Not Configured\n\n" +
-                    "Google Drive API needs to be set up in Google Cloud Console.\n\n" +
-                    "✅ Recommended: Use 'Cloud Sync' instead - it's already working perfectly!\n\n" +
-                    "Or use 'Download JSON Backup' for manual backups."
-                );
-            }
-        } catch (e) {
-            console.error(e);
-            setDriveStatus("Configuration Required");
-            setTimeout(() => setDriveStatus(null), 8000);
-            alert(
-                "⚠️ Google Drive Backup Not Configured\n\n" +
-                "Google Drive API needs to be set up in Google Cloud Console.\n\n" +
-                "✅ Recommended: Use 'Cloud Sync' instead - it's already working perfectly!\n\n" +
-                "Or use 'Download JSON Backup' for manual backups."
-            );
-        } finally {
-            setIsBackingUpDrive(false);
-        }
-    };
-
-    const handleGoogleDriveRestore = async () => {
-        if (!accessToken) {
-            alert("Please sign in with Google first.");
-            return;
-        }
-
-        const confirmed = await showConfirm({
-            title: 'Restore from Google Drive?',
-            titleMr: 'Google Drive वरून पुनर्संचयित करा?',
-            message: 'This will OVERWRITE all current data with the backup from Google Drive. This action cannot be undone!',
-            messageMr: 'हे सध्याचा सर्व डेटा Google Drive च्या backup ने बदलेल. ही क्रिया पूर्ववत करता येणार नाही!',
-            icon: '☁️',
-            confirmText: 'Restore from Drive',
-            confirmTextMr: 'Drive वरून पुनर्संचयित करा',
-            confirmColor: 'red'
-        });
-
-        if (!confirmed) {
-            return;
-        }
-
-        setIsRestoringDrive(true);
-        setDriveStatus("Searching for backup...");
-
-        try {
-            const fileName = "society_ilada_backup.json";
-            const fileId = await findFile(fileName);
-
-            if (!fileId) {
-                alert("No backup file found in Google Drive.");
-                setDriveStatus("No backup found");
-                setIsRestoringDrive(false);
-                return;
-            }
-
-            setDriveStatus("Downloading Backup...");
-            const data = await downloadFile(fileId);
-
-            if (data) {
-                setDriveStatus("Restoring Data...");
-                applyBackupToLocalStorage(data);
-
-                showToast('Google Drive डेटा रिस्टोअर झाला! अ‍ॅप पुन्हा सुरू होत आहे...', 'success', 'रिस्टोअर पूर्ण', 1200);
-                setTimeout(() => window.location.reload(), 900);
-            } else {
-                setDriveStatus("Download Failed");
-                setTimeout(() => setDriveStatus(null), 8000);
-                alert(
-                    "⚠️ Failed to download backup content from Google Drive.\n\n" +
-                    "This might be due to network issues or incorrect file permissions.\n\n" +
-                    "Please try again or use 'Sync from Cloud' for a more reliable backup/restore."
-                );
-            }
-        } catch (e) {
-            console.error(e);
-            setDriveStatus("Error during restore");
-            setTimeout(() => setDriveStatus(null), 8000);
-            alert(
-                "⚠️ An error occurred during Google Drive restore.\n\n" +
-                "This could be due to API configuration issues, network problems, or insufficient permissions.\n\n" +
-                "Please ensure your Google Drive API is correctly set up or use 'Sync from Cloud' instead."
-            );
-        } finally {
-            setIsRestoringDrive(false);
         }
     };
 
@@ -473,17 +323,23 @@ const Settings = () => {
                 </div>
             </div>
 
-            {/* Syncable Settings */}
-            <div className="bg-white dark:bg-slate-800 p-3 rounded-xl shadow-sm border dark:border-slate-700 mb-2">
-                <h3 className="font-bold text-lg mb-4 flex items-center gap-2 text-slate-800 dark:text-white">
-                    <HardDrive size={20} /> Data Backup (Cloud Synced)
+            {/* Full JSON Backup & Restore Section */}
+            <div className="bg-white dark:bg-slate-800 p-4 rounded-xl shadow-sm border dark:border-slate-700 mb-2">
+                <h3 className="font-bold text-lg mb-1 flex items-center gap-2 text-slate-800 dark:text-white">
+                    <HardDrive size={20} className="text-blue-600" /> स्थानिक JSON बॅकअप व रिस्टोअर (Local Backup)
                 </h3>
-                <div className="mb-6 p-4 bg-slate-50 dark:bg-slate-700/30 rounded-lg border dark:border-slate-600">
-                    <p className="text-sm text-slate-600 dark:text-slate-300 mb-3 flex items-center gap-2"><Check size={16} className="text-green-600" />Last Local Success: <b>{lastBackupStr}</b></p>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mb-3">
+                    तुमचा मुख्य डेटा Firebase Cloud वर आपोआप सिंक राहतोच; अतिरिक्त सुरक्षिततेसाठी येथून सर्व १९ विभागांची (सभासद, व्यवहार, आर्काइव्ह, बँक, ऑडिट, कर्मचारी पगार, धान खरेदी, टोकन व कस्टम टेबल्स) पूर्ण `.json` फाईल डाउनलोड व रिस्टोअर करता येते.
+                </p>
+                <div className="mb-4 p-4 bg-slate-50 dark:bg-slate-700/30 rounded-lg border dark:border-slate-600">
+                    <p className="text-sm text-slate-600 dark:text-slate-300 mb-3 flex items-center gap-2"><Check size={16} className="text-green-600" />Last JSON Backup: <b>{lastBackupStr}</b></p>
                     <div className="flex items-center justify-between pt-3 border-t dark:border-slate-600">
                         <div className="flex items-center gap-3">
                             <div className={`p-2 rounded-full ${settings.autoBackupOnLogout ? 'bg-green-100 text-green-600' : 'bg-slate-200 text-slate-500'}`}>{settings.autoBackupOnLogout ? <Download size={20} /> : <AlertCircle size={20} />}</div>
-                            <p className="font-bold text-slate-800 dark:text-white text-sm">Auto Backup on Logout</p>
+                            <div>
+                                <p className="font-bold text-slate-800 dark:text-white text-sm">Auto Backup on Logout</p>
+                                <p className="text-[11px] text-slate-500 dark:text-slate-400">लॉगआउट करताना संगणकात/मोबाईलवर आपोआप JSON फाईल सेव्ह होईल</p>
+                            </div>
                         </div>
                         <label className="relative inline-flex items-center cursor-pointer">
                             <input type="checkbox" className="sr-only peer" checked={settings.autoBackupOnLogout || false} onChange={toggleAutoBackup} />
@@ -492,7 +348,7 @@ const Settings = () => {
                     </div>
                 </div>
                 <button onClick={handleDownloadBackup} disabled={isLoading} className="w-full p-4 border dark:border-slate-600 rounded-lg bg-blue-50 dark:bg-blue-900/20 hover:bg-blue-100 dark:hover:bg-blue-900/40 text-left transition disabled:opacity-50 flex items-center justify-between mb-3">
-                    <div className="flex items-center gap-3 font-bold text-blue-700 dark:text-blue-300"><Download size={24} /> Download JSON Backup</div>
+                    <div className="flex items-center gap-3 font-bold text-blue-700 dark:text-blue-300"><Download size={24} /> Download Complete JSON Backup</div>
                     <Download size={20} className="text-blue-400" />
                 </button>
                 <div className="relative w-full">
@@ -618,91 +474,6 @@ const Settings = () => {
                         </div>
                     );
                 })()}
-            </div>
-
-            {/* Google Drive Backup Section */}
-            <div className="bg-white dark:bg-slate-800 p-3 rounded-xl shadow-sm border dark:border-slate-700 mb-2 relative overflow-hidden">
-                <div className="absolute top-0 right-0 p-4 opacity-10">
-                    <Cloud size={100} />
-                </div>
-
-                <h3 className="font-bold text-lg mb-2 flex items-center gap-2 text-slate-800 dark:text-white relative z-10">
-                    <img src="https://upload.wikimedia.org/wikipedia/commons/1/12/Google_Drive_icon_%282020%29.svg" alt="Drive" className="w-6 h-6" />
-                    Google Account Backup
-                </h3>
-
-                {/* Account Status */}
-                <div className="bg-slate-50 dark:bg-slate-700/50 rounded-xl p-4 mb-2 border dark:border-slate-600 relative z-10">
-                    {!accessToken ? (
-                        <div className="flex items-center justify-between">
-                            <div>
-                                <h4 className="font-bold text-slate-700 dark:text-slate-200">Not Connected</h4>
-                                <p className="text-xs text-slate-500">Sign in to backup to Google Drive</p>
-                            </div>
-                            <button
-                                onClick={googleLogin}
-                                className="bg-white text-slate-700 border border-slate-300 px-4 py-2 rounded-lg font-bold text-sm shadow-sm hover:bg-slate-50 flex items-center gap-2 transition"
-                            >
-                                <img src="https://www.svgrepo.com/show/475656/google-color.svg" className="w-5 h-5" alt="G" />
-                                Add Account
-                            </button>
-                        </div>
-                    ) : (
-                        <div className="flex items-center justify-between">
-                            <div className="flex items-center gap-3">
-                                {googleUser?.picture ? (
-                                    <img src={googleUser.picture} alt="Profile" className="w-10 h-10 rounded-full border-2 border-green-500" />
-                                ) : (
-                                    <div className="w-10 h-10 rounded-full bg-blue-100 flex items-center justify-center text-blue-600 font-bold">
-                                        {googleUser?.name?.charAt(0) || 'G'}
-                                    </div>
-                                )}
-                                <div>
-                                    <h4 className="font-bold text-slate-800 dark:text-white">{googleUser?.name || 'Google User'}</h4>
-                                    <p className="text-xs text-slate-500">{googleUser?.email}</p>
-                                </div>
-                            </div>
-                            <button
-                                onClick={googleLogout}
-                                className="text-red-500 hover:bg-red-50 p-2 rounded-lg transition"
-                                title="Sign Out"
-                            >
-                                <LogOut size={20} />
-                            </button>
-                        </div>
-                    )}
-                </div>
-
-                {/* Actions */}
-                <div className="space-y-3 relative z-10">
-                    <div className="flex items-center justify-between gap-4">
-                        <div className="flex-1">
-                            <p className="text-xs text-slate-500 mb-1">Last Backup: {driveStatus || "Checking..."}</p>
-                            <button
-                                onClick={handleGoogleDriveBackup}
-                                disabled={!accessToken || isBackingUpDrive}
-                                className={`w-full py-3 rounded-lg font-bold text-sm flex items-center justify-center gap-2 transition ${!accessToken ? 'bg-slate-100 text-slate-400 cursor-not-allowed dark:bg-slate-700 dark:text-slate-500' : 'bg-green-600 hover:bg-green-700 text-white shadow-md'}`}
-                            >
-                                {isBackingUpDrive ? <Loader2 size={18} className="animate-spin" /> : <Cloud size={18} />}
-                                {isBackingUpDrive ? 'Backing Up...' : 'Back Up Now'}
-                            </button>
-                        </div>
-                        <div className="flex-1">
-                            <p className="text-xs text-slate-500 mb-1">Restore Data</p>
-                            <button
-                                onClick={handleGoogleDriveRestore}
-                                disabled={!accessToken || isRestoringDrive}
-                                className={`w-full py-3 rounded-lg font-bold text-sm flex items-center justify-center gap-2 transition ${!accessToken ? 'bg-slate-100 text-slate-400 cursor-not-allowed dark:bg-slate-700 dark:text-slate-500' : 'bg-white border-2 border-slate-200 text-slate-700 hover:bg-slate-50 dark:bg-slate-800 dark:border-slate-600 dark:text-white'}`}
-                            >
-                                {isRestoringDrive ? <Loader2 size={18} className="animate-spin" /> : <RefreshCw size={18} />}
-                                {isRestoringDrive ? 'Restoring...' : 'Restore'}
-                            </button>
-                        </div>
-                    </div>
-                    <p className="text-[10px] text-slate-400 text-center flex items-center justify-center gap-1">
-                        <Lock size={10} /> End-to-end encrypted on your device before upload
-                    </p>
-                </div>
             </div>
 
             <div className="bg-white dark:bg-slate-800 p-3 rounded-xl shadow-sm border dark:border-slate-700 mb-2">
