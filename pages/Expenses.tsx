@@ -8,7 +8,6 @@ import { TransactionType, StaffSalary, StaffMemberProfile, SalaryStatementSettin
 import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip, Legend } from 'recharts';
 import { Capacitor } from '@capacitor/core';
 import { Share } from '@capacitor/share';
-import { downloadBlob } from '../utils/downloadUtils';
 import {
     SalaryStatementFormat,
     SalaryNumeralStyle,
@@ -24,9 +23,13 @@ import {
     cleanDesignationLabel,
     computeSalaryStatementTotals,
     buildSalaryStatementPeriodText,
+    doesSalaryMatchYearFilter,
+    buildAvailableYearFilterOptions,
     exportSalaryStatementExcel,
     buildDraftSalaryFromProfile
 } from '../utils/salaryStatementUtils';
+
+const SALARY_UI_FONT = "'Nirmala UI', 'Segoe UI', Roboto, 'Noto Sans Devanagari', Arial, sans-serif";
 
 const EXPENSE_CATEGORIES = [
     'Office Expenses (कार्यालयीन खर्च)',
@@ -162,6 +165,7 @@ const Expenses = () => {
 
     // Salary Filters
     const [salaryFilterMonth, setSalaryFilterMonth] = useState(format(new Date(), 'yyyy-MM'));
+    const [salaryFilterYear, setSalaryFilterYear] = useState<string>(() => String(new Date().getFullYear()));
     const [salaryFilterStatus, setSalaryFilterStatus] = useState<'All' | 'Paid' | 'Pending' | 'Partial'>('All');
     const [salaryFilterEmployee, setSalaryFilterEmployee] = useState<string>('All');
     const [salaryFilterType, setSalaryFilterType] = useState<'All' | 'Permanent' | 'Daily Wage' | 'Contract'>('All');
@@ -188,18 +192,42 @@ const Expenses = () => {
         return Object.entries(grouped).map(([name, value]) => ({ name, value }));
     }, [expenses]);
 
-    // Filter salaries (supports Single Month OR All Months unified view)
+    const availableSalaryYears = useMemo(
+        () => buildAvailableYearFilterOptions(staffSalaries, numeralStyle),
+        [staffSalaries, numeralStyle]
+    );
+
+    // Filter salaries (supports Single Month, Yearly/FY, or All Months unified view)
     const filteredSalaries = useMemo(() => {
+        const chronological = periodScope === 'yearly' || salaryFilterEmployee !== 'All';
         return staffSalaries
             .filter(s => {
-                const matchesMonth = periodScope === 'all_months' || s.month === salaryFilterMonth;
+                const matchesMonth =
+                    periodScope === 'all_months'
+                        ? true
+                        : periodScope === 'yearly'
+                        ? doesSalaryMatchYearFilter(s.month, salaryFilterYear)
+                        : s.month === salaryFilterMonth;
                 const matchesStatus = salaryFilterStatus === 'All' || s.paymentStatus === salaryFilterStatus;
-                const matchesEmployee = salaryFilterEmployee === 'All' || s.employeeName === salaryFilterEmployee;
+                const matchesEmployee =
+                    salaryFilterEmployee === 'All' || s.employeeName.trim() === salaryFilterEmployee;
                 const matchesType = salaryFilterType === 'All' || s.employeeType === salaryFilterType;
                 return matchesMonth && matchesStatus && matchesEmployee && matchesType;
             })
-            .sort((a, b) => b.month.localeCompare(a.month) || a.timestamp - b.timestamp);
-    }, [staffSalaries, periodScope, salaryFilterMonth, salaryFilterStatus, salaryFilterEmployee, salaryFilterType]);
+            .sort((a, b) =>
+                chronological
+                    ? a.month.localeCompare(b.month) || a.timestamp - b.timestamp
+                    : b.month.localeCompare(a.month) || a.timestamp - b.timestamp
+            );
+    }, [
+        staffSalaries,
+        periodScope,
+        salaryFilterMonth,
+        salaryFilterYear,
+        salaryFilterStatus,
+        salaryFilterEmployee,
+        salaryFilterType
+    ]);
 
     // Merge Staff Master + historical StaffSalary names for dropdowns & quick-pick
     const knownEmployeesForQuickPick = useMemo(() => {
@@ -226,12 +254,18 @@ const Expenses = () => {
         return Array.from(map.values());
     }, [staffProfiles, staffSalaries]);
 
-    const uniqueEmployees = useMemo(() => {
-        const names = new Set<string>();
-        staffSalaries.forEach(s => names.add(s.employeeName));
-        staffProfiles.forEach(p => names.add(p.employeeName));
-        return Array.from(names).sort();
-    }, [staffSalaries, staffProfiles]);
+    // Derive Employee filter options strictly from actual StaffSalary records so count matches records shown
+    const uniqueSalaryEmployees = useMemo(() => {
+        const countMap = new Map<string, number>();
+        staffSalaries.forEach(s => {
+            const cleanName = s.employeeName.trim();
+            if (!cleanName) return;
+            countMap.set(cleanName, (countMap.get(cleanName) || 0) + 1);
+        });
+        return Array.from(countMap.entries())
+            .map(([name, count]) => ({ name, count }))
+            .sort((a, b) => a.name.localeCompare(b.name, ['mr', 'en']));
+    }, [staffSalaries]);
 
     const salaryStats = useMemo(() => {
         const totals = computeSalaryStatementTotals(filteredSalaries);
@@ -443,6 +477,7 @@ const Expenses = () => {
                 numeralStyle,
                 periodScope,
                 filterMonth: salaryFilterMonth,
+                filterYear: salaryFilterYear,
                 employeeFilter: salaryFilterEmployee,
                 statementSettings: salaryStatementSettings,
                 chequeNoOverride: statementChequeOverride
@@ -617,7 +652,8 @@ const Expenses = () => {
             periodScope,
             salaryFilterMonth,
             salaryFilterEmployee,
-            numeralStyle
+            numeralStyle,
+            salaryFilterYear
         );
 
         let text = `📊 *${salaryStatementSettings.societyTitle}*\n`;
@@ -660,8 +696,15 @@ const Expenses = () => {
     };
 
     const statementPeriodText = useMemo(
-        () => buildSalaryStatementPeriodText(periodScope, salaryFilterMonth, salaryFilterEmployee, numeralStyle),
-        [periodScope, salaryFilterMonth, salaryFilterEmployee, numeralStyle]
+        () =>
+            buildSalaryStatementPeriodText(
+                periodScope,
+                salaryFilterMonth,
+                salaryFilterEmployee,
+                numeralStyle,
+                salaryFilterYear
+            ),
+        [periodScope, salaryFilterMonth, salaryFilterYear, salaryFilterEmployee, numeralStyle]
     );
 
     const activeStatementTitle = useMemo(() => {
@@ -908,7 +951,7 @@ const Expenses = () => {
 
             {/* Staff Salary Tab Content */}
             {activeTab === 'salary' && (
-                <div className="space-y-4">
+                <div className="space-y-4" style={{ fontFamily: SALARY_UI_FONT }}>
                     {/* Summary Cards */}
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                         <div className="bg-white dark:bg-slate-800 p-4 rounded-2xl shadow-sm border dark:border-slate-700">
@@ -980,13 +1023,13 @@ const Expenses = () => {
                         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                             <div>
                                 <label className="text-[10px] font-black text-slate-500 uppercase block mb-1">
-                                    कालावधी (Scope / Month)
+                                    कालावधी (महिना / वर्ष / सर्व)
                                 </label>
-                                <div className="flex gap-1 mb-1.5">
+                                <div className="grid grid-cols-3 gap-1 mb-1.5">
                                     <button
                                         type="button"
                                         onClick={() => setPeriodScope('single_month')}
-                                        className={`flex-1 py-1 px-2 rounded-lg text-[11px] font-bold border transition ${
+                                        className={`py-1 px-1.5 rounded-lg text-[10px] font-bold border transition ${
                                             periodScope === 'single_month'
                                                 ? 'bg-indigo-600 text-white border-indigo-600'
                                                 : 'bg-slate-50 dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
@@ -996,14 +1039,25 @@ const Expenses = () => {
                                     </button>
                                     <button
                                         type="button"
+                                        onClick={() => setPeriodScope('yearly')}
+                                        className={`py-1 px-1.5 rounded-lg text-[10px] font-bold border transition ${
+                                            periodScope === 'yearly'
+                                                ? 'bg-indigo-600 text-white border-indigo-600'
+                                                : 'bg-slate-50 dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                                        }`}
+                                    >
+                                        वर्ष निहाय
+                                    </button>
+                                    <button
+                                        type="button"
                                         onClick={() => setPeriodScope('all_months')}
-                                        className={`flex-1 py-1 px-2 rounded-lg text-[11px] font-bold border transition ${
+                                        className={`py-1 px-1.5 rounded-lg text-[10px] font-bold border transition ${
                                             periodScope === 'all_months'
                                                 ? 'bg-indigo-600 text-white border-indigo-600'
                                                 : 'bg-slate-50 dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
                                         }`}
                                     >
-                                        सर्व महिने एकत्र
+                                        सर्व महिने
                                     </button>
                                 </div>
                                 {periodScope === 'single_month' && (
@@ -1013,6 +1067,19 @@ const Expenses = () => {
                                         onChange={e => setSalaryFilterMonth(e.target.value)}
                                         className="w-full p-2 border dark:border-slate-600 rounded-xl bg-slate-50 dark:bg-slate-900 text-xs font-bold"
                                     />
+                                )}
+                                {periodScope === 'yearly' && (
+                                    <select
+                                        value={salaryFilterYear}
+                                        onChange={e => setSalaryFilterYear(e.target.value)}
+                                        className="w-full p-2 border dark:border-slate-600 rounded-xl bg-slate-50 dark:bg-slate-900 text-xs font-bold"
+                                    >
+                                        {availableSalaryYears.map(opt => (
+                                            <option key={opt.value} value={opt.value}>
+                                                {opt.label}
+                                            </option>
+                                        ))}
+                                    </select>
                                 )}
                             </div>
 
@@ -1025,9 +1092,13 @@ const Expenses = () => {
                                     onChange={e => setSalaryFilterEmployee(e.target.value)}
                                     className="w-full p-2.5 border dark:border-slate-600 rounded-xl bg-slate-50 dark:bg-slate-900 text-xs font-bold"
                                 >
-                                    <option value="All">सर्व कर्मचारी ({uniqueEmployees.length})</option>
-                                    {uniqueEmployees.map(name => (
-                                        <option key={name} value={name}>{name}</option>
+                                    <option value="All">
+                                        सर्व कर्मचारी ({formatSalaryTextByNumeralStyle(uniqueSalaryEmployees.length, numeralStyle)})
+                                    </option>
+                                    {uniqueSalaryEmployees.map(emp => (
+                                        <option key={emp.name} value={emp.name}>
+                                            {emp.name} ({formatSalaryTextByNumeralStyle(emp.count, numeralStyle)} नोंदी)
+                                        </option>
                                     ))}
                                 </select>
                             </div>
@@ -1274,7 +1345,7 @@ const Expenses = () => {
                                                     const monthDisp = formatSalaryMonthLabel(
                                                         salary.month,
                                                         numeralStyle,
-                                                        periodScope === 'all_months'
+                                                        periodScope !== 'single_month'
                                                     );
                                                     const daysDisp =
                                                         salary.presentDays && salary.presentDays > 0
@@ -1542,7 +1613,7 @@ const Expenses = () => {
 
             {/* Add/Edit Salary Modal */}
             {showSalaryModal && (
-                <div className="fixed inset-0 bg-black/70 z-[80] flex items-center justify-center p-4 backdrop-blur-sm overflow-y-auto">
+                <div className="fixed inset-0 bg-black/70 z-[80] flex items-center justify-center p-4 backdrop-blur-sm overflow-y-auto" style={{ fontFamily: SALARY_UI_FONT }}>
                     <div className="bg-white dark:bg-slate-800 rounded-3xl shadow-2xl w-full max-w-2xl border dark:border-slate-700 overflow-hidden animate-fade-in-up my-8">
                         <div className="p-4 bg-slate-900 text-white flex justify-between items-center">
                             <h3 className="font-black text-lg">{editingSalary ? 'पगार नोंद सुधारा (EDIT)' : 'नवीन पगार नोंद (NEW SALARY)'}</h3>
@@ -1835,7 +1906,7 @@ const Expenses = () => {
 
             {/* Staff Master Directory Modal */}
             {showStaffMasterModal && (
-                <div className="fixed inset-0 bg-black/70 z-[80] flex items-center justify-center p-4 backdrop-blur-sm overflow-y-auto">
+                <div className="fixed inset-0 bg-black/70 z-[80] flex items-center justify-center p-4 backdrop-blur-sm overflow-y-auto" style={{ fontFamily: SALARY_UI_FONT }}>
                     <div className="bg-white dark:bg-slate-800 rounded-3xl shadow-2xl w-full max-w-3xl border dark:border-slate-700 overflow-hidden animate-fade-in-up my-6">
                         <div className="p-4 bg-slate-900 text-white flex justify-between items-center">
                             <div>
@@ -2011,7 +2082,7 @@ const Expenses = () => {
 
             {/* Quick Batch Monthly Salary Sheet Generator Modal */}
             {showBatchMonthModal && (
-                <div className="fixed inset-0 bg-black/70 z-[80] flex items-center justify-center p-3 sm:p-6 backdrop-blur-sm overflow-y-auto">
+                <div className="fixed inset-0 bg-black/70 z-[80] flex items-center justify-center p-3 sm:p-6 backdrop-blur-sm overflow-y-auto" style={{ fontFamily: SALARY_UI_FONT }}>
                     <div className="bg-white dark:bg-slate-800 rounded-3xl shadow-2xl w-full max-w-5xl border dark:border-slate-700 overflow-hidden animate-fade-in-up my-4">
                         <div className="p-4 bg-indigo-900 text-white flex justify-between items-center gap-3">
                             <div>
@@ -2267,7 +2338,7 @@ const Expenses = () => {
 
         {/* Dedicated Official A4 Print View for Staff Salary Statement */}
         {activeTab === 'salary' && (
-            <div className="hidden print:block bg-white text-black p-6">
+            <div className="hidden print:block bg-white text-black p-6" style={{ fontFamily: SALARY_UI_FONT }}>
                 <div className="text-center font-bold text-lg pb-2">
                     {activeStatementTitle}
                 </div>
@@ -2313,7 +2384,7 @@ const Expenses = () => {
                                 <td className="border border-black p-1.5 text-left font-medium">{salary.employeeName}</td>
                                 <td className="border border-black p-1.5 text-center">{cleanDesignationLabel(salary.designation)}</td>
                                 <td className="border border-black p-1.5 text-center">
-                                    {formatSalaryMonthLabel(salary.month, numeralStyle, periodScope === 'all_months')}
+                                    {formatSalaryMonthLabel(salary.month, numeralStyle, periodScope !== 'single_month')}
                                 </td>
                                 {statementFormat === 'daily_wage' ? (
                                     <>

@@ -4,7 +4,60 @@ import { saveWorkbookBlob } from './reportExcelBuilders';
 
 export type SalaryStatementFormat = 'regular' | 'daily_wage';
 export type SalaryNumeralStyle = 'mr' | 'en';
-export type SalaryPeriodScope = 'single_month' | 'all_months';
+export type SalaryPeriodScope = 'single_month' | 'yearly' | 'all_months';
+
+export const doesSalaryMatchYearFilter = (monthStr: string, yearFilter: string): boolean => {
+  if (!monthStr || !yearFilter) return true;
+  if (yearFilter.startsWith('FY:')) {
+    const startYr = Number(yearFilter.slice(3, 7));
+    if (!Number.isFinite(startYr)) return true;
+    const fromMonth = `${startYr}-04`;
+    const toMonth = `${startYr + 1}-03`;
+    return monthStr >= fromMonth && monthStr <= toMonth;
+  }
+  return monthStr.startsWith(`${yearFilter}-`);
+};
+
+export const buildAvailableYearFilterOptions = (
+  records: StaffSalary[],
+  numeralStyle: SalaryNumeralStyle
+): Array<{ value: string; label: string }> => {
+  const calendarYears = new Set<number>();
+  const fyStartYears = new Set<number>();
+  const now = new Date();
+  const curYr = now.getFullYear();
+  calendarYears.add(curYr);
+  fyStartYears.add(now.getMonth() < 3 ? curYr - 1 : curYr);
+
+  records.forEach(r => {
+    const [yStr, mStr] = (r.month || '').split('-');
+    const y = Number(yStr);
+    const m = Number(mStr);
+    if (Number.isFinite(y) && y > 1990) {
+      calendarYears.add(y);
+      if (Number.isFinite(m) && m >= 1 && m <= 12) {
+        fyStartYears.add(m <= 3 ? y - 1 : y);
+      }
+    }
+  });
+
+  const fyOptions = Array.from(fyStartYears)
+    .sort((a, b) => b - a)
+    .map(y => {
+      const nextShort = String(y + 1).slice(-2);
+      const disp = formatSalaryTextByNumeralStyle(`${y}-${nextShort}`, numeralStyle);
+      return { value: `FY:${y}-${nextShort}`, label: `आर्थिक वर्ष ${disp} (एप्रिल-मार्च)` };
+    });
+
+  const calOptions = Array.from(calendarYears)
+    .sort((a, b) => b - a)
+    .map(y => ({
+      value: String(y),
+      label: `सन ${formatSalaryTextByNumeralStyle(y, numeralStyle)} (जाने-डिसें)`
+    }));
+
+  return [...fyOptions, ...calOptions];
+};
 
 export const SALARY_MARATHI_MONTHS: Record<string, string> = {
   '01': 'जानेवारी',
@@ -140,6 +193,7 @@ export interface BuildSalaryExcelParams {
   numeralStyle: SalaryNumeralStyle;
   periodScope: SalaryPeriodScope;
   filterMonth: string;
+  filterYear?: string;
   employeeFilter: string;
   statementSettings: SalaryStatementSettings;
   chequeNoOverride?: string;
@@ -149,12 +203,22 @@ export const buildSalaryStatementPeriodText = (
   periodScope: SalaryPeriodScope,
   filterMonth: string,
   employeeFilter: string,
-  numeralStyle: SalaryNumeralStyle
+  numeralStyle: SalaryNumeralStyle,
+  filterYear?: string
 ): string => {
-  const basePeriod =
-    periodScope === 'all_months'
-      ? 'सर्व महिने एकत्रित पगार स्टेटमेंट'
-      : `माहे ${formatSalaryMonthLabel(filterMonth, numeralStyle, true)}`;
+  let basePeriod = '';
+  if (periodScope === 'all_months') {
+    basePeriod = 'सर्व महिने एकत्रित पगार स्टेटमेंट';
+  } else if (periodScope === 'yearly') {
+    const yr = filterYear || String(new Date().getFullYear());
+    if (yr.startsWith('FY:')) {
+      basePeriod = `आर्थिक वर्ष ${formatSalaryTextByNumeralStyle(yr.slice(3), numeralStyle)} पगार स्टेटमेंट`;
+    } else {
+      basePeriod = `सन ${formatSalaryTextByNumeralStyle(yr, numeralStyle)} पगार स्टेटमेंट`;
+    }
+  } else {
+    basePeriod = `माहे ${formatSalaryMonthLabel(filterMonth, numeralStyle, true)}`;
+  }
 
   if (employeeFilter && employeeFilter !== 'All') {
     return `${basePeriod} (${employeeFilter})`;
@@ -168,6 +232,7 @@ export const buildSalaryStatementWorkbook = ({
   numeralStyle,
   periodScope,
   filterMonth,
+  filterYear,
   employeeFilter,
   statementSettings,
   chequeNoOverride
@@ -183,7 +248,13 @@ export const buildSalaryStatementWorkbook = ({
   ).trim();
   const chequeNo = (chequeNoOverride ?? statementSettings.defaultChequeNo ?? '').trim();
 
-  const periodText = buildSalaryStatementPeriodText(periodScope, filterMonth, employeeFilter, numeralStyle);
+  const periodText = buildSalaryStatementPeriodText(
+    periodScope,
+    filterMonth,
+    employeeFilter,
+    numeralStyle,
+    filterYear
+  );
   const chequeDisplay = chequeNo
     ? `चेक क्र. ${formatSalaryTextByNumeralStyle(chequeNo, numeralStyle)}`
     : 'चेक क्र.';
@@ -192,7 +263,7 @@ export const buildSalaryStatementWorkbook = ({
     : `संस्थेचे नाव :- ${formatSalaryTextByNumeralStyle(societyTitle, numeralStyle)}`;
 
   const totals = computeSalaryStatementTotals(records);
-  const includeYearInRowMonth = periodScope === 'all_months';
+  const includeYearInRowMonth = periodScope !== 'single_month';
 
   const headers =
     statementFormat === 'daily_wage'
@@ -457,7 +528,11 @@ export const buildSalaryStatementWorkbook = ({
   XLSXStyle.utils.book_append_sheet(wb, ws, sheetName);
 
   const safePeriod =
-    periodScope === 'all_months' ? 'All_Months' : filterMonth.replace(/[^0-9-]/g, '_');
+    periodScope === 'all_months'
+      ? 'All_Months'
+      : periodScope === 'yearly'
+      ? (filterYear || 'Year').replace(/[^A-Za-z0-9-]/g, '_')
+      : filterMonth.replace(/[^0-9-]/g, '_');
   const filePrefix = statementFormat === 'daily_wage' ? 'DailyWage_Statement' : 'Salary_Statement';
   const filename = `${filePrefix}_${safePeriod}.xlsx`;
 
