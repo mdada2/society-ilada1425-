@@ -26,6 +26,8 @@ export interface SocietyBank {
   accountNo: string;
   accountType: 'Current' | 'Savings' | 'KCC';
   balance: number;
+  branchName?: string;
+  ifscCode?: string;
 }
 
 export interface AuditNote {
@@ -34,6 +36,10 @@ export interface AuditNote {
   subject: string;
   description: string;
   status: 'Pending' | 'Resolved';
+  auditYear?: string;
+  auditGrade?: 'अ' | 'ब' | 'क' | 'सामान्य';
+  complianceDate?: string;
+  complianceRemarks?: string;
 }
 
 export interface Transaction {
@@ -57,6 +63,7 @@ export interface Transaction {
   bankId?: string; // Link to society bank if it's a bank transaction
   receiptUrl?: string; // Image of the bill
   isGovtWaiver?: boolean;
+  isInternalBankTransfer?: boolean; // Bank-to-bank transfer (neutral for Cash in Hand)
 }
 
 export interface StaffSalary {
