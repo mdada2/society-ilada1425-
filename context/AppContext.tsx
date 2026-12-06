@@ -1216,6 +1216,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           if (transaction.type === TransactionType.CREDIT) {
             if (transaction.accountType === AccountType.SAVINGS) updatedMember.savingsBalance += amt;
             if (transaction.accountType === AccountType.SHARES) updatedMember.shareBalance += amt;
+            if (transaction.accountType === AccountType.FD) updatedMember.fdBalance = (updatedMember.fdBalance || 0) + amt;
             if (transaction.accountType === AccountType.LOAN) {
               if (transaction.interestAccrued) updatedMember.loanInterestDue += transaction.interestAccrued;
               if (transaction.interestPaid) updatedMember.loanInterestDue -= transaction.interestPaid;
@@ -1231,6 +1232,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           } else {
             if (transaction.accountType === AccountType.SAVINGS) updatedMember.savingsBalance -= amt;
             if (transaction.accountType === AccountType.SHARES) updatedMember.shareBalance -= amt;
+            if (transaction.accountType === AccountType.FD) updatedMember.fdBalance = (updatedMember.fdBalance || 0) - amt;
             if (transaction.accountType === AccountType.LOAN) {
               if (updatedMember.loanPrincipal < 0) {
                 updatedMember.loanPrincipal = 0;
@@ -1298,6 +1300,16 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     if (!guardWrite('delete')) return false;
     const transaction = transactions.find(t => t.id === transactionId);
     if (!transaction) return false;
+
+    const linkedIds = new Set<string>([
+      transactionId,
+      `FUND-BF-${transactionId}`,
+      `FUND-JF-${transactionId}`,
+      `FUND-BF-OUT-${transactionId}`,
+      `FUND-JF-OUT-${transactionId}`,
+    ]);
+    const txnsToDelete = transactions.filter(t => linkedIds.has(t.id));
+
     if (transaction.memberId) {
       setMembers(prevMembers => prevMembers.map(member => {
         if (member.id === transaction.memberId) {
@@ -1306,6 +1318,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           if (transaction.type === TransactionType.CREDIT) {
             if (transaction.accountType === AccountType.SAVINGS) updatedMember.savingsBalance -= amt;
             if (transaction.accountType === AccountType.SHARES) updatedMember.shareBalance -= amt;
+            if (transaction.accountType === AccountType.FD) updatedMember.fdBalance = (updatedMember.fdBalance || 0) - amt;
             if (transaction.accountType === AccountType.LOAN) {
               updatedMember.loanPrincipal += (transaction.principalPaid || 0);
               updatedMember.loanInterestDue += (transaction.interestPaid || 0);
@@ -1318,6 +1331,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           } else {
             if (transaction.accountType === AccountType.SAVINGS) updatedMember.savingsBalance += amt;
             if (transaction.accountType === AccountType.SHARES) updatedMember.shareBalance += amt;
+            if (transaction.accountType === AccountType.FD) updatedMember.fdBalance = (updatedMember.fdBalance || 0) + amt;
             if (transaction.accountType === AccountType.LOAN) {
               updatedMember.loanPrincipal -= amt;
               if (updatedMember.loanPrincipal < 0) {
@@ -1335,18 +1349,22 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       }));
     }
 
-    // Revert bank balance adjustment for any transaction linked to a bank
-    if (transaction.bankId) {
+    // Revert bank balance adjustments for the primary transaction and any linked fund transfers
+    const bankDeltas = new Map<string, number>();
+    txnsToDelete.forEach(t => {
+      if (t.bankId) {
+        const revertDelta = t.type === TransactionType.CREDIT ? -Number(t.amount || 0) : Number(t.amount || 0);
+        bankDeltas.set(t.bankId, (bankDeltas.get(t.bankId) || 0) + revertDelta);
+      }
+    });
+    if (bankDeltas.size > 0) {
       setSocietyBanks(prev => prev.map(b => {
-        if (b.id === transaction.bankId) {
-          // Revert balance
-          return { ...b, balance: transaction.type === TransactionType.CREDIT ? b.balance - transaction.amount : b.balance + transaction.amount };
-        }
-        return b;
+        const delta = bankDeltas.get(b.id);
+        return delta ? { ...b, balance: b.balance + delta } : b;
       }));
     }
 
-    setTransactions(prev => prev.filter(t => t.id !== transactionId));
+    setTransactions(prev => prev.filter(t => !linkedIds.has(t.id)));
     return true;
   };
 

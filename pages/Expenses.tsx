@@ -38,22 +38,11 @@ import {
     compressReceiptImage,
     formatExpenseCategoryShort,
     formatExpenseDateDisplay,
-    resolveExpenseModeLabel
+    resolveExpenseModeLabel,
+    SOCIETY_EXPENSE_CATEGORIES as EXPENSE_CATEGORIES
 } from '../utils/expenseStatementUtils';
 
 const SALARY_UI_FONT = "'Nirmala UI', 'Segoe UI', Roboto, 'Noto Sans Devanagari', Arial, sans-serif";
-
-const EXPENSE_CATEGORIES = [
-    'Office Expenses (कार्यालयीन खर्च)',
-    'Salary (पगार)',
-    'Tea/Refreshment (चहा-पाणी)',
-    'Stationery (स्टेशनरी)',
-    'Travel (प्रवास खर्च)',
-    'Maintenance (देखभाल)',
-    'Electricity (वीज बिल)',
-    'Audit Fees (ऑडिट फी)',
-    'Other (इतर)'
-];
 
 const COLORS = ['#ef4444', '#f97316', '#f59e0b', '#84cc16', '#10b981', '#06b6d4', '#3b82f6', '#6366f1', '#a855f7'];
 

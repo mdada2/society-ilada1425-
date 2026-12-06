@@ -22,6 +22,18 @@ export interface ExpenseFilterParams {
   searchQuery: string;
 }
 
+export const SOCIETY_EXPENSE_CATEGORIES = [
+  'Office Expenses (कार्यालयीन खर्च)',
+  'Salary (पगार)',
+  'Tea/Refreshment (चहा-पाणी)',
+  'Stationery (स्टेशनरी)',
+  'Travel (प्रवास खर्च)',
+  'Maintenance (देखभाल)',
+  'Electricity (वीज बिल)',
+  'Audit Fees (ऑडिट फी)',
+  'Other (इतर)',
+];
+
 export const isExpenseTransaction = (t: Transaction): boolean =>
   t.type === TransactionType.DEBIT &&
   (t.accountType === 'Expense' ||
