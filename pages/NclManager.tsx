@@ -41,7 +41,24 @@ export default function NclManager() {
     updateSettings,
     updateMember
   } = useApp();
-  const { showToast } = useDialog();
+  const { showToast, showConfirm } = useDialog();
+
+  const formatInr = (value: number) => Number(value || 0).toLocaleString('en-IN');
+
+  const handleDeleteRecord = async (record: NclRecord, memberName?: string) => {
+    const confirmed = await showConfirm({
+      title: 'Remove Member from NCL',
+      titleMr: 'NCL यादीतून सभासद काढा',
+      message: `Remove ${memberName || 'this member'} from NCL list?`,
+      messageMr: `${memberName || 'हा सभासद'} NCL यादीतून काढायचा का?`,
+      confirmTextMr: 'काढा',
+      cancelTextMr: 'रद्द',
+      confirmColor: 'red',
+    });
+    if (confirmed) {
+      deleteNclRecord(record.id);
+    }
+  };
 
   const [activeTab, setActiveTab] = useState<'manage' | 'print'>('manage');
   const [searchQuery, setSearchQuery] = useState('');
@@ -593,61 +610,68 @@ export default function NclManager() {
 
   return (
     <>
-      <div className="p-4 md:p-6 max-w-7xl mx-auto pb-32 animate-fade-in no-print">
+      <div className="w-full min-w-0 max-w-7xl mx-auto p-3 sm:p-4 md:p-6 pb-28 sm:pb-32 animate-fade-in no-print overflow-x-hidden">
       {/* Page Title & Actions */}
-      <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4 mb-6">
-        <div>
-          <h1 className="text-2xl font-bold text-slate-800 dark:text-white flex items-center gap-2">
-            <FileText className="text-blue-600" /> कमाल कर्ज मर्यादा पत्रके (NCL)
+      <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-3 sm:gap-4 mb-4 sm:mb-6">
+        <div className="min-w-0 w-full lg:w-auto">
+          <h1 className="text-lg sm:text-2xl font-bold text-slate-800 dark:text-white flex items-center gap-2 leading-snug">
+            <FileText className="text-blue-600 shrink-0" size={22} />
+            <span className="break-words">कमाल कर्ज मर्यादा पत्रके (NCL)</span>
           </h1>
-          <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+          <p className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400 mt-0.5 leading-relaxed">
             पतसंस्थेच्या सभासदांसाठी आराजीनिहाय (एकर) कर्ज मर्यादा यादी व्यवस्थापन
           </p>
         </div>
 
-        <div className="flex flex-col sm:flex-row flex-wrap gap-2 w-full lg:w-auto">
+        <div className="grid grid-cols-2 sm:flex sm:flex-wrap gap-2 w-full lg:w-auto">
           {/* Active Tab Toggle */}
           <button
             onClick={() => setActiveTab(activeTab === 'manage' ? 'print' : 'manage')}
-            className={`px-4 py-2 rounded-lg text-sm font-semibold flex items-center justify-center gap-2 shadow transition w-full sm:w-auto ${
+            className={`px-3 sm:px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold flex items-center justify-center gap-1.5 sm:gap-2 shadow-sm transition w-full sm:w-auto ${
               activeTab === 'print'
                 ? 'bg-slate-800 text-white dark:bg-white dark:text-slate-900'
                 : 'bg-white dark:bg-slate-800 border dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50'
             }`}
           >
-            {activeTab === 'print' ? <Edit2 size={16} /> : <Printer size={16} />}
-            {activeTab === 'print' ? 'नोंदणी व्ह्यू (Manage)' : 'प्रिंट प्रिव्ह्यू (Print View)'}
+            {activeTab === 'print' ? <Edit2 size={15} className="shrink-0" /> : <Printer size={15} className="shrink-0" />}
+            <span className="truncate sm:hidden">{activeTab === 'print' ? 'नोंदणी व्ह्यू' : 'प्रिंट प्रिव्ह्यू'}</span>
+            <span className="hidden sm:inline">{activeTab === 'print' ? 'नोंदणी व्ह्यू (Manage)' : 'प्रिंट प्रिव्ह्यू (Print View)'}</span>
           </button>
 
           {activeTab === 'print' && (
             <button
               onClick={() => window.print()}
-              className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 shadow flex items-center justify-center gap-2 font-semibold text-sm transition w-full sm:w-auto"
+              className="px-3 sm:px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 shadow-sm flex items-center justify-center gap-1.5 sm:gap-2 font-semibold text-xs sm:text-sm transition w-full sm:w-auto"
             >
-              <Printer size={16} /> प्रिंट करा
+              <Printer size={15} className="shrink-0" /> प्रिंट करा
             </button>
           )}
 
           {/* Excel Export Dropdown options */}
           <button
             onClick={handleExportExcelOfficial}
-            className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg shadow flex items-center justify-center gap-2 font-semibold text-sm transition w-full sm:w-auto"
+            className="px-3 sm:px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg shadow-sm flex items-center justify-center gap-1.5 sm:gap-2 font-semibold text-xs sm:text-sm transition w-full sm:w-auto"
             title="Export Official formatted Sheet"
           >
-            <Download size={16} /> Official Register Excel
+            <Download size={15} className="shrink-0" />
+            <span className="truncate sm:hidden">Official Excel</span>
+            <span className="hidden sm:inline">Official Register Excel</span>
           </button>
 
           {/* Import Template and Uploader buttons */}
           <button
             onClick={handleDownloadTemplate}
-            className="px-4 py-2 bg-slate-700 hover:bg-slate-800 text-white rounded-lg shadow flex items-center justify-center gap-2 font-semibold text-sm transition w-full sm:w-auto"
+            className="px-3 sm:px-4 py-2 bg-slate-700 hover:bg-slate-800 text-white rounded-lg shadow-sm flex items-center justify-center gap-1.5 sm:gap-2 font-semibold text-xs sm:text-sm transition w-full sm:w-auto"
             title="Download Template Sheet"
           >
-            <Download size={16} /> Template Download
+            <Download size={15} className="shrink-0" />
+            <span className="truncate sm:hidden">Template</span>
+            <span className="hidden sm:inline">Template Download</span>
           </button>
 
-          <label className="px-4 py-2 bg-blue-700 hover:bg-blue-800 text-white rounded-lg shadow flex items-center justify-center gap-2 font-semibold text-sm transition cursor-pointer w-full sm:w-auto text-center">
-            <Upload size={16} /> Import Excel
+          <label className={`${activeTab === 'print' ? 'col-span-2 sm:col-span-1' : ''} px-3 sm:px-4 py-2 bg-blue-700 hover:bg-blue-800 text-white rounded-lg shadow-sm flex items-center justify-center gap-1.5 sm:gap-2 font-semibold text-xs sm:text-sm transition cursor-pointer w-full sm:w-auto text-center`}>
+            <Upload size={15} className="shrink-0" />
+            <span className="truncate">Import Excel</span>
             <input
               type="file"
               ref={fileInputRef}
@@ -660,39 +684,41 @@ export default function NclManager() {
       </div>
 
       {activeTab === 'manage' ? (
-        <div className="space-y-6">
+        <div className="space-y-4 sm:space-y-6 min-w-0">
           {/* Settings & Stats */}
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+          <div className="grid grid-cols-2 md:grid-cols-3 gap-3 sm:gap-5">
             {/* Global Configuration Card */}
-            <div className="bg-white dark:bg-slate-800 p-5 rounded-2xl shadow-md border dark:border-slate-700 relative overflow-hidden flex flex-col justify-between">
+            <div className="col-span-2 md:col-span-1 bg-white dark:bg-slate-800 p-3.5 sm:p-5 rounded-2xl shadow-md border dark:border-slate-700 relative overflow-hidden min-w-0 flex flex-col justify-between">
               <div>
-                <div className="flex justify-between items-start mb-2">
-                  <h3 className="font-bold text-slate-800 dark:text-white flex items-center gap-2 text-sm">
-                    <Settings className="text-slate-400" size={18} /> NCL दर, मंडळ व वर्ष शीर्षक
+                <div className="flex justify-between items-start gap-2 mb-2">
+                  <h3 className="font-bold text-slate-800 dark:text-white flex items-center gap-1.5 text-xs sm:text-sm leading-snug">
+                    <Settings className="text-slate-400 shrink-0" size={16} /> NCL दर, मंडळ व वर्ष शीर्षक
                   </h3>
                   <button
                     onClick={() => {
                       if (!showConfig) syncConfigInputs();
                       setShowConfig(!showConfig);
                     }}
-                    className="text-xs text-blue-600 hover:underline font-bold"
+                    className="text-xs text-blue-600 hover:underline font-bold shrink-0 px-1.5 py-0.5 rounded bg-blue-50 dark:bg-blue-900/30"
                   >
                     {showConfig ? 'रद्द' : 'बदला'}
                   </button>
                 </div>
                 {!showConfig ? (
-                  <div className="space-y-2 mt-3 text-xs">
-                    <div className="border-b dark:border-slate-700/50 pb-2">
-                      <span className="text-slate-500 dark:text-slate-400 font-bold">प्रति एकर कर्ज मर्यादा दर:</span>
-                      <strong className="text-blue-600 dark:text-blue-400 font-mono text-sm ml-2">₹{Number(ratePerAcre).toLocaleString()}</strong>
-                    </div>
-                    <div className="border-b dark:border-slate-700/50 pb-2">
-                      <span className="text-slate-500 dark:text-slate-400 font-bold">डिफॉल्ट महसूल मंडळ:</span>
-                      <strong className="text-slate-700 dark:text-slate-200 ml-2">{defaultRevenueCircle}</strong>
+                  <div className="space-y-2 mt-2.5 text-xs">
+                    <div className="grid grid-cols-2 gap-2 border-b dark:border-slate-700/50 pb-2">
+                      <div>
+                        <span className="text-[11px] text-slate-500 dark:text-slate-400 font-bold block">प्रति एकर दर:</span>
+                        <strong className="text-blue-600 dark:text-blue-400 font-mono text-sm">₹{formatInr(ratePerAcre)}</strong>
+                      </div>
+                      <div>
+                        <span className="text-[11px] text-slate-500 dark:text-slate-400 font-bold block">महसूल मंडळ:</span>
+                        <strong className="text-slate-700 dark:text-slate-200 text-xs">{defaultRevenueCircle}</strong>
+                      </div>
                     </div>
                     <div className="pt-0.5">
-                      <span className="text-slate-500 dark:text-slate-400 font-bold block">पत्रक वर्ष / मथळा:</span>
-                      <strong className="text-slate-700 dark:text-slate-200 text-[11px] leading-snug block mt-0.5">{nclYearLabel}</strong>
+                      <span className="text-[11px] text-slate-500 dark:text-slate-400 font-bold block">पत्रक वर्ष / मथळा:</span>
+                      <strong className="text-slate-700 dark:text-slate-200 text-[11px] leading-snug block mt-0.5 break-words">{nclYearLabel}</strong>
                     </div>
                   </div>
                 ) : (
@@ -769,59 +795,59 @@ export default function NclManager() {
             </div>
 
             {/* Total Members Stats */}
-            <div className="bg-white dark:bg-slate-800 p-5 rounded-2xl shadow-md border dark:border-slate-700 flex flex-col justify-between">
+            <div className="col-span-1 bg-white dark:bg-slate-800 p-3.5 sm:p-5 rounded-2xl shadow-md border dark:border-slate-700 flex flex-col justify-between min-w-0">
               <div>
-                <span className="text-[10px] uppercase font-bold text-slate-400">NCL यादीतील एकूण सभासद</span>
-                <p className="text-3xl font-black text-slate-800 dark:text-white mt-1">{stats.count}</p>
+                <span className="text-[10px] uppercase font-bold text-slate-400 block leading-tight">NCL यादीतील सभासद</span>
+                <p className="text-2xl sm:text-3xl font-black text-slate-800 dark:text-white mt-1">{stats.count}</p>
               </div>
-              <div className="text-[10px] text-slate-400 mt-2">
-                एकूण १३९७ नोंदणीकृत सभासदांपैकी समाविष्ट संख्या
+              <div className="text-[10px] text-slate-400 mt-1.5 leading-snug">
+                एकूण {members.length} सभासदांपैकी समाविष्ट
               </div>
             </div>
 
             {/* Total Demand / Land */}
-            <div className="bg-white dark:bg-slate-800 p-5 rounded-2xl shadow-md border dark:border-slate-700 flex flex-col justify-between">
+            <div className="col-span-1 bg-white dark:bg-slate-800 p-3.5 sm:p-5 rounded-2xl shadow-md border dark:border-slate-700 flex flex-col justify-between min-w-0">
               <div>
-                <span className="text-[10px] uppercase font-bold text-slate-400">एकूण शेतजमीन / कर्ज मागणी</span>
-                <p className="text-2xl font-black text-emerald-600 dark:text-emerald-400 mt-1">
-                  {stats.totalLand.toFixed(2)} <span className="text-xs">एकर</span>
+                <span className="text-[10px] uppercase font-bold text-slate-400 block leading-tight">एकूण जमीन / कर्ज मागणी</span>
+                <p className="text-xl sm:text-2xl font-black text-emerald-600 dark:text-emerald-400 mt-1 leading-tight">
+                  {stats.totalLand.toFixed(2)} <span className="text-[11px] font-bold">एकर</span>
                 </p>
-                <p className="text-sm font-bold text-blue-600 mt-0.5">
-                  ₹{stats.totalDemandCash.toLocaleString()}
+                <p className="text-xs sm:text-sm font-bold text-blue-600 dark:text-blue-400 mt-0.5 font-mono truncate">
+                  ₹{formatInr(stats.totalDemandCash)}
                 </p>
               </div>
             </div>
           </div>
 
           {/* Add Member Card */}
-          <div className="bg-white dark:bg-slate-800 p-6 rounded-2xl shadow-md border dark:border-slate-700 space-y-4">
-            <h3 className="text-sm font-bold text-slate-800 dark:text-white">कर्ज मागणी नुसार सभासदाला NCL यादीत जोडा</h3>
+          <div className="bg-white dark:bg-slate-800 p-3.5 sm:p-5 rounded-2xl shadow-md border dark:border-slate-700 space-y-2.5 sm:space-y-3 min-w-0">
+            <h3 className="text-xs sm:text-sm font-bold text-slate-800 dark:text-white">कर्ज मागणी नुसार सभासदाला NCL यादीत जोडा</h3>
             <div className="relative">
               <input
                 type="text"
-                placeholder="सभासदाचे नाव, खाते क्रमांक किंवा गाव शोधून निवडा..."
+                placeholder="सभासदाचे नाव, खाते क्र. किंवा गाव शोधा..."
                 value={searchQuery}
                 onChange={e => setSearchQuery(e.target.value)}
-                className="w-full pl-10 pr-4 py-2 border dark:border-slate-700 rounded-lg bg-slate-50 dark:bg-slate-900 outline-none focus:ring-2 focus:ring-blue-500 transition text-sm text-slate-800 dark:text-slate-100"
+                className="w-full pl-9 pr-4 py-2 border dark:border-slate-700 rounded-lg bg-slate-50 dark:bg-slate-900 outline-none focus:ring-2 focus:ring-blue-500 transition text-xs sm:text-sm text-slate-800 dark:text-slate-100"
               />
-              <Search className="absolute left-3 top-2.5 text-slate-400" size={18} />
+              <Search className="absolute left-3 top-2.5 text-slate-400" size={16} />
 
               {searchQuery && (
-                <div className="absolute top-11 left-0 right-0 border dark:border-slate-700 rounded-lg max-h-60 overflow-y-auto bg-white dark:bg-slate-800 shadow-xl z-20">
+                <div className="absolute top-11 left-0 right-0 border dark:border-slate-700 rounded-xl max-h-64 overflow-y-auto bg-white dark:bg-slate-800 shadow-xl z-30">
                   {searchedMembers.length > 0 ? (
                     searchedMembers.map(m => (
                       <div
                         key={m.id}
                         onClick={() => handleAddMember(m.id)}
-                        className="p-3 hover:bg-blue-50 dark:hover:bg-slate-700 cursor-pointer flex justify-between items-center text-sm border-b dark:border-slate-700"
+                        className="p-2.5 sm:p-3 hover:bg-blue-50 dark:hover:bg-slate-700 cursor-pointer flex flex-col sm:flex-row sm:justify-between sm:items-center gap-1 text-xs sm:text-sm border-b dark:border-slate-700 last:border-b-0"
                       >
-                        <div>
+                        <div className="min-w-0">
                           <span className="font-bold text-slate-800 dark:text-slate-200">{m.name}</span>
-                          <span className="text-xs text-slate-500 ml-2">({m.village})</span>
+                          <span className="text-xs text-slate-500 ml-1.5">({m.village})</span>
                         </div>
-                        <div className="flex items-center gap-2">
-                          <span className="text-xs text-slate-400">क्रमांक: {m.memberNo} | जमीन: {m.landArea || '0'} एकर</span>
-                          <Plus size={16} className="text-blue-600" />
+                        <div className="flex items-center justify-between sm:justify-end gap-2">
+                          <span className="text-[11px] text-slate-400">क्र.: {m.memberNo} | जमीन: {m.landArea || '0'} एकर</span>
+                          <Plus size={16} className="text-blue-600 shrink-0" />
                         </div>
                       </div>
                     ))
@@ -833,25 +859,118 @@ export default function NclManager() {
             </div>
           </div>
 
-          {/* Records Table */}
-          <div className="bg-white dark:bg-slate-800 rounded-2xl shadow-md border dark:border-slate-700 overflow-hidden">
-            <div className="p-4 border-b dark:border-slate-700 bg-slate-50 dark:bg-slate-900 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2">
-              <div className="font-bold text-slate-700 dark:text-slate-300 text-sm">
-                NCL सभासद यादी (गावानुसार सॉर्ट केलेली)
+          {/* Records Table / Mobile Cards */}
+          <div className="bg-white dark:bg-slate-800 rounded-2xl shadow-md border dark:border-slate-700 overflow-hidden min-w-0">
+            <div className="p-3.5 sm:p-4 border-b dark:border-slate-700 bg-slate-50 dark:bg-slate-900 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2.5">
+              <div className="font-bold text-slate-700 dark:text-slate-300 text-xs sm:text-sm flex items-center gap-2 flex-wrap">
+                <span>NCL सभासद यादी (गावानुसार)</span>
+                <span className="px-2 py-0.5 rounded-full bg-blue-100 dark:bg-blue-900/40 text-blue-700 dark:text-blue-300 text-[11px] font-bold">
+                  {filteredNclRecords.length} नोंदी
+                </span>
               </div>
               <div className="relative w-full sm:w-64">
                 <input
                   type="text"
-                  placeholder="यादीतून नाव/क्रमांक शोधा..."
+                  placeholder="यादीतून नाव/क्रमांक/गाव शोधा..."
                   value={nclSearchQuery}
                   onChange={e => setNclSearchQuery(e.target.value)}
-                  className="w-full pl-8 pr-3 py-1.5 text-xs border dark:border-slate-700 rounded bg-white dark:bg-slate-800 outline-none focus:ring-1 focus:ring-blue-500 text-slate-800 dark:text-white"
+                  className="w-full pl-8 pr-3 py-1.5 text-xs border dark:border-slate-700 rounded-lg bg-white dark:bg-slate-800 outline-none focus:ring-1 focus:ring-blue-500 text-slate-800 dark:text-white"
                 />
                 <Search className="absolute left-2.5 top-2 text-slate-400" size={12} />
               </div>
             </div>
 
-            <div className="overflow-x-auto">
+            {/* Mobile Card View (< md) */}
+            <div className="md:hidden divide-y divide-slate-200 dark:divide-slate-700">
+              {filteredNclRecords.length > 0 ? (
+                filteredNclRecords.map((r, idx) => {
+                  const m = members.find(mem => mem.id === r.memberId);
+                  const totalAcres = r.wetPaddyAcres + r.dryPaddyAcres + r.summerCropAcres;
+                  const totalCash = totalAcres * ratePerAcre;
+
+                  return (
+                    <div key={r.id} className="p-3.5 space-y-2.5 hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300 font-mono text-[10px] font-bold">
+                              #{idx + 1}
+                            </span>
+                            <p className="font-bold text-sm text-slate-900 dark:text-white break-words">
+                              {m?.name || 'N/A'}
+                            </p>
+                          </div>
+                          <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                            क्र.: {m?.memberNo || 'N/A'} • गाव: {m?.village || 'N/A'} ({r.revenueCircle})
+                          </p>
+                          <p className="text-[11px] text-slate-400">
+                            हिस्से जमा: <span className="font-mono font-semibold text-slate-600 dark:text-slate-300">₹{formatInr(m?.shareBalance || 0)}</span>
+                          </p>
+                        </div>
+
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            onClick={() => setEditingRecord(r)}
+                            className="p-2 text-blue-600 bg-blue-50 dark:bg-blue-900/30 hover:bg-blue-100 rounded-lg transition"
+                            title="संपादन करा"
+                          >
+                            <Edit2 size={15} />
+                          </button>
+                          <button
+                            onClick={() => handleDeleteRecord(r, m?.name)}
+                            className="p-2 text-red-600 bg-red-50 dark:bg-red-900/30 hover:bg-red-100 rounded-lg transition"
+                            title="काढा"
+                          >
+                            <Trash2 size={15} />
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-1.5 text-[11px] bg-slate-50 dark:bg-slate-900/60 p-2 rounded-xl border dark:border-slate-700/60">
+                        <div>
+                          <span className="text-slate-400 block">आराजी (एकूण)</span>
+                          <span className="font-mono font-bold text-blue-600 dark:text-blue-400">{r.landArea} एकर</span>
+                        </div>
+                        <div>
+                          <span className="text-slate-400 block">धान ओलीत</span>
+                          <span className="font-mono font-semibold text-slate-700 dark:text-slate-200">
+                            {r.wetPaddyAcres} ac <span className="text-[10px] text-slate-400">(₹{formatInr(r.wetPaddyAcres * ratePerAcre)})</span>
+                          </span>
+                        </div>
+                        <div>
+                          <span className="text-slate-400 block">धान कोरडवाहू</span>
+                          <span className="font-mono font-semibold text-slate-700 dark:text-slate-200">
+                            {r.dryPaddyAcres} ac <span className="text-[10px] text-slate-400">(₹{formatInr(r.dryPaddyAcres * ratePerAcre)})</span>
+                          </span>
+                        </div>
+                        <div>
+                          <span className="text-slate-400 block">बागायती / उन्हाळी</span>
+                          <span className="font-mono font-semibold text-slate-700 dark:text-slate-200">
+                            {r.summerCropAcres} ac <span className="text-[10px] text-slate-400">(₹{formatInr(r.summerCropAcres * ratePerAcre)})</span>
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-emerald-50/80 dark:bg-emerald-950/30 border border-emerald-200/70 dark:border-emerald-800/50 text-xs">
+                        <span className="font-semibold text-emerald-800 dark:text-emerald-300">एकूण कर्ज मागणी:</span>
+                        <div className="text-right font-mono">
+                          <span className="font-bold text-emerald-700 dark:text-emerald-300">{totalAcres.toFixed(2)} ac</span>
+                          <span className="mx-1.5 text-emerald-400">|</span>
+                          <span className="font-bold text-slate-800 dark:text-white">₹{formatInr(totalCash)}</span>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })
+              ) : (
+                <div className="p-6 text-center text-slate-400 text-xs leading-relaxed">
+                  यादीमध्ये कोणतेही सभासद जोडलेले नाहीत. कृपया वरील शोध पेटी वापरून सभासद जोडा.
+                </div>
+              )}
+            </div>
+
+            {/* Desktop Table View (>= md) */}
+            <div className="hidden md:block overflow-x-auto w-full">
               <table className="w-full text-left text-xs border-collapse">
                 <thead className="bg-slate-100 dark:bg-slate-900 text-slate-500 dark:text-slate-400 uppercase text-[10px] font-bold">
                   <tr className="border-b dark:border-slate-700">
@@ -878,19 +997,19 @@ export default function NclManager() {
                           <td className="p-3 font-mono">{idx + 1}</td>
                           <td className="p-3">
                             <p className="font-bold text-slate-900 dark:text-white">{m?.name || 'N/A'}</p>
-                            <p className="text-[10px] text-slate-400">क्रमांक: {m?.memberNo || 'N/A'} | हिस्से: ₹{m?.shareBalance || 0}</p>
+                            <p className="text-[10px] text-slate-400">क्रमांक: {m?.memberNo || 'N/A'} | हिस्से: ₹{formatInr(m?.shareBalance || 0)}</p>
                           </td>
                           <td className="p-3">
                             <p className="font-medium">{m?.village || 'N/A'}</p>
                             <p className="text-[10px] text-slate-400">मंडळ: {r.revenueCircle}</p>
                           </td>
                           <td className="p-3 font-mono font-bold text-blue-600">{r.landArea} एकर</td>
-                          <td className="p-3 font-mono">{r.wetPaddyAcres} ac (₹{(r.wetPaddyAcres * ratePerAcre).toLocaleString()})</td>
-                          <td className="p-3 font-mono">{r.dryPaddyAcres} ac (₹{(r.dryPaddyAcres * ratePerAcre).toLocaleString()})</td>
-                          <td className="p-3 font-mono">{r.summerCropAcres} ac (₹{(r.summerCropAcres * ratePerAcre).toLocaleString()})</td>
+                          <td className="p-3 font-mono">{r.wetPaddyAcres} ac (₹{formatInr(r.wetPaddyAcres * ratePerAcre)})</td>
+                          <td className="p-3 font-mono">{r.dryPaddyAcres} ac (₹{formatInr(r.dryPaddyAcres * ratePerAcre)})</td>
+                          <td className="p-3 font-mono">{r.summerCropAcres} ac (₹{formatInr(r.summerCropAcres * ratePerAcre)})</td>
                           <td className="p-3">
                             <p className="font-mono font-bold text-emerald-600">{totalAcres} ac</p>
-                            <p className="text-[10px] text-slate-400 font-mono">₹{totalCash.toLocaleString()}</p>
+                            <p className="text-[10px] text-slate-400 font-mono">₹{formatInr(totalCash)}</p>
                           </td>
                           <td className="p-3 text-center">
                             <div className="flex items-center justify-center gap-2">
@@ -902,7 +1021,7 @@ export default function NclManager() {
                                 <Edit2 size={14} />
                               </button>
                               <button
-                                onClick={() => deleteNclRecord(r.id)}
+                                onClick={() => handleDeleteRecord(r, m?.name)}
                                 className="p-1 text-red-600 hover:bg-red-50 dark:hover:bg-slate-700 rounded transition"
                                 title="Delete"
                               >
@@ -925,12 +1044,12 @@ export default function NclManager() {
         </div>
       ) : (
         /* Print Layout preview in application context */
-        <div className="bg-white dark:bg-slate-800 rounded-2xl shadow-lg border dark:border-slate-700 overflow-x-auto p-4 md:p-8">
-          <div className="text-center font-bold text-slate-800 dark:text-white mb-6 relative">
-            <h2 className="text-lg">{nclBankName}</h2>
-            <h3 className="text-sm mt-1">{nclSocietySubtitle}</h3>
-            <div className="mt-1 flex flex-wrap items-center justify-center gap-2">
-              <h4 className="text-xs text-slate-500 dark:text-slate-400">{nclYearLabel}</h4>
+        <div className="bg-white dark:bg-slate-800 rounded-2xl shadow-lg border dark:border-slate-700 overflow-hidden min-w-0">
+          <div className="p-4 sm:p-6 md:p-8 pb-4 text-center font-bold text-slate-800 dark:text-white relative">
+            <h2 className="text-sm sm:text-lg leading-snug">{nclBankName}</h2>
+            <h3 className="text-xs sm:text-sm mt-1 leading-snug">{nclSocietySubtitle}</h3>
+            <div className="mt-1.5 flex flex-wrap items-center justify-center gap-2">
+              <h4 className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400">{nclYearLabel}</h4>
               <button
                 type="button"
                 onClick={() => {
@@ -945,8 +1064,8 @@ export default function NclManager() {
             </div>
 
             {showPrintHeaderEditor && (
-              <div className="no-print mt-4 max-w-2xl mx-auto text-left p-4 rounded-xl bg-slate-50 dark:bg-slate-900/80 border border-slate-200 dark:border-slate-700 space-y-3 shadow-sm">
-                <div className="flex items-center justify-between">
+              <div className="no-print mt-4 max-w-2xl mx-auto text-left p-3.5 sm:p-4 rounded-xl bg-slate-50 dark:bg-slate-900/80 border border-slate-200 dark:border-slate-700 space-y-3 shadow-sm">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-xs font-bold text-slate-700 dark:text-slate-200">
                     पत्रकाचे शीर्षक व वर्ष बदला (Print व Excel दोन्हीवर दिसेल)
                   </span>
@@ -1008,9 +1127,14 @@ export default function NclManager() {
                 </div>
               </div>
             )}
+
+            <p className="md:hidden mt-3 text-[11px] font-medium text-blue-700 dark:text-blue-300 bg-blue-50 dark:bg-blue-900/30 border border-blue-200 dark:border-blue-800 rounded-lg py-1.5 px-2.5">
+              ←→ मोबाईलवर २१ कॉलमचे पूर्ण पत्रक पाहण्यासाठी तक्ता डावीकडे-उजवीकडे स्क्रोल करा
+            </p>
           </div>
 
-          <table className="w-full text-[10px] border border-collapse border-slate-300 dark:border-slate-600">
+          <div className="overflow-x-auto w-full px-3 sm:px-6 md:px-8 pb-6">
+          <table className="w-full min-w-[960px] text-[10px] border border-collapse border-slate-300 dark:border-slate-600">
             <thead>
               <tr className="bg-slate-50 dark:bg-slate-900 border-b border-slate-300 dark:border-slate-600">
                 <th rowSpan={3} className="border border-slate-300 dark:border-slate-600 p-1.5 text-center">अ. क्र.</th>
@@ -1063,26 +1187,26 @@ export default function NclManager() {
                 return (
                   <tr key={r.id} className="border-b border-slate-300 dark:border-slate-600 font-mono text-center">
                     <td className="border border-slate-300 dark:border-slate-600 p-1">{idx + 1}</td>
-                    <td className="border border-slate-300 dark:border-slate-600 p-1 text-left font-sans font-bold">{m?.name || 'N/A'}</td>
+                    <td className="border border-slate-300 dark:border-slate-600 p-1 text-left font-sans font-bold whitespace-nowrap">{m?.name || 'N/A'}</td>
                     <td className="border border-slate-300 dark:border-slate-600 p-1">{m?.memberNo || 'N/A'}</td>
-                    <td className="border border-slate-300 dark:border-slate-600 p-1 text-right">₹{(m?.shareBalance || 0).toLocaleString()}</td>
-                    <td className="border border-slate-300 dark:border-slate-600 p-1 font-sans">{m?.village || 'N/A'}</td>
-                    <td className="border border-slate-300 dark:border-slate-600 p-1 font-sans">{r.revenueCircle}</td>
+                    <td className="border border-slate-300 dark:border-slate-600 p-1 text-right">₹{formatInr(m?.shareBalance || 0)}</td>
+                    <td className="border border-slate-300 dark:border-slate-600 p-1 font-sans whitespace-nowrap">{m?.village || 'N/A'}</td>
+                    <td className="border border-slate-300 dark:border-slate-600 p-1 font-sans whitespace-nowrap">{r.revenueCircle}</td>
                     <td className="border border-slate-300 dark:border-slate-600 p-1 font-bold">{r.landArea.toFixed(2)}</td>
                     <td className="border border-slate-300 dark:border-slate-600 p-1">{r.wetPaddyAcres > 0 ? r.wetPaddyAcres.toFixed(2) : '-'}</td>
-                    <td className="border border-slate-300 dark:border-slate-600 p-1 text-right">{r.wetPaddyAcres > 0 ? (r.wetPaddyAcres * ratePerAcre).toLocaleString() : '-'}</td>
+                    <td className="border border-slate-300 dark:border-slate-600 p-1 text-right">{r.wetPaddyAcres > 0 ? formatInr(r.wetPaddyAcres * ratePerAcre) : '-'}</td>
                     <td className="border border-slate-300 dark:border-slate-600 p-1">{r.dryPaddyAcres > 0 ? r.dryPaddyAcres.toFixed(2) : '-'}</td>
-                    <td className="border border-slate-300 dark:border-slate-600 p-1 text-right">{r.dryPaddyAcres > 0 ? (r.dryPaddyAcres * ratePerAcre).toLocaleString() : '-'}</td>
+                    <td className="border border-slate-300 dark:border-slate-600 p-1 text-right">{r.dryPaddyAcres > 0 ? formatInr(r.dryPaddyAcres * ratePerAcre) : '-'}</td>
                     <td className="border border-slate-300 dark:border-slate-600 p-1 font-bold">{paddyTotalAcres > 0 ? paddyTotalAcres.toFixed(2) : '-'}</td>
-                    <td className="border border-slate-300 dark:border-slate-600 p-1 text-right font-bold">{paddyTotalCash > 0 ? paddyTotalCash.toLocaleString() : '-'}</td>
+                    <td className="border border-slate-300 dark:border-slate-600 p-1 text-right font-bold">{paddyTotalCash > 0 ? formatInr(paddyTotalCash) : '-'}</td>
                     <td className="border border-slate-300 dark:border-slate-600 p-1">{r.summerCropAcres > 0 ? r.summerCropAcres.toFixed(2) : '-'}</td>
-                    <td className="border border-slate-300 dark:border-slate-600 p-1 text-right">{r.summerCropAcres > 0 ? (r.summerCropAcres * ratePerAcre).toLocaleString() : '-'}</td>
+                    <td className="border border-slate-300 dark:border-slate-600 p-1 text-right">{r.summerCropAcres > 0 ? formatInr(r.summerCropAcres * ratePerAcre) : '-'}</td>
                     <td className="border border-slate-300 dark:border-slate-600 p-1 font-bold text-blue-600">{totalDemandAcres.toFixed(2)}</td>
-                    <td className="border border-slate-300 dark:border-slate-600 p-1 text-right font-bold text-blue-600">{totalDemandCash.toLocaleString()}</td>
+                    <td className="border border-slate-300 dark:border-slate-600 p-1 text-right font-bold text-blue-600">{formatInr(totalDemandCash)}</td>
                     <td className="border border-slate-300 dark:border-slate-600 p-1 font-bold text-emerald-600">{totalDemandAcres.toFixed(2)}</td>
-                    <td className="border border-slate-300 dark:border-slate-600 p-1 text-right font-bold text-emerald-600">{totalDemandCash.toLocaleString()}</td>
+                    <td className="border border-slate-300 dark:border-slate-600 p-1 text-right font-bold text-emerald-600">{formatInr(totalDemandCash)}</td>
                     <td className="border border-slate-300 dark:border-slate-600 p-1 font-bold">{totalDemandAcres.toFixed(2)}</td>
-                    <td className="border border-slate-300 dark:border-slate-600 p-1 text-right font-bold">{totalDemandCash.toLocaleString()}</td>
+                    <td className="border border-slate-300 dark:border-slate-600 p-1 text-right font-bold">{formatInr(totalDemandCash)}</td>
                   </tr>
                 );
               })}
@@ -1092,7 +1216,7 @@ export default function NclManager() {
                 <tr className="bg-slate-50 dark:bg-slate-900 border-t-2 border-double border-slate-400 font-mono font-bold text-center">
                   <td colSpan={3} className="border border-slate-300 dark:border-slate-600 p-1 font-sans">एकूण</td>
                   <td className="border border-slate-300 dark:border-slate-600 p-1 text-right">
-                    ₹{sortedNclRecords.reduce((sum, r) => sum + (members.find(mem => mem.id === r.memberId)?.shareBalance || 0), 0).toLocaleString()}
+                    ₹{formatInr(sortedNclRecords.reduce((sum, r) => sum + (members.find(mem => mem.id === r.memberId)?.shareBalance || 0), 0))}
                   </td>
                   <td colSpan={2} className="border border-slate-300 dark:border-slate-600 p-1"></td>
                   <td className="border border-slate-300 dark:border-slate-600 p-1">
@@ -1102,66 +1226,67 @@ export default function NclManager() {
                     {sortedNclRecords.reduce((sum, r) => sum + r.wetPaddyAcres, 0).toFixed(2)}
                   </td>
                   <td className="border border-slate-300 dark:border-slate-600 p-1 text-right">
-                    {sortedNclRecords.reduce((sum, r) => sum + (r.wetPaddyAcres * ratePerAcre), 0).toLocaleString()}
+                    {formatInr(sortedNclRecords.reduce((sum, r) => sum + (r.wetPaddyAcres * ratePerAcre), 0))}
                   </td>
                   <td className="border border-slate-300 dark:border-slate-600 p-1">
                     {sortedNclRecords.reduce((sum, r) => sum + r.dryPaddyAcres, 0).toFixed(2)}
                   </td>
                   <td className="border border-slate-300 dark:border-slate-600 p-1 text-right">
-                    {sortedNclRecords.reduce((sum, r) => sum + (r.dryPaddyAcres * ratePerAcre), 0).toLocaleString()}
+                    {formatInr(sortedNclRecords.reduce((sum, r) => sum + (r.dryPaddyAcres * ratePerAcre), 0))}
                   </td>
                   <td className="border border-slate-300 dark:border-slate-600 p-1">
                     {sortedNclRecords.reduce((sum, r) => sum + (r.wetPaddyAcres + r.dryPaddyAcres), 0).toFixed(2)}
                   </td>
                   <td className="border border-slate-300 dark:border-slate-600 p-1 text-right">
-                    {sortedNclRecords.reduce((sum, r) => sum + ((r.wetPaddyAcres + r.dryPaddyAcres) * ratePerAcre), 0).toLocaleString()}
+                    {formatInr(sortedNclRecords.reduce((sum, r) => sum + ((r.wetPaddyAcres + r.dryPaddyAcres) * ratePerAcre), 0))}
                   </td>
                   <td className="border border-slate-300 dark:border-slate-600 p-1">
                     {sortedNclRecords.reduce((sum, r) => sum + r.summerCropAcres, 0).toFixed(2)}
                   </td>
                   <td className="border border-slate-300 dark:border-slate-600 p-1 text-right">
-                    {sortedNclRecords.reduce((sum, r) => sum + (r.summerCropAcres * ratePerAcre), 0).toLocaleString()}
+                    {formatInr(sortedNclRecords.reduce((sum, r) => sum + (r.summerCropAcres * ratePerAcre), 0))}
                   </td>
                   <td className="border border-slate-300 dark:border-slate-600 p-1">
                     {sortedNclRecords.reduce((sum, r) => sum + (r.wetPaddyAcres + r.dryPaddyAcres + r.summerCropAcres), 0).toFixed(2)}
                   </td>
                   <td className="border border-slate-300 dark:border-slate-600 p-1 text-right">
-                    {sortedNclRecords.reduce((sum, r) => sum + ((r.wetPaddyAcres + r.dryPaddyAcres + r.summerCropAcres) * ratePerAcre), 0).toLocaleString()}
+                    {formatInr(sortedNclRecords.reduce((sum, r) => sum + ((r.wetPaddyAcres + r.dryPaddyAcres + r.summerCropAcres) * ratePerAcre), 0))}
                   </td>
                   <td className="border border-slate-300 dark:border-slate-600 p-1">
                     {sortedNclRecords.reduce((sum, r) => sum + (r.wetPaddyAcres + r.dryPaddyAcres + r.summerCropAcres), 0).toFixed(2)}
                   </td>
                   <td className="border border-slate-300 dark:border-slate-600 p-1 text-right">
-                    {sortedNclRecords.reduce((sum, r) => sum + ((r.wetPaddyAcres + r.dryPaddyAcres + r.summerCropAcres) * ratePerAcre), 0).toLocaleString()}
+                    {formatInr(sortedNclRecords.reduce((sum, r) => sum + ((r.wetPaddyAcres + r.dryPaddyAcres + r.summerCropAcres) * ratePerAcre), 0))}
                   </td>
                   <td className="border border-slate-300 dark:border-slate-600 p-1">
                     {sortedNclRecords.reduce((sum, r) => sum + (r.wetPaddyAcres + r.dryPaddyAcres + r.summerCropAcres), 0).toFixed(2)}
                   </td>
                   <td className="border border-slate-300 dark:border-slate-600 p-1 text-right">
-                    {sortedNclRecords.reduce((sum, r) => sum + ((r.wetPaddyAcres + r.dryPaddyAcres + r.summerCropAcres) * ratePerAcre), 0).toLocaleString()}
+                    {formatInr(sortedNclRecords.reduce((sum, r) => sum + ((r.wetPaddyAcres + r.dryPaddyAcres + r.summerCropAcres) * ratePerAcre), 0))}
                   </td>
                 </tr>
               )}
             </tbody>
           </table>
+          </div>
         </div>
       )}
 
       {/* Editing Dialog Modal */}
       {editingRecord && (
-        <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4 backdrop-blur-sm">
+        <div className="fixed inset-0 bg-black/50 z-[80] flex items-center justify-center p-3 sm:p-4 backdrop-blur-sm">
           <form
             onSubmit={handleUpdateRecord}
             className="bg-white dark:bg-slate-800 rounded-2xl shadow-xl border dark:border-slate-700 w-full max-w-lg overflow-hidden animate-zoom-in"
           >
-            <div className="p-4 bg-slate-900 text-white flex justify-between items-center">
-              <h3 className="font-bold">NCL तपशील संपादन (Edit NCL Record)</h3>
-              <button type="button" onClick={() => setEditingRecord(null)} className="text-slate-400 hover:text-white">
+            <div className="p-3.5 sm:p-4 bg-slate-900 text-white flex justify-between items-center">
+              <h3 className="font-bold text-sm sm:text-base">NCL तपशील संपादन (Edit NCL Record)</h3>
+              <button type="button" onClick={() => setEditingRecord(null)} className="text-slate-400 hover:text-white p-1">
                 <X size={20} />
               </button>
             </div>
 
-            <div className="p-6 space-y-4 max-h-[70vh] overflow-y-auto">
+            <div className="p-4 sm:p-6 space-y-3.5 sm:space-y-4 max-h-[75vh] overflow-y-auto">
               <div className="p-3 bg-blue-50 dark:bg-blue-900/30 rounded-lg text-xs">
                 <p className="font-bold text-slate-800 dark:text-slate-200">
                   सभासद: {members.find(m => m.id === editingRecord.memberId)?.name}
@@ -1212,11 +1337,12 @@ export default function NclManager() {
                 );
               })()}
 
-              <div className="grid grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
                 <div>
                   <label className="block text-xs font-bold mb-1 text-slate-600 dark:text-slate-400">एकूण शेतजमीन / आराजी (एकर)</label>
                   <input
                     type="number"
+                    inputMode="decimal"
                     step="0.01"
                     required
                     value={formLandArea}
@@ -1236,41 +1362,44 @@ export default function NclManager() {
                 </div>
               </div>
 
-              <div className="border-t dark:border-slate-700 pt-4">
+              <div className="border-t dark:border-slate-700 pt-3.5 sm:pt-4">
                 <h4 className="font-bold text-xs text-slate-800 dark:text-slate-200 mb-2">कर्ज मागणी तपशील (आराजी एकर मध्ये)</h4>
-                <div className="grid grid-cols-3 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 sm:gap-3">
                   <div>
-                    <label className="block text-[10px] text-slate-500 font-bold mb-1">धान ओलीत</label>
+                    <label className="block text-[11px] sm:text-[10px] text-slate-500 font-bold mb-1">धान ओलीत</label>
                     <input
                       type="number"
+                      inputMode="decimal"
                       step="0.01"
                       value={formWetPaddy}
                       onChange={e => setFormWetPaddy(e.target.value)}
                       className="w-full p-2 border dark:border-slate-700 rounded-lg text-sm bg-slate-50 dark:bg-slate-900"
                     />
-                    <p className="text-[10px] text-slate-400 mt-1 font-mono">₹{((parseFloat(formWetPaddy) || 0) * ratePerAcre).toLocaleString()}</p>
+                    <p className="text-[10px] text-slate-400 mt-1 font-mono">₹{formatInr((parseFloat(formWetPaddy) || 0) * ratePerAcre)}</p>
                   </div>
                   <div>
-                    <label className="block text-[10px] text-slate-500 font-bold mb-1">धान कोरडवाहू</label>
+                    <label className="block text-[11px] sm:text-[10px] text-slate-500 font-bold mb-1">धान कोरडवाहू</label>
                     <input
                       type="number"
+                      inputMode="decimal"
                       step="0.01"
                       value={formDryPaddy}
                       onChange={e => setFormDryPaddy(e.target.value)}
                       className="w-full p-2 border dark:border-slate-700 rounded-lg text-sm bg-slate-50 dark:bg-slate-900"
                     />
-                    <p className="text-[10px] text-slate-400 mt-1 font-mono">₹{((parseFloat(formDryPaddy) || 0) * ratePerAcre).toLocaleString()}</p>
+                    <p className="text-[10px] text-slate-400 mt-1 font-mono">₹{formatInr((parseFloat(formDryPaddy) || 0) * ratePerAcre)}</p>
                   </div>
                   <div>
-                    <label className="block text-[10px] text-slate-500 font-bold mb-1">बागायती/उन्हाळी</label>
+                    <label className="block text-[11px] sm:text-[10px] text-slate-500 font-bold mb-1">बागायती/उन्हाळी</label>
                     <input
                       type="number"
+                      inputMode="decimal"
                       step="0.01"
                       value={formSummerCrop}
                       onChange={e => setFormSummerCrop(e.target.value)}
                       className="w-full p-2 border dark:border-slate-700 rounded-lg text-sm bg-slate-50 dark:bg-slate-900"
                     />
-                    <p className="text-[10px] text-slate-400 mt-1 font-mono">₹{((parseFloat(formSummerCrop) || 0) * ratePerAcre).toLocaleString()}</p>
+                    <p className="text-[10px] text-slate-400 mt-1 font-mono">₹{formatInr((parseFloat(formSummerCrop) || 0) * ratePerAcre)}</p>
                   </div>
                 </div>
               </div>
@@ -1280,7 +1409,7 @@ export default function NclManager() {
                 const totalLocalAcres = (parseFloat(formWetPaddy) || 0) + (parseFloat(formDryPaddy) || 0) + (parseFloat(formSummerCrop) || 0);
                 const totalLocalCash = totalLocalAcres * ratePerAcre;
                 return (
-                  <div className="border-t dark:border-slate-700 pt-4 bg-slate-50 dark:bg-slate-900/40 p-3 rounded-lg space-y-2">
+                  <div className="border-t dark:border-slate-700 pt-3.5 sm:pt-4 bg-slate-50 dark:bg-slate-900/40 p-3 rounded-lg space-y-2">
                     <div className="flex justify-between text-xs">
                       <span className="font-semibold text-slate-500">संस्थेची शिफारस (आराजी):</span>
                       <span className="font-mono font-bold text-slate-800 dark:text-slate-200">
@@ -1290,7 +1419,7 @@ export default function NclManager() {
                     <div className="flex justify-between text-xs">
                       <span className="font-semibold text-slate-500">संस्थेची शिफारस नगदी:</span>
                       <span className="font-mono font-bold text-blue-600">
-                        ₹{totalLocalCash.toLocaleString()}
+                        ₹{formatInr(totalLocalCash)}
                       </span>
                     </div>
                     <div className="flex justify-between text-xs border-t dark:border-slate-700 pt-2">
@@ -1302,7 +1431,7 @@ export default function NclManager() {
                     <div className="flex justify-between text-xs">
                       <span className="font-semibold text-slate-500">शाखा निरीक्षक शिफारस नगदी:</span>
                       <span className="font-mono font-bold text-blue-600">
-                        ₹{totalLocalCash.toLocaleString()}
+                        ₹{formatInr(totalLocalCash)}
                       </span>
                     </div>
                     <p className="text-[10px] text-slate-400 text-center font-bold mt-1">
@@ -1313,7 +1442,7 @@ export default function NclManager() {
               })()}
             </div>
 
-            <div className="p-4 bg-slate-50 dark:bg-slate-900/60 border-t dark:border-slate-700 flex justify-end gap-2">
+            <div className="p-3.5 sm:p-4 bg-slate-50 dark:bg-slate-900/60 border-t dark:border-slate-700 flex justify-end gap-2">
               <button
                 type="button"
                 onClick={() => setEditingRecord(null)}
@@ -1439,24 +1568,24 @@ export default function NclManager() {
                   <td className="border border-black p-1">{idx + 1}</td>
                   <td className="border border-black p-1 text-left font-sans font-bold">{m?.name || 'N/A'}</td>
                   <td className="border border-black p-1">{m?.memberNo || 'N/A'}</td>
-                  <td className="border border-black p-1 text-right">₹{(m?.shareBalance || 0).toLocaleString()}</td>
+                  <td className="border border-black p-1 text-right">₹{formatInr(m?.shareBalance || 0)}</td>
                   <td className="border border-black p-1 font-sans">{m?.village || 'N/A'}</td>
                   <td className="border border-black p-1 font-sans">{r.revenueCircle}</td>
                   <td className="border border-black p-1 font-bold">{r.landArea.toFixed(2)}</td>
                   <td className="border border-black p-1">{r.wetPaddyAcres > 0 ? r.wetPaddyAcres.toFixed(2) : '-'}</td>
-                  <td className="border border-black p-1 text-right">{r.wetPaddyAcres > 0 ? (r.wetPaddyAcres * ratePerAcre).toLocaleString() : '-'}</td>
+                  <td className="border border-black p-1 text-right">{r.wetPaddyAcres > 0 ? formatInr(r.wetPaddyAcres * ratePerAcre) : '-'}</td>
                   <td className="border border-black p-1">{r.dryPaddyAcres > 0 ? r.dryPaddyAcres.toFixed(2) : '-'}</td>
-                  <td className="border border-black p-1 text-right">{r.dryPaddyAcres > 0 ? (r.dryPaddyAcres * ratePerAcre).toLocaleString() : '-'}</td>
+                  <td className="border border-black p-1 text-right">{r.dryPaddyAcres > 0 ? formatInr(r.dryPaddyAcres * ratePerAcre) : '-'}</td>
                   <td className="border border-black p-1 font-bold">{paddyTotalAcres > 0 ? paddyTotalAcres.toFixed(2) : '-'}</td>
-                  <td className="border border-black p-1 text-right font-bold">{paddyTotalCash > 0 ? paddyTotalCash.toLocaleString() : '-'}</td>
+                  <td className="border border-black p-1 text-right font-bold">{paddyTotalCash > 0 ? formatInr(paddyTotalCash) : '-'}</td>
                   <td className="border border-black p-1">{r.summerCropAcres > 0 ? r.summerCropAcres.toFixed(2) : '-'}</td>
-                  <td className="border border-black p-1 text-right">{r.summerCropAcres > 0 ? (r.summerCropAcres * ratePerAcre).toLocaleString() : '-'}</td>
+                  <td className="border border-black p-1 text-right">{r.summerCropAcres > 0 ? formatInr(r.summerCropAcres * ratePerAcre) : '-'}</td>
                   <td className="border border-black p-1 font-bold">{totalDemandAcres.toFixed(2)}</td>
-                  <td className="border border-black p-1 text-right font-bold">{totalDemandCash.toLocaleString()}</td>
+                  <td className="border border-black p-1 text-right font-bold">{formatInr(totalDemandCash)}</td>
                   <td className="border border-black p-1 font-bold">{totalDemandAcres.toFixed(2)}</td>
-                  <td className="border border-black p-1 text-right font-bold">{totalDemandCash.toLocaleString()}</td>
+                  <td className="border border-black p-1 text-right font-bold">{formatInr(totalDemandCash)}</td>
                   <td className="border border-black p-1 font-bold">{totalDemandAcres.toFixed(2)}</td>
-                  <td className="border border-black p-1 text-right font-bold">{totalDemandCash.toLocaleString()}</td>
+                  <td className="border border-black p-1 text-right font-bold">{formatInr(totalDemandCash)}</td>
                 </tr>
               );
             })}
@@ -1466,7 +1595,7 @@ export default function NclManager() {
               <tr className="bg-slate-100 font-bold border-t border-black text-center font-mono">
                 <td colSpan={3} className="border border-black p-1 font-sans">एकूण</td>
                 <td className="border border-black p-1 text-right">
-                  ₹{sortedNclRecords.reduce((sum, r) => sum + (members.find(mem => mem.id === r.memberId)?.shareBalance || 0), 0).toLocaleString()}
+                  ₹{formatInr(sortedNclRecords.reduce((sum, r) => sum + (members.find(mem => mem.id === r.memberId)?.shareBalance || 0), 0))}
                 </td>
                 <td colSpan={2} className="border border-black p-1"></td>
                 <td className="border border-black p-1">
@@ -1476,43 +1605,43 @@ export default function NclManager() {
                   {sortedNclRecords.reduce((sum, r) => sum + r.wetPaddyAcres, 0).toFixed(2)}
                 </td>
                 <td className="border border-black p-1 text-right">
-                  {sortedNclRecords.reduce((sum, r) => sum + (r.wetPaddyAcres * ratePerAcre), 0).toLocaleString()}
+                  {formatInr(sortedNclRecords.reduce((sum, r) => sum + (r.wetPaddyAcres * ratePerAcre), 0))}
                 </td>
                 <td className="border border-black p-1">
                   {sortedNclRecords.reduce((sum, r) => sum + r.dryPaddyAcres, 0).toFixed(2)}
                 </td>
                 <td className="border border-black p-1 text-right">
-                  {sortedNclRecords.reduce((sum, r) => sum + (r.dryPaddyAcres * ratePerAcre), 0).toLocaleString()}
+                  {formatInr(sortedNclRecords.reduce((sum, r) => sum + (r.dryPaddyAcres * ratePerAcre), 0))}
                 </td>
                 <td className="border border-black p-1">
                   {sortedNclRecords.reduce((sum, r) => sum + (r.wetPaddyAcres + r.dryPaddyAcres), 0).toFixed(2)}
                 </td>
                 <td className="border border-black p-1 text-right">
-                  {sortedNclRecords.reduce((sum, r) => sum + ((r.wetPaddyAcres + r.dryPaddyAcres) * ratePerAcre), 0).toLocaleString()}
+                  {formatInr(sortedNclRecords.reduce((sum, r) => sum + ((r.wetPaddyAcres + r.dryPaddyAcres) * ratePerAcre), 0))}
                 </td>
                 <td className="border border-black p-1">
                   {sortedNclRecords.reduce((sum, r) => sum + r.summerCropAcres, 0).toFixed(2)}
                 </td>
                 <td className="border border-black p-1 text-right">
-                  {sortedNclRecords.reduce((sum, r) => sum + (r.summerCropAcres * ratePerAcre), 0).toLocaleString()}
+                  {formatInr(sortedNclRecords.reduce((sum, r) => sum + (r.summerCropAcres * ratePerAcre), 0))}
                 </td>
                 <td className="border border-black p-1">
                   {sortedNclRecords.reduce((sum, r) => sum + (r.wetPaddyAcres + r.dryPaddyAcres + r.summerCropAcres), 0).toFixed(2)}
                 </td>
                 <td className="border border-black p-1 text-right">
-                  {sortedNclRecords.reduce((sum, r) => sum + ((r.wetPaddyAcres + r.dryPaddyAcres + r.summerCropAcres) * ratePerAcre), 0).toLocaleString()}
+                  {formatInr(sortedNclRecords.reduce((sum, r) => sum + ((r.wetPaddyAcres + r.dryPaddyAcres + r.summerCropAcres) * ratePerAcre), 0))}
                 </td>
                 <td className="border border-black p-1">
                   {sortedNclRecords.reduce((sum, r) => sum + (r.wetPaddyAcres + r.dryPaddyAcres + r.summerCropAcres), 0).toFixed(2)}
                 </td>
                 <td className="border border-black p-1 text-right">
-                  {sortedNclRecords.reduce((sum, r) => sum + ((r.wetPaddyAcres + r.dryPaddyAcres + r.summerCropAcres) * ratePerAcre), 0).toLocaleString()}
+                  {formatInr(sortedNclRecords.reduce((sum, r) => sum + ((r.wetPaddyAcres + r.dryPaddyAcres + r.summerCropAcres) * ratePerAcre), 0))}
                 </td>
                 <td className="border border-black p-1">
                   {sortedNclRecords.reduce((sum, r) => sum + (r.wetPaddyAcres + r.dryPaddyAcres + r.summerCropAcres), 0).toFixed(2)}
                 </td>
                 <td className="border border-black p-1 text-right">
-                  {sortedNclRecords.reduce((sum, r) => sum + ((r.wetPaddyAcres + r.dryPaddyAcres + r.summerCropAcres) * ratePerAcre), 0).toLocaleString()}
+                  {formatInr(sortedNclRecords.reduce((sum, r) => sum + ((r.wetPaddyAcres + r.dryPaddyAcres + r.summerCropAcres) * ratePerAcre), 0))}
                 </td>
               </tr>
             )}
