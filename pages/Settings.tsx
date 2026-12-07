@@ -6,6 +6,7 @@ import { ThemeMode } from '../types';
 import { format } from 'date-fns';
 import { downloadBlob } from '../utils/downloadUtils';
 import { validateAndNormalizeBackup } from '../utils/backupUtils';
+import { suggestNextFinancialYear } from '../utils/firestoreStorageUtils';
 import UserAccessManager from '../components/UserAccessManager';
 
 const Settings = () => {
@@ -22,6 +23,7 @@ const Settings = () => {
         transactions,
         archivedTransactions,
         archivePastTransactions,
+        startNewFinancialYear,
     } = useApp();
     const { showConfirm, showToast } = useDialog();
     const [newPin, setNewPin] = useState('');
@@ -80,6 +82,40 @@ const Settings = () => {
     const handleFYUpdate = (field: 'start' | 'end', value: string) => {
         if (field === 'start') updateSettings({ financialYearStart: value });
         else updateSettings({ financialYearEnd: value });
+    };
+
+    const nextSuggestedFY = suggestNextFinancialYear(settings.financialYearStart);
+    const activeTxnsEligibleForNextFY = transactions.filter(
+        t => !archivedTransactions.some(art => art.id === t.id) && new Date(t.date) < new Date(nextSuggestedFY.start)
+    ).length;
+
+    const handleStartNextFinancialYear = async () => {
+        const confirmed = await showConfirm({
+            title: `Start Financial Year ${nextSuggestedFY.label}?`,
+            titleMr: `नवीन आर्थिक वर्ष (${nextSuggestedFY.label}) सुरू करायचे?`,
+            message: `This will set FY to ${nextSuggestedFY.start} - ${nextSuggestedFY.end} and archive ${activeTxnsEligibleForNextFY} older transactions year-wise.`,
+            messageMr: `आर्थिक वर्ष ${format(new Date(nextSuggestedFY.start), 'dd-MM-yyyy')} ते ${format(new Date(nextSuggestedFY.end), 'dd-MM-yyyy')} केले जाईल.${activeTxnsEligibleForNextFY > 0 ? ` तसेच ${activeTxnsEligibleForNextFY} मागील व्यवहार वर्षनिहाय Cloud आर्काइव्हमध्ये हलवले जातील.` : ''} सर्व सभासद शिल्लक (कर्ज, बचत, शेअर्स, FD, बँक शिल्लक) व जुने धान हंगाम सुरक्षित राहतील.`,
+            icon: '📅',
+            confirmText: `Start ${nextSuggestedFY.label}`,
+            confirmTextMr: `नवीन वर्ष ${nextSuggestedFY.label} सुरू करा`,
+            confirmColor: 'green'
+        });
+        if (!confirmed) return;
+        setIsArchiving(true);
+        try {
+            const res = await startNewFinancialYear(nextSuggestedFY.start, nextSuggestedFY.end, true);
+            if (res.success) {
+                showToast(
+                    `नवीन आर्थिक वर्ष ${nextSuggestedFY.label} सुरू झाले! (${res.archivedCount} व्यवहार वर्षनिहाय आर्काइव्ह केले)`,
+                    'success',
+                    'नवीन वर्ष सेट'
+                );
+            } else {
+                showToast(res.message || 'नवीन आर्थिक वर्ष सुरू करताना त्रुटी आली.', 'error');
+            }
+        } finally {
+            setIsArchiving(false);
+        }
     };
 
     const toggleAutoBackup = () => {
@@ -384,7 +420,7 @@ const Settings = () => {
                     <HardDrive size={20} className="text-emerald-600" /> Cloud Database Space Used
                 </h3>
                 <p className="text-xs text-slate-500 dark:text-slate-400 mb-4 italic">
-                    Firebase Firestore मधील प्रत्येक डॉक्युमेंटची कमाल क्षमता 1 MB (1,048,576 bytes) आहे. आपण डेटा ३ स्वतंत्र फाईल्समध्ये विभागला आहे जेणेकरून गती आणि मर्यादा सुरळीत राहील.
+                    Firebase Firestore मधील प्रत्येक फाईलची क्षमता 1 MB (1024 KB) आहे. आता सर्व मोठे विभाग (सभासद, वर्षनिहाय व्यवहार आर्काइव्ह व प्रत्येक धान हंगाम) <b>कॉम्पॅक्ट डेटा + ऑटो-शार्डिंग</b> द्वारे अनेक लहान फाईल्समध्ये आपोआप विभागले जातात, त्यामुळे कितीही वर्षे व कितीही हजार टोकन वाढले तरी मर्यादा कधीच अडणार नाही.
                 </p>
 
                 {(() => {
@@ -418,8 +454,25 @@ const Settings = () => {
                             {renderBar(metrics.members.name, metrics.members.size, metrics.members.limit)}
                             {renderBar(metrics.txn.name, metrics.txn.size, metrics.txn.limit)}
                             {renderBar(metrics.archive.name, metrics.archive.size, metrics.archive.limit)}
+                            {metrics.archive.perYear && metrics.archive.perYear.length > 0 && (
+                                <div className="flex flex-wrap gap-2 pl-2 -mt-2">
+                                    {metrics.archive.perYear.map(yr => (
+                                        <span
+                                            key={yr.fyKey}
+                                            className="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300"
+                                        >
+                                            FY {yr.fyLabel}: {formatKB(yr.size)} / {formatKB(yr.limit)} ({yr.chunkCount} तुकडे • {yr.count} व्यवहार)
+                                        </span>
+                                    ))}
+                                </div>
+                            )}
                             {renderBar(metrics.paddy.name, metrics.paddy.size, metrics.paddy.limit)}
                             {renderBar(metrics.paddyTokens.name, metrics.paddyTokens.size, metrics.paddyTokens.limit)}
+                            {metrics.paddyTokens.savedBytes && metrics.paddyTokens.savedBytes > 1024 ? (
+                                <div className="pl-2 -mt-2 text-[11px] font-bold text-emerald-700 dark:text-emerald-400">
+                                    कॉम्पॅक्ट स्टोरेज बचत: {formatKB(metrics.paddyTokens.savedBytes)} जागा वाचली (मूळ {formatKB(metrics.paddyTokens.rawSize || metrics.paddyTokens.size)} → Cloud {formatKB(metrics.paddyTokens.size)})
+                                </div>
+                            ) : null}
                             {metrics.paddyTokens.perSeason.length > 0 && (
                                 <div className="flex flex-wrap gap-2 pl-2">
                                     {metrics.paddyTokens.perSeason.map(ps => (
@@ -427,7 +480,7 @@ const Settings = () => {
                                             key={ps.season}
                                             className="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300"
                                         >
-                                            हंगाम {ps.season}: {formatKB(ps.size)} / 1024 KB ({ps.profileCount} शेतकरी, {ps.tokenCount} टोकन)
+                                            हंगाम {ps.season}: {formatKB(ps.size)} / {formatKB(ps.limit)} ({ps.chunkCount || 1} तुकडे • {ps.profileCount} शेतकरी, {ps.tokenCount} टोकन)
                                         </span>
                                     ))}
                                 </div>
@@ -481,6 +534,23 @@ const Settings = () => {
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
                     <input type="date" value={settings.financialYearStart} onChange={(e) => handleFYUpdate('start', e.target.value)} className="w-full p-2 border dark:border-slate-600 rounded bg-white dark:bg-slate-700 text-slate-900 dark:text-white" />
                     <input type="date" value={settings.financialYearEnd} onChange={(e) => handleFYUpdate('end', e.target.value)} className="w-full p-2 border dark:border-slate-600 rounded bg-white dark:bg-slate-700 text-slate-900 dark:text-white" />
+                </div>
+
+                <div className="mb-4 p-3.5 rounded-xl bg-emerald-50/80 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/60 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="text-xs text-emerald-900 dark:text-emerald-200 space-y-1">
+                        <div className="font-bold text-sm">प्रत्येक नवीन वर्षाची व्यवस्था (Multi-Year Ready)</div>
+                        <p className="text-[11px] leading-relaxed">
+                            नवीन आर्थिक वर्ष <b>{nextSuggestedFY.label}</b> सुरू केल्यास मागील व्यवहार वर्षनिहाय Cloud आर्काइव्हमध्ये स्वतंत्र जतन होतात (रिपोर्ट्स व व्याज गणनेसाठी कायम उपलब्ध), सर्व सभासदांचे कर्ज/बचत/शेअर्स/FD व बँक शिल्लक पुढील वर्षी कायम राहते, आणि प्रत्येक धान हंगाम स्वतंत्र तुकड्यांत साठवला जातो.
+                        </p>
+                    </div>
+                    <button
+                        type="button"
+                        onClick={handleStartNextFinancialYear}
+                        disabled={isArchiving}
+                        className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm shrink-0 disabled:opacity-50"
+                    >
+                        {nextSuggestedFY.label} वर्ष सुरू करा
+                    </button>
                 </div>
                 
                 <div className="border-t dark:border-slate-700 pt-4">

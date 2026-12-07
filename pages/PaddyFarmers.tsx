@@ -70,6 +70,7 @@ const PaddyFarmers: React.FC = () => {
     updatePaddyToken,
     deletePaddyToken,
     importPaddyTokensAndProfiles,
+    carryForwardPaddyFarmers,
     updateMember,
     settings,
     currentAccess
@@ -157,6 +158,41 @@ const PaddyFarmers: React.FC = () => {
   const [saveMatchedPaddyIdToMembers, setSaveMatchedPaddyIdToMembers] = useState(true);
   const [overwriteExistingFarmerIds, setOverwriteExistingFarmerIds] = useState(false);
   const [importSummary, setImportSummary] = useState<string | null>(null);
+
+  const otherSeasonsWithProfiles = useMemo(() => {
+    if (selectedSeason === 'ALL') return [];
+    const counts = new Map<string, number>();
+    paddyFarmerProfiles.forEach(p => {
+      if (p.season && p.season !== selectedSeason) {
+        counts.set(p.season, (counts.get(p.season) || 0) + 1);
+      }
+    });
+    return Array.from(counts.entries())
+      .map(([code, count]) => ({ code, count }))
+      .sort((a, b) => b.code.localeCompare(a.code));
+  }, [paddyFarmerProfiles, selectedSeason]);
+
+  const handleCarryForwardFromPreviousSeason = async () => {
+    if (selectedSeason === 'ALL' || otherSeasonsWithProfiles.length === 0) return;
+    const source = otherSeasonsWithProfiles[0];
+    const confirmed = await showConfirm({
+      title: 'Copy Farmers to New Season?',
+      titleMr: `मागील हंगाम (${source.code}) मधून शेतकरी कॉपी करायचे?`,
+      message: `Copy ${source.count} registered farmers (and 7/12 land records) into season ${selectedSeason} without tokens.`,
+      messageMr: `हंगाम ${source.code} मधील ${source.count} शेतकरी व त्यांचे ७/१२ गट हंगाम ${selectedSeason} मध्ये (टोकनशिवाय) घेतले जातील. आधीच नोंद असलेले शेतकरी वगळले जातील.`,
+      icon: '🌾',
+      confirmText: 'Copy Farmers',
+      confirmTextMr: 'शेतकरी कॉपी करा',
+      confirmColor: 'green'
+    });
+    if (!confirmed) return;
+    const added = carryForwardPaddyFarmers(source.code, selectedSeason);
+    if (added > 0) {
+      showToast(`हंगाम ${selectedSeason} मध्ये ${added} शेतकरी यशस्वीरित्या कॉपी झाले!`, 'success', 'हंगाम तयारी पूर्ण');
+    } else {
+      showToast(`हंगाम ${source.code} मधील सर्व शेतकरी आधीच ${selectedSeason} मध्ये आहेत.`, 'info');
+    }
+  };
 
   const [farmerEditTarget, setFarmerEditTarget] = useState<PaddyFarmerEditTarget | null>(null);
 
@@ -907,6 +943,16 @@ const PaddyFarmers: React.FC = () => {
             >
               <Plus size={14} /> नवीन टोकन नोंद
             </button>
+            {isAdminUser && selectedSeason !== 'ALL' && otherSeasonsWithProfiles.length > 0 && (
+              <button
+                type="button"
+                onClick={handleCarryForwardFromPreviousSeason}
+                className="px-3 py-1.5 bg-amber-600 hover:bg-amber-700 text-white rounded-lg font-bold flex items-center gap-1 shadow-sm"
+                title={`हंगाम ${otherSeasonsWithProfiles[0].code} मधील नोंदणीकृत शेतकरी व ७/१२ या हंगामात घ्या`}
+              >
+                <Users size={14} /> {otherSeasonsWithProfiles[0].code} मधून शेतकरी घ्या
+              </button>
+            )}
             <button
               onClick={handleExportTokensExcel}
               className="px-3 py-1.5 bg-teal-600 hover:bg-teal-700 text-white rounded-lg font-bold flex items-center gap-1 shadow-sm"
