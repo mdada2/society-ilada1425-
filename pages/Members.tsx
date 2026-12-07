@@ -2174,7 +2174,7 @@ const Members = () => {
 
           {/* Pagination Controls */}
           {itemsPerPage !== 0 && filteredMembers.length > effectiveItemsPerPage && (
-            <div className="flex items-center justify-between gap-2 px-3 py-2.5 sm:px-4 sm:py-3 bg-slate-50 dark:bg-slate-800 border-t dark:border-slate-700">
+            <div className="flex items-center justify-between gap-2 pl-3 pr-20 py-2.5 sm:pl-4 sm:pr-24 sm:py-3 bg-slate-50 dark:bg-slate-800 border-t dark:border-slate-700">
               <div className="text-xs sm:text-sm text-slate-600 dark:text-slate-400">
                 <span className="sm:hidden font-medium">
                   {((safeCurrentPage - 1) * effectiveItemsPerPage) + 1}–{Math.min(safeCurrentPage * effectiveItemsPerPage, filteredMembers.length)} / {filteredMembers.length}

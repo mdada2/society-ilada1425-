@@ -902,7 +902,7 @@ const PaddyFarmers: React.FC = () => {
 
   return (
     <>
-      <div className="p-4 md:p-6 pb-24 space-y-5">
+      <div className="p-4 md:p-6 pb-28 md:pb-24 space-y-5">
         {/* Page Header */}
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-white dark:bg-slate-800 p-4 rounded-2xl shadow-sm border border-slate-200 dark:border-slate-700">
           <div className="flex items-center gap-3">
@@ -1449,7 +1449,7 @@ const PaddyFarmers: React.FC = () => {
           )}
 
           {activeListLength > 0 && (
-            <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 sm:px-4 sm:py-3 bg-slate-50 dark:bg-slate-800/80 border-t dark:border-slate-700">
+            <div className="flex flex-wrap items-center justify-between gap-2 pl-3 pr-20 py-2.5 sm:pl-4 sm:pr-24 sm:py-3 bg-slate-50 dark:bg-slate-800/80 border-t dark:border-slate-700">
               <div className="flex items-center gap-2.5 text-xs text-slate-600 dark:text-slate-300">
                 <span>
                   <b>{pageStartIdx + 1}</b>–<b>{Math.min(pageStartIdx + effectiveItemsPerPage, activeListLength)}</b> /{' '}

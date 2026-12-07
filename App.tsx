@@ -366,10 +366,11 @@ const MainLayout = () => {
       {showScrollTop && (
         <button
           onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
-          className="fixed bottom-24 md:bottom-6 right-6 z-[99] p-3 bg-blue-600 dark:bg-blue-500 text-white rounded-full shadow-2xl hover:bg-blue-700 active:scale-95 transition-all duration-300 animate-bounce print:hidden border border-white/20"
+          className="fixed bottom-24 md:bottom-4 right-3 md:right-4 z-[99] p-2.5 bg-blue-600/95 dark:bg-blue-500/95 text-white rounded-full shadow-lg hover:bg-blue-700 active:scale-95 transition-all duration-200 print:hidden border border-white/25"
           title="Scroll to Top"
+          aria-label="वर स्क्रोल करा"
         >
-          <ArrowUp size={20} />
+          <ArrowUp size={18} />
         </button>
       )}
     </div>
