@@ -32,6 +32,7 @@ export const exportMembersToExcel = (members: Member[], returnBlob: boolean = fa
         'LoanAccountNo': m.loanAccountNo || '',
         'LoanType': m.loanType || '',
         'BankAccountNo': m.bankAccountNo || '',
+        'IFSCCode': m.ifscCode || '',
         'LandArea': m.landArea || '',
         'SavingsBalance': m.savingsBalance || 0,
         'ShareBalance': m.shareBalance || 0,
@@ -65,6 +66,7 @@ export const exportMembersToExcel = (members: Member[], returnBlob: boolean = fa
         { wch: 15 }, // LoanAccountNo
         { wch: 15 }, // LoanType
         { wch: 15 }, // BankAccountNo
+        { wch: 15 }, // IFSCCode
         { wch: 12 }, // LandArea
         { wch: 15 }, // SavingsBalance
         { wch: 15 }, // ShareBalance

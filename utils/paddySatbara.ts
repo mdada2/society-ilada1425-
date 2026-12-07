@@ -56,6 +56,7 @@ export const buildUpdatedMemberFromPatch = (
     mobile?: string;
     aadhar?: string;
     bankAccountNo?: string;
+    ifscCode?: string;
     overwriteFarmerId?: boolean;
     overwriteKycFields?: boolean;
   }
@@ -101,6 +102,14 @@ export const buildUpdatedMemberFromPatch = (
     (!member.bankAccountNo || (patch.overwriteKycFields && patch.bankAccountNo !== member.bankAccountNo))
   ) {
     next.bankAccountNo = patch.bankAccountNo;
+    changed = true;
+  }
+  const cleanIfsc = patch.ifscCode?.trim().toUpperCase().replace(/\s+/g, '');
+  if (
+    cleanIfsc &&
+    (!member.ifscCode || (patch.overwriteKycFields && cleanIfsc !== member.ifscCode))
+  ) {
+    next.ifscCode = cleanIfsc;
     changed = true;
   }
   return changed ? next : null;

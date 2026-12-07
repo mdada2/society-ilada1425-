@@ -122,7 +122,7 @@ interface AppContextType {
   importPaddyTokensAndProfiles: (
     profiles: PaddyFarmerProfile[],
     tokens: PaddyTokenRecord[],
-    memberUpdates?: Array<{ memberId: string; farmerId?: string; paddyFarmerId?: string; nameEn?: string; villageEn?: string }>,
+    memberUpdates?: Array<{ memberId: string; farmerId?: string; paddyFarmerId?: string; nameEn?: string; villageEn?: string; ifscCode?: string }>,
     options?: {
       overwriteExistingIds?: boolean;
       upgradedFallbackIds?: Array<{ season: string; oldPaddyFarmerId: string; newPaddyFarmerId: string }>;
@@ -1568,6 +1568,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           mobile: normalized.mobile,
           aadhar: normalized.aadhar,
           bankAccountNo: normalized.bankAccountNo,
+          ifscCode: normalized.ifscCode,
           isTribal: normalized.isTribal,
           farmerCategory: normalized.farmerCategory,
           timestamp: Date.now()
@@ -1588,7 +1589,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const importPaddyTokensAndProfiles = (
     profiles: PaddyFarmerProfile[],
     tokens: PaddyTokenRecord[],
-    memberUpdates?: Array<{ memberId: string; farmerId?: string; paddyFarmerId?: string; nameEn?: string; villageEn?: string }>,
+    memberUpdates?: Array<{ memberId: string; farmerId?: string; paddyFarmerId?: string; nameEn?: string; villageEn?: string; ifscCode?: string }>,
     options?: {
       overwriteExistingIds?: boolean;
       upgradedFallbackIds?: Array<{ season: string; oldPaddyFarmerId: string; newPaddyFarmerId: string }>;
@@ -1631,7 +1632,8 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           farmerId: u.farmerId ? ((overwriteIds || !m.farmerId) ? u.farmerId : m.farmerId) : m.farmerId,
           paddyFarmerId: u.paddyFarmerId ? ((overwriteIds || !m.paddyFarmerId) ? u.paddyFarmerId : m.paddyFarmerId) : m.paddyFarmerId,
           nameEn: (!m.nameEn && u.nameEn) ? u.nameEn : m.nameEn,
-          villageEn: (!m.villageEn && u.villageEn) ? u.villageEn : m.villageEn
+          villageEn: (!m.villageEn && u.villageEn) ? u.villageEn : m.villageEn,
+          ifscCode: (!m.ifscCode && u.ifscCode) ? u.ifscCode : m.ifscCode
         };
       }));
     }

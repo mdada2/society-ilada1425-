@@ -32,6 +32,7 @@ export interface PaddyTokenMemberPatch {
   mobile?: string;
   aadhar?: string;
   bankAccountNo?: string;
+  ifscCode?: string;
   overwriteFarmerId?: boolean;
   overwriteKycFields?: boolean;
 }
@@ -49,6 +50,7 @@ export interface PaddyTokenPrefillFarmer {
   mobile?: string;
   aadhar?: string;
   bankAccountNo?: string;
+  ifscCode?: string;
   isTribal?: boolean;
 }
 
@@ -111,6 +113,7 @@ interface UnifiedFarmerOption {
   mobile?: string;
   aadhar?: string;
   bankAccountNo?: string;
+  ifscCode?: string;
   isTribal?: boolean;
   tokenCount: number;
 }
@@ -202,6 +205,7 @@ const PaddyTokenModal: React.FC<PaddyTokenModalProps> = ({
   const [tkMobile, setTkMobile] = useState('');
   const [tkAadhar, setTkAadhar] = useState('');
   const [tkBankAcc, setTkBankAcc] = useState('');
+  const [tkIfscCode, setTkIfscCode] = useState('');
   const [tkTokenNo, setTkTokenNo] = useState('');
   const [tkPurchaseDate, setTkPurchaseDate] = useState(format(new Date(), 'yyyy-MM-dd'));
   const [tkVariety, setTkVariety] = useState('सामान्य (Common)');
@@ -257,6 +261,7 @@ const PaddyTokenModal: React.FC<PaddyTokenModalProps> = ({
       setTkMobile(editingToken.mobile || editMatchedMember?.mobile || '');
       setTkAadhar(editingToken.aadhar || editMatchedMember?.aadhar || '');
       setTkBankAcc(editingToken.bankAccountNo || editMatchedMember?.bankAccountNo || '');
+      setTkIfscCode(editingToken.ifscCode || editMatchedMember?.ifscCode || '');
       setTkTokenNo(editingToken.tokenNumber || '');
       setTkPurchaseDate(editingToken.purchaseDate || format(new Date(), 'yyyy-MM-dd'));
       setTkVariety(editingToken.paddyVariety || 'सामान्य (Common)');
@@ -313,6 +318,7 @@ const PaddyTokenModal: React.FC<PaddyTokenModalProps> = ({
       setTkMobile(lockedMember.mobile || '');
       setTkAadhar(lockedMember.aadhar || '');
       setTkBankAcc(lockedMember.bankAccountNo || '');
+      setTkIfscCode(lockedMember.ifscCode || '');
     } else if (prefillFarmer) {
       const preLinkedM = prefillFarmer.memberId
         ? members.find(m => m.id === prefillFarmer.memberId)
@@ -337,6 +343,7 @@ const PaddyTokenModal: React.FC<PaddyTokenModalProps> = ({
       setTkMobile(prefillFarmer.mobile || preLinkedM?.mobile || '');
       setTkAadhar(prefillFarmer.aadhar || preLinkedM?.aadhar || '');
       setTkBankAcc(prefillFarmer.bankAccountNo || preLinkedM?.bankAccountNo || '');
+      setTkIfscCode(prefillFarmer.ifscCode || preLinkedM?.ifscCode || '');
     } else {
       setTkMemberId('');
       setTkMemberNo('');
@@ -350,6 +357,7 @@ const PaddyTokenModal: React.FC<PaddyTokenModalProps> = ({
       setTkMobile('');
       setTkAadhar('');
       setTkBankAcc('');
+      setTkIfscCode('');
     }
   }, [isOpen, editingToken, lockedMember, prefillFarmer, defaultSeasonCode]);
 
@@ -410,6 +418,7 @@ const PaddyTokenModal: React.FC<PaddyTokenModalProps> = ({
         mobile: m.mobile,
         aadhar: m.aadhar,
         bankAccountNo: m.bankAccountNo,
+        ifscCode: m.ifscCode,
         isTribal: m.category === 'ST',
         tokenCount: countTokensForFarmer(m.id, m.paddyFarmerId)
       });
@@ -456,6 +465,7 @@ const PaddyTokenModal: React.FC<PaddyTokenModalProps> = ({
         mobile: p.mobile,
         aadhar: p.aadhar,
         bankAccountNo: p.bankAccountNo,
+        ifscCode: p.ifscCode,
         isTribal: p.isTribal,
         tokenCount: countTokensForFarmer(p.memberId, p.paddyFarmerId)
       });
@@ -494,6 +504,7 @@ const PaddyTokenModal: React.FC<PaddyTokenModalProps> = ({
         mobile: t.mobile,
         aadhar: t.aadhar,
         bankAccountNo: t.bankAccountNo,
+        ifscCode: t.ifscCode,
         isTribal: t.isTribal,
         tokenCount: countTokensForFarmer(t.memberId, t.paddyFarmerId)
       });
@@ -596,6 +607,7 @@ const PaddyTokenModal: React.FC<PaddyTokenModalProps> = ({
     setTkMobile(opt.mobile || '');
     setTkAadhar(opt.aadhar || '');
     setTkBankAcc(opt.bankAccountNo || '');
+    setTkIfscCode(opt.ifscCode || '');
     setTkPaddyFarmerId(opt.paddyFarmerId || '');
     setTkGovtFarmerId(opt.govtFarmerId || '');
     setSelectedSavedFarmerTag(
@@ -620,6 +632,7 @@ const PaddyTokenModal: React.FC<PaddyTokenModalProps> = ({
     setTkMobile('');
     setTkAadhar('');
     setTkBankAcc('');
+    setTkIfscCode('');
   };
 
   const handleSeasonChange = (nextSeason: string) => {
@@ -703,6 +716,7 @@ const PaddyTokenModal: React.FC<PaddyTokenModalProps> = ({
       mobile: tkMobile.trim() || undefined,
       aadhar: tkAadhar.trim() || undefined,
       bankAccountNo: tkBankAcc.trim() || undefined,
+      ifscCode: tkIfscCode.trim().toUpperCase().replace(/\s+/g, '') || undefined,
       isTribal: resolvedIsTribal,
       farmerCategory: resolvedCategory,
       tokenNumber: tkTokenNo.trim(),
@@ -749,10 +763,12 @@ const PaddyTokenModal: React.FC<PaddyTokenModalProps> = ({
         patch.villageEn = tkVillageEn.trim();
         hasChange = true;
       }
+      const cleanIfsc = tkIfscCode.trim().toUpperCase().replace(/\s+/g, '');
       const kycPairs = [
         ['mobile', tkMobile.trim(), matched.mobile],
         ['aadhar', tkAadhar.trim(), matched.aadhar],
-        ['bankAccountNo', tkBankAcc.trim(), matched.bankAccountNo]
+        ['bankAccountNo', tkBankAcc.trim(), matched.bankAccountNo],
+        ['ifscCode', cleanIfsc, matched.ifscCode]
       ] as const;
       kycPairs.forEach(([field, val, existingVal]) => {
         if (!val) return;
@@ -989,7 +1005,7 @@ const PaddyTokenModal: React.FC<PaddyTokenModalProps> = ({
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-bold text-slate-500 mb-1">मोबाईल नंबर (Mobile)</label>
               <input
@@ -1025,6 +1041,18 @@ const PaddyTokenModal: React.FC<PaddyTokenModalProps> = ({
                 readOnly={isFarmerLocked}
                 placeholder="बँक खाते क्रमांक"
                 className={`w-full p-2 border rounded-lg font-mono ${isFarmerLocked ? lockedFieldCls : editableFieldCls}`}
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-slate-500 mb-1">बँक IFSC कोड (IFSC Code)</label>
+              <input
+                type="text"
+                maxLength={11}
+                value={tkIfscCode}
+                onChange={e => !isFarmerLocked && setTkIfscCode(e.target.value.toUpperCase().replace(/\s+/g, ''))}
+                readOnly={isFarmerLocked}
+                placeholder="उदा. SBIN0001234"
+                className={`w-full p-2 border rounded-lg font-mono uppercase ${isFarmerLocked ? lockedFieldCls : editableFieldCls}`}
               />
             </div>
           </div>
@@ -1215,24 +1243,27 @@ const PaddyTokenModal: React.FC<PaddyTokenModalProps> = ({
               tkFarmerNameEn.trim() ||
               tkMobile.trim() ||
               tkAadhar.trim() ||
-              tkBankAcc.trim()) && (() => {
+              tkBankAcc.trim() ||
+              tkIfscCode.trim()) && (() => {
             const activeM = lockedMember || members.find(m => m.id === tkMemberId);
             const showOverwriteGovtOption =
               Boolean(activeM?.farmerId) &&
               Boolean(tkGovtFarmerId.trim()) &&
               tkGovtFarmerId.trim() !== activeM?.farmerId &&
               activeM?.farmerId !== activeM?.paddyFarmerId;
+            const normIfsc = tkIfscCode.trim().toUpperCase().replace(/\s+/g, '');
             const showOverwriteKycOption = Boolean(
               activeM &&
                 ((tkMobile.trim() && activeM.mobile && tkMobile.trim() !== activeM.mobile) ||
                   (tkAadhar.trim() && activeM.aadhar && tkAadhar.trim() !== activeM.aadhar) ||
-                  (tkBankAcc.trim() && activeM.bankAccountNo && tkBankAcc.trim() !== activeM.bankAccountNo))
+                  (tkBankAcc.trim() && activeM.bankAccountNo && tkBankAcc.trim() !== activeM.bankAccountNo) ||
+                  (normIfsc && activeM.ifscCode && normIfsc !== activeM.ifscCode))
             );
             return (
               <div className="space-y-1.5 pt-1">
                 <label className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300 cursor-pointer">
                   <input type="checkbox" checked={syncPaddyIdToMember} onChange={e => setSyncPaddyIdToMember(e.target.checked)} className="accent-blue-600" />
-                  ही माहिती (AgriStack ID, महामंडळ ID, इंग्रजी नाव, मोबाईल, आधार, बँक क्र.) सभासद प्रोफाईलवर रिकामा रकाना असल्यास आपोआप जतन करा
+                  ही माहिती (AgriStack ID, महामंडळ ID, इंग्रजी नाव, मोबाईल, आधार, बँक क्र., IFSC) सभासद प्रोफाईलवर रिकामा रकाना असल्यास आपोआप जतन करा
                 </label>
                 {syncPaddyIdToMember && showOverwriteGovtOption && (
                   <label className="flex items-center gap-2 text-xs text-amber-700 dark:text-amber-300 pl-5 cursor-pointer font-bold">
@@ -1243,7 +1274,7 @@ const PaddyTokenModal: React.FC<PaddyTokenModalProps> = ({
                 {syncPaddyIdToMember && showOverwriteKycOption && (
                   <label className="flex items-center gap-2 text-xs text-amber-700 dark:text-amber-300 pl-5 cursor-pointer font-bold">
                     <input type="checkbox" checked={overwriteContactKyc} onChange={e => setOverwriteContactKyc(e.target.checked)} className="accent-amber-600" />
-                    आधीची प्रोफाईल माहिती (मोबाईल / आधार / बँक क्र.) नवीन माहितीसह अपडेट करा
+                    आधीची प्रोफाईल माहिती (मोबाईल / आधार / बँक क्र. / IFSC) नवीन माहितीसह अपडेट करा
                   </label>
                 )}
               </div>

@@ -305,6 +305,7 @@ const MemberDetails = () => {
             village: member.village,
             mobile: member.mobile,
             bankAccountNo: member.bankAccountNo,
+            ifscCode: member.ifscCode,
             govtFarmerId: member.farmerId,
             isTribal: member.category === 'ST',
             farmerCategory: member.category === 'ST' ? 'आदिवासी (ST)' : 'गैर-आदिवासी',
@@ -926,6 +927,13 @@ const MemberDetails = () => {
                                 className="bg-white text-slate-900 border-slate-300 w-full p-2 border rounded dark:bg-slate-800 dark:border-slate-600 dark:text-white" />
                         </div>
                         <div>
+                            <label className="text-xs font-bold text-slate-500 dark:text-slate-400 mb-1 block">IFSC Code</label>
+                            <input type="text" maxLength={11} placeholder="e.g. SBIN0001234"
+                                value={formData.ifscCode || ''}
+                                onChange={e => setFormData({ ...formData, ifscCode: e.target.value.toUpperCase().replace(/\s+/g, '') })}
+                                className="bg-white text-slate-900 border-slate-300 w-full p-2 border rounded font-mono uppercase dark:bg-slate-800 dark:border-slate-600 dark:text-white" />
+                        </div>
+                        <div>
                             <label className="text-xs font-bold text-slate-500 dark:text-slate-400 mb-1 block">DOB</label>
                             <input type="date" value={formData.dob} onChange={e => setFormData({ ...formData, dob: e.target.value })}
                                 className="bg-white text-slate-900 border-slate-300 w-full p-2 border rounded dark:bg-slate-800 dark:border-slate-600 dark:text-white" />
@@ -983,6 +991,7 @@ const MemberDetails = () => {
                         <div><span className="text-slate-500 dark:text-slate-400 font-medium">Loan Ledger Page No. (खाते पान क्र.):</span> {member.ledgerPageNo || '-'}</div>
                         <div><span className="text-slate-500 dark:text-slate-400 font-medium">Land:</span> {member.landArea}</div>
                         <div><span className="text-slate-500 dark:text-slate-400 font-medium">Bank Acc:</span> {member.bankAccountNo}</div>
+                        <div><span className="text-slate-500 dark:text-slate-400 font-medium">IFSC:</span> <span className="font-mono uppercase">{member.ifscCode || '-'}</span></div>
                         <div><span className="text-slate-500 dark:text-slate-400 font-medium">DOB:</span> {formatDateDisplay(member.dob)}</div>
                         <div><span className="text-slate-500 dark:text-slate-400 font-medium">Orig. Loan Date:</span> {formatDateDisplay(member.originalLoanDate)}</div>
                         <div><span className="text-slate-500 dark:text-slate-400 font-medium">Last Payment Date:</span> {formatDateDisplay(member.lastLoanCalculationDate)}</div>

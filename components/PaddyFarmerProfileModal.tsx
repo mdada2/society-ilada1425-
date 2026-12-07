@@ -25,6 +25,7 @@ export interface PaddyFarmerEditTarget {
   mobile?: string;
   aadhar?: string;
   bankAccountNo?: string;
+  ifscCode?: string;
   isTribal?: boolean;
   farmerCategory?: string;
   satbaraList: PaddySatbaraEntry[];
@@ -72,6 +73,7 @@ const PaddyFarmerProfileModal: React.FC<PaddyFarmerProfileModalProps> = ({
   const [mobile, setMobile] = useState('');
   const [aadhar, setAadhar] = useState('');
   const [bankAccountNo, setBankAccountNo] = useState('');
+  const [ifscCode, setIfscCode] = useState('');
   const [syncToMember, setSyncToMember] = useState(true);
   const [overwriteGovtFarmerId, setOverwriteGovtFarmerId] = useState(false);
   const [overwriteContactKyc, setOverwriteContactKyc] = useState(false);
@@ -102,6 +104,7 @@ const PaddyFarmerProfileModal: React.FC<PaddyFarmerProfileModalProps> = ({
     setMobile(target.mobile || linked?.mobile || '');
     setAadhar(target.aadhar || linked?.aadhar || '');
     setBankAccountNo(target.bankAccountNo || linked?.bankAccountNo || '');
+    setIfscCode(target.ifscCode || linked?.ifscCode || '');
     setSyncToMember(true);
     setOverwriteGovtFarmerId(false);
     setOverwriteContactKyc(false);
@@ -162,6 +165,7 @@ const PaddyFarmerProfileModal: React.FC<PaddyFarmerProfileModalProps> = ({
     setMobile(prev => prev.trim() || m.mobile || '');
     setAadhar(prev => prev.trim() || m.aadhar || '');
     setBankAccountNo(prev => prev.trim() || m.bankAccountNo || '');
+    setIfscCode(prev => prev.trim() || m.ifscCode || '');
     setPaddyFarmerId(prev => prev.trim() || m.paddyFarmerId || '');
     setGovtFarmerId(prev => prev.trim() || m.farmerId || '');
     setMemberSearch('');
@@ -215,6 +219,7 @@ const PaddyFarmerProfileModal: React.FC<PaddyFarmerProfileModalProps> = ({
       mobile: mobile.trim() || undefined,
       aadhar: aadhar.trim() || undefined,
       bankAccountNo: bankAccountNo.trim() || undefined,
+      ifscCode: ifscCode.trim().toUpperCase().replace(/\s+/g, '') || undefined,
       isTribal: resolvedIsTribal,
       farmerCategory: resolvedCategory,
       satbaraList: target.satbaraList || [],
@@ -249,10 +254,12 @@ const PaddyFarmerProfileModal: React.FC<PaddyFarmerProfileModalProps> = ({
         patch.villageEn = villageEn.trim();
         hasChange = true;
       }
+      const cleanIfsc = ifscCode.trim().toUpperCase().replace(/\s+/g, '');
       const kycPairs = [
         ['mobile', mobile.trim(), matched.mobile],
         ['aadhar', aadhar.trim(), matched.aadhar],
-        ['bankAccountNo', bankAccountNo.trim(), matched.bankAccountNo]
+        ['bankAccountNo', bankAccountNo.trim(), matched.bankAccountNo],
+        ['ifscCode', cleanIfsc, matched.ifscCode]
       ] as const;
       kycPairs.forEach(([field, val, existingVal]) => {
         if (!val) return;
@@ -276,13 +283,17 @@ const PaddyFarmerProfileModal: React.FC<PaddyFarmerProfileModalProps> = ({
       linkedMember.farmerId !== linkedMember.paddyFarmerId
   );
 
+  const normalizedIfscInput = ifscCode.trim().toUpperCase().replace(/\s+/g, '');
   const showOverwriteKycOption = Boolean(
     linkedMember &&
       ((mobile.trim() && linkedMember.mobile && mobile.trim() !== linkedMember.mobile) ||
         (aadhar.trim() && linkedMember.aadhar && aadhar.trim() !== linkedMember.aadhar) ||
         (bankAccountNo.trim() &&
           linkedMember.bankAccountNo &&
-          bankAccountNo.trim() !== linkedMember.bankAccountNo))
+          bankAccountNo.trim() !== linkedMember.bankAccountNo) ||
+        (normalizedIfscInput &&
+          linkedMember.ifscCode &&
+          normalizedIfscInput !== linkedMember.ifscCode))
   );
 
   const modalNode = (
@@ -447,7 +458,7 @@ const PaddyFarmerProfileModal: React.FC<PaddyFarmerProfileModalProps> = ({
               </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="block text-xs font-bold text-slate-500 mb-1">मोबाईल नंबर (Mobile)</label>
                 <input
@@ -482,6 +493,17 @@ const PaddyFarmerProfileModal: React.FC<PaddyFarmerProfileModalProps> = ({
                   className="w-full p-2 border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-900 dark:text-white font-mono"
                 />
               </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-500 mb-1">बँक IFSC कोड (IFSC Code)</label>
+                <input
+                  type="text"
+                  maxLength={11}
+                  value={ifscCode}
+                  onChange={e => setIfscCode(e.target.value.toUpperCase().replace(/\s+/g, ''))}
+                  placeholder="उदा. SBIN0001234"
+                  className="w-full p-2 border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-900 dark:text-white font-mono uppercase"
+                />
+              </div>
             </div>
 
             {linkedMember && (
@@ -493,7 +515,7 @@ const PaddyFarmerProfileModal: React.FC<PaddyFarmerProfileModalProps> = ({
                     onChange={e => setSyncToMember(e.target.checked)}
                     className="accent-indigo-600"
                   />
-                  ही माहिती (AgriStack ID, महामंडळ ID, इंग्रजी नाव, मोबाईल, आधार, बँक क्र.) सभासद #{linkedMember.memberNo} च्या प्रोफाईलवर रिकामा असल्यास आपोआप जतन करा
+                  ही माहिती (AgriStack ID, महामंडळ ID, इंग्रजी नाव, मोबाईल, आधार, बँक क्र., IFSC) सभासद #{linkedMember.memberNo} च्या प्रोफाईलवर रिकामा असल्यास आपोआप जतन करा
                 </label>
                 {syncToMember && showOverwriteGovtOption && (
                   <label className="flex items-center gap-2 text-xs text-amber-700 dark:text-amber-300 pl-5 cursor-pointer font-bold">
@@ -514,7 +536,7 @@ const PaddyFarmerProfileModal: React.FC<PaddyFarmerProfileModalProps> = ({
                       onChange={e => setOverwriteContactKyc(e.target.checked)}
                       className="accent-amber-600"
                     />
-                    आधीची प्रोफाईल माहिती (मोबाईल / आधार / बँक क्र.) नवीन माहितीसह अपडेट करा
+                    आधीची प्रोफाईल माहिती (मोबाईल / आधार / बँक क्र. / IFSC) नवीन माहितीसह अपडेट करा
                   </label>
                 )}
               </div>

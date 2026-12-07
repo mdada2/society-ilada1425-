@@ -1211,6 +1211,7 @@ const Members = () => {
       category: (newMember.category || 'OPEN') as Member['category'],
       memberNo: trimmedMemberNo,
       bankAccountNo: newMember.bankAccountNo?.trim() || '',
+      ifscCode: newMember.ifscCode?.trim().toUpperCase().replace(/\s+/g, '') || '',
       landArea: trimmedLandArea,
       loanAccountNo: newMember.loanAccountNo?.trim() || '',
       loanType: newMember.loanType || 'Short Term',
@@ -1332,8 +1333,8 @@ const Members = () => {
   };
 
   const handleDownloadTemplate = () => {
-    const headers = ["MemberNo", "Name", "NameEn", "Designation", "Gender", "Village", "VillageEn", "MembershipDate", "Mobile", "Category", "DOB", "Aadhar", "FarmerId", "OriginalLoanPrincipal", "OriginalLoanDate", "LastLoanPrincipal", "LastPaymentDate", "LoanInterestDue", "LoanAccountNo", "LoanType", "BankAccountNo", "LandArea", "SavingsBalance", "ShareBalance", "FDBalance", "खाते पान क्र."];
-    const sampleRow = ["101", "Sample Name (मराठीत)", "Sample Name (English)", "शेतकरी", "Male", "इळदा", "Ilada", "01-01-2022", "9999999999", "OPEN", "01-01-1990", "123456789012", "987654321098", "50000", "01-04-2024", "50000", "01-04-2024", "0", "LN001", "Short Term", "BANK001", "2.5", "0", "0", "0", "45"];
+    const headers = ["MemberNo", "Name", "NameEn", "Designation", "Gender", "Village", "VillageEn", "MembershipDate", "Mobile", "Category", "DOB", "Aadhar", "FarmerId", "OriginalLoanPrincipal", "OriginalLoanDate", "LastLoanPrincipal", "LastPaymentDate", "LoanInterestDue", "LoanAccountNo", "LoanType", "BankAccountNo", "IFSCCode", "LandArea", "SavingsBalance", "ShareBalance", "FDBalance", "खाते पान क्र."];
+    const sampleRow = ["101", "Sample Name (मराठीत)", "Sample Name (English)", "शेतकरी", "Male", "इळदा", "Ilada", "01-01-2022", "9999999999", "OPEN", "01-01-1990", "123456789012", "987654321098", "50000", "01-04-2024", "50000", "01-04-2024", "0", "LN001", "Short Term", "BANK001", "SBIN0001234", "2.5", "0", "0", "0", "45"];
 
     const wb = XLSX.utils.book_new();
     const ws = XLSX.utils.aoa_to_sheet([headers, sampleRow]);
@@ -1650,6 +1651,7 @@ const Members = () => {
         const idxLoanAcc = findCol(['loanaccountno', 'loan account no', 'loan acc', 'loan no']);
         const idxLoanType = findCol(['loantype', 'loan type', 'type']);
         const idxBankAcc = findCol(['bankaccountno', 'bank acc', 'bank no']);
+        const idxIfsc = findCol(['ifsccode', 'ifsc code', 'ifsc', 'bank ifsc']);
         const idxLand = findCol(['landarea', 'land', 'area']);
         const idxSavings = findCol(['savingsbalance', 'savings']);
         const idxShare = findCol(['sharebalance', 'share', 'shares']);
@@ -1765,6 +1767,7 @@ const Members = () => {
               farmerId: getNewValue(idxFarmerId, v => v, existing.farmerId) as string,
               paddyFarmerId: getNewValue(idxPaddyFarmerId, v => v, existing.paddyFarmerId) as string | undefined,
               bankAccountNo: getNewValue(idxBankAcc, v => v, existing.bankAccountNo) as string,
+              ifscCode: getNewValue(idxIfsc, v => String(v ?? '').trim().toUpperCase().replace(/\s+/g, ''), existing.ifscCode) as string | undefined,
               landArea: getNewValue(idxLand, v => v, existing.landArea) as string,
               loanAccountNo: getNewValue(idxLoanAcc, v => v, existing.loanAccountNo) as string,
               loanType: getNewValue(idxLoanType, () => parsedLoanType || 'Short Term', existing.loanType) as any,
@@ -1808,6 +1811,7 @@ const Members = () => {
               farmerId: idxFarmerId !== -1 ? (values[idxFarmerId] || '') : '',
               paddyFarmerId: idxPaddyFarmerId !== -1 ? (values[idxPaddyFarmerId] || '') : '',
               bankAccountNo: idxBankAcc !== -1 ? (values[idxBankAcc] || '') : '',
+              ifscCode: idxIfsc !== -1 && values[idxIfsc] ? String(values[idxIfsc]).trim().toUpperCase().replace(/\s+/g, '') : '',
               landArea: idxLand !== -1 ? (values[idxLand] || '') : '',
               loanAccountNo: idxLoanAcc !== -1 ? (values[idxLoanAcc] || '') : '',
               loanType: parsedLoanType || 'Short Term', farmerType: 'Small Farmer',
@@ -3005,6 +3009,10 @@ const Members = () => {
                 <div>
                   <label className="block text-xs sm:text-sm font-medium mb-1 text-slate-700 dark:text-slate-300">Bank Acc No (बँक खाते क्र.)</label>
                   <input type="text" className="w-full p-2 border dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-900 dark:text-white text-sm" value={newMember.bankAccountNo || ''} onChange={e => setNewMember({ ...newMember, bankAccountNo: e.target.value })} />
+                </div>
+                <div>
+                  <label className="block text-xs sm:text-sm font-medium mb-1 text-slate-700 dark:text-slate-300">IFSC Code (बँक IFSC)</label>
+                  <input type="text" maxLength={11} placeholder="e.g. SBIN0001234" className="w-full p-2 border dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-900 dark:text-white text-sm font-mono uppercase" value={newMember.ifscCode || ''} onChange={e => setNewMember({ ...newMember, ifscCode: e.target.value.toUpperCase().replace(/\s+/g, '') })} />
                 </div>
 
                 <div>

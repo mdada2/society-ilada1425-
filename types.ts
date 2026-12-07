@@ -301,6 +301,7 @@ export interface PaddyFarmerProfile {
   mobile?: string;
   aadhar?: string;
   bankAccountNo?: string;
+  ifscCode?: string;
   registeredAcres?: number;
   satbaraList?: PaddySatbaraEntry[]; // एकापेक्षा जास्त ७/१२ गट व हेक्टर आराजी नोंदी
   totalLandAreaHa?: number;          // सर्व ७/१२ गटांची एकूण जमीन आराजी (Ha.R)
@@ -323,6 +324,7 @@ export interface PaddyTokenRecord {
   mobile?: string;
   aadhar?: string;
   bankAccountNo?: string;
+  ifscCode?: string;
   govtFarmerId?: string;
   isTribal?: boolean;          // true = आदिवासी (ST), false = गैर-आदिवासी
   farmerCategory?: string;     // 'आदिवासी (ST)' | 'गैर-आदिवासी'
@@ -354,6 +356,7 @@ export interface Member {
   category: 'ST' | 'SC' | 'OBC' | 'OPEN' | 'NT';
   memberNo: string;
   bankAccountNo: string;
+  ifscCode?: string;
   landArea: string;
   loanAccountNo: string;
   loanType?: 'Short Term' | 'Medium Term';

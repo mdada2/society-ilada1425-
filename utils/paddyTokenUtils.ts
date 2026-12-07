@@ -318,6 +318,7 @@ export interface MahamandalMemberUpdate {
   paddyFarmerId?: string;
   nameEn?: string;
   villageEn?: string;
+  ifscCode?: string;
 }
 
 export interface ProcessMahamandalImportParams {
@@ -381,6 +382,7 @@ export const mergePaddyFarmerProfileRecord = (
     mobile: incoming.mobile || existing.mobile,
     aadhar: incoming.aadhar || existing.aadhar,
     bankAccountNo: incoming.bankAccountNo || existing.bankAccountNo,
+    ifscCode: incoming.ifscCode || existing.ifscCode,
     govtFarmerId: incoming.govtFarmerId || existing.govtFarmerId,
     isTribal: incoming.isTribal !== undefined ? incoming.isTribal : existing.isTribal,
     farmerCategory: incoming.farmerCategory || existing.farmerCategory,
@@ -469,6 +471,7 @@ export const processMahamandalImportRows = ({
   const idxMobile = findCol(['mobile', 'phone', 'मोबाईल']);
   const idxAadhar = findCol(['aadhar', 'aadhaar', 'uid', 'आधार']);
   const idxBank = findCol(['bankaccountno', 'bank account', 'bank acc', 'बँक खाते', 'account no']);
+  const idxIfsc = findCol(['ifsccode', 'ifsc code', 'bankifsc', 'bank ifsc', 'ifsc', 'आयएफएससी']);
   const idxToken = findCol(['tokenno', 'token no', 'token number', 'टोकन', 'receipt']);
   const idxDate = findCol(['purchasedate', 'purchase date', 'date', 'दिनांक', 'तारीख']);
   const idxVariety = findCol(['variety', 'grade', 'धान प्रकार', 'प्रकार']);
@@ -530,6 +533,7 @@ export const processMahamandalImportRows = ({
     const mobile = idxMobile !== -1 ? String(row[idxMobile] || '').trim() : '';
     const aadhar = idxAadhar !== -1 ? String(row[idxAadhar] || '').trim() : '';
     const bankAcc = idxBank !== -1 ? String(row[idxBank] || '').trim() : '';
+    const ifscCode = idxIfsc !== -1 ? String(row[idxIfsc] || '').trim().toUpperCase().replace(/\s+/g, '') : '';
 
     const matchedMember = memberMatchLookup.findMatch(
       paddyFarmerId,
@@ -610,6 +614,10 @@ export const processMahamandalImportRows = ({
           existingUpd.villageEn = detectedVillageEn;
           touched = true;
         }
+        if (ifscCode && !matchedMember.ifscCode && !existingUpd.ifscCode) {
+          existingUpd.ifscCode = ifscCode;
+          touched = true;
+        }
         if (touched) {
           memberUpdatesMap.set(matchedMember.id, existingUpd);
         }
@@ -636,6 +644,7 @@ export const processMahamandalImportRows = ({
     const resolvedNameEn = detectedNameEn || matchedMember?.nameEn || undefined;
     const resolvedVillageEn = detectedVillageEn || matchedMember?.villageEn || undefined;
     const resolvedGovtId = govtFarmerId || matchedMember?.farmerId || undefined;
+    const resolvedIfscCode = ifscCode || matchedMember?.ifscCode || undefined;
 
     const tokenNo = idxToken !== -1 ? String(row[idxToken] || '').trim() : '';
     const varietyStr = idxVariety !== -1 ? String(row[idxVariety] || '').trim() : '';
@@ -717,6 +726,7 @@ export const processMahamandalImportRows = ({
       mobile: mobile || matchedMember?.mobile || undefined,
       aadhar: aadhar || matchedMember?.aadhar || undefined,
       bankAccountNo: bankAcc || matchedMember?.bankAccountNo || undefined,
+      ifscCode: resolvedIfscCode,
       govtFarmerId: resolvedGovtId,
       satbaraList: incomingSatbara.length > 0 ? incomingSatbara : undefined,
       timestamp: Date.now()
@@ -780,6 +790,7 @@ export const processMahamandalImportRows = ({
         mobile: mobile || matchedMember?.mobile || undefined,
         aadhar: aadhar || matchedMember?.aadhar || undefined,
         bankAccountNo: bankAcc || matchedMember?.bankAccountNo || undefined,
+        ifscCode: resolvedIfscCode,
         isTribal: tribalParsed.isTribal,
         farmerCategory: tribalParsed.farmerCategory,
         tokenNumber: tokenNo || `AUTO-${purchaseDateIso.replace(/-/g, '')}-${r}`,

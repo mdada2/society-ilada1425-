@@ -17,6 +17,7 @@ export interface PaddySatbaraModalTarget {
   village: string;
   mobile?: string;
   bankAccountNo?: string;
+  ifscCode?: string;
   govtFarmerId?: string;
   isTribal?: boolean;
   farmerCategory?: string;
@@ -109,6 +110,7 @@ const PaddySatbaraModal: React.FC<PaddySatbaraModalProps> = ({
       village: target.village,
       mobile: target.mobile,
       bankAccountNo: target.bankAccountNo,
+      ifscCode: target.ifscCode,
       govtFarmerId: target.govtFarmerId,
       isTribal: target.isTribal,
       farmerCategory: target.farmerCategory,

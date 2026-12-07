@@ -134,6 +134,10 @@ const PaddyFarmerProfile: React.FC = () => {
       profile?.bankAccountNo ||
       farmerTokens.find(t => t.bankAccountNo)?.bankAccountNo ||
       linkedMember?.bankAccountNo;
+    const ifscCode =
+      profile?.ifscCode ||
+      farmerTokens.find(t => t.ifscCode)?.ifscCode ||
+      linkedMember?.ifscCode;
 
     const isTribal =
       profile?.isTribal !== undefined
@@ -179,6 +183,7 @@ const PaddyFarmerProfile: React.FC = () => {
       mobile,
       aadhar,
       bankAccountNo,
+      ifscCode,
       isTribal,
       farmerCategory,
       satbaraList,
@@ -242,6 +247,7 @@ const PaddyFarmerProfile: React.FC = () => {
       mobile: resolvedFarmer.mobile,
       aadhar: resolvedFarmer.aadhar,
       bankAccountNo: resolvedFarmer.bankAccountNo,
+      ifscCode: resolvedFarmer.ifscCode,
       isTribal: resolvedFarmer.isTribal,
       farmerCategory: resolvedFarmer.farmerCategory,
       satbaraList: resolvedFarmer.satbaraList,
@@ -261,6 +267,7 @@ const PaddyFarmerProfile: React.FC = () => {
       village: resolvedFarmer.village,
       mobile: resolvedFarmer.mobile,
       bankAccountNo: resolvedFarmer.bankAccountNo,
+      ifscCode: resolvedFarmer.ifscCode,
       govtFarmerId: resolvedFarmer.govtFarmerId,
       isTribal: resolvedFarmer.isTribal,
       farmerCategory: resolvedFarmer.farmerCategory,
@@ -506,10 +513,13 @@ const PaddyFarmerProfile: React.FC = () => {
           </div>
           <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-900 border dark:border-slate-700">
             <span className="text-[10px] font-bold text-slate-500 uppercase block flex items-center gap-1">
-              <CreditCard size={11} /> बँक खाते क्र.
+              <CreditCard size={11} /> बँक खाते क्र. &amp; IFSC
             </span>
             <span className="font-mono font-bold text-slate-900 dark:text-white mt-0.5 block break-all">
               {resolvedFarmer.bankAccountNo || 'नोंद नाही'}
+            </span>
+            <span className="font-mono text-xs font-semibold text-indigo-600 dark:text-indigo-400 mt-0.5 block">
+              IFSC: {resolvedFarmer.ifscCode || 'नोंद नाही'}
             </span>
           </div>
         </div>
@@ -792,6 +802,7 @@ const PaddyFarmerProfile: React.FC = () => {
           mobile: resolvedFarmer.mobile,
           aadhar: resolvedFarmer.aadhar,
           bankAccountNo: resolvedFarmer.bankAccountNo,
+          ifscCode: resolvedFarmer.ifscCode,
           isTribal: resolvedFarmer.isTribal
         }}
         defaultSeasonCode={resolvedFarmer.season}

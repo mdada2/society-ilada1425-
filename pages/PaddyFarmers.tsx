@@ -184,7 +184,9 @@ const PaddyFarmers: React.FC = () => {
           (t.tokenNumber || '').toLowerCase().includes(q) ||
           (t.village || '').toLowerCase().includes(q) ||
           (t.memberNo || '').toLowerCase().includes(q) ||
-          (t.mobile || '').toLowerCase().includes(q)
+          (t.mobile || '').toLowerCase().includes(q) ||
+          (t.bankAccountNo || '').toLowerCase().includes(q) ||
+          (t.ifscCode || '').toLowerCase().includes(q)
         );
       })
       .sort((a, b) => (b.purchaseDate || '').localeCompare(a.purchaseDate || '') || b.timestamp - a.timestamp);
@@ -208,6 +210,7 @@ const PaddyFarmers: React.FC = () => {
       mobile?: string;
       aadhar?: string;
       bankAccountNo?: string;
+      ifscCode?: string;
       govtFarmerId?: string;
       isTribal?: boolean;
       farmerCategory?: string;
@@ -248,6 +251,7 @@ const PaddyFarmers: React.FC = () => {
             mobile: p.mobile || linkedM?.mobile,
             aadhar: p.aadhar || linkedM?.aadhar,
             bankAccountNo: p.bankAccountNo || linkedM?.bankAccountNo,
+            ifscCode: p.ifscCode || linkedM?.ifscCode,
             govtFarmerId: p.govtFarmerId || linkedM?.farmerId,
             isTribal: resolvedTribal,
             farmerCategory: p.farmerCategory || (resolvedTribal === true ? 'आदिवासी (ST)' : resolvedTribal === false ? 'गैर-आदिवासी' : undefined),
@@ -282,6 +286,7 @@ const PaddyFarmers: React.FC = () => {
           mobile: t.mobile || linkedM?.mobile,
           aadhar: t.aadhar || linkedM?.aadhar,
           bankAccountNo: t.bankAccountNo || linkedM?.bankAccountNo,
+          ifscCode: t.ifscCode || linkedM?.ifscCode,
           govtFarmerId: t.govtFarmerId || linkedM?.farmerId,
           isTribal: tokTribal,
           farmerCategory: t.farmerCategory || (tokTribal === true ? 'आदिवासी (ST)' : tokTribal === false ? 'गैर-आदिवासी' : undefined),
@@ -313,6 +318,9 @@ const PaddyFarmers: React.FC = () => {
         }
         if (!existing.bankAccountNo && (t.bankAccountNo || linkedM?.bankAccountNo)) {
           existing.bankAccountNo = t.bankAccountNo || linkedM?.bankAccountNo;
+        }
+        if (!existing.ifscCode && (t.ifscCode || linkedM?.ifscCode)) {
+          existing.ifscCode = t.ifscCode || linkedM?.ifscCode;
         }
         if (!existing.govtFarmerId && (t.govtFarmerId || linkedM?.farmerId)) {
           existing.govtFarmerId = t.govtFarmerId || linkedM?.farmerId;
@@ -346,6 +354,8 @@ const PaddyFarmers: React.FC = () => {
           (f.paddyFarmerId || '').toLowerCase().includes(q) ||
           (f.govtFarmerId || '').toLowerCase().includes(q) ||
           (f.mobile || '').toLowerCase().includes(q) ||
+          (f.bankAccountNo || '').toLowerCase().includes(q) ||
+          (f.ifscCode || '').toLowerCase().includes(q) ||
           (f.village || '').toLowerCase().includes(q) ||
           (f.memberNo || '').toLowerCase().includes(q) ||
           f.satbaraList.some(s => (s.gutNo || '').toLowerCase().includes(q))
@@ -377,6 +387,7 @@ const PaddyFarmers: React.FC = () => {
       mobile: f.mobile,
       aadhar: f.aadhar,
       bankAccountNo: f.bankAccountNo,
+      ifscCode: f.ifscCode,
       isTribal: f.isTribal,
       farmerCategory: f.farmerCategory,
       satbaraList: f.satbaraList,
@@ -443,6 +454,7 @@ const PaddyFarmers: React.FC = () => {
       mobile: f.mobile,
       aadhar: f.aadhar,
       bankAccountNo: f.bankAccountNo,
+      ifscCode: f.ifscCode,
       isTribal: f.isTribal
     });
     setShowTokenModal(true);
@@ -546,25 +558,25 @@ const PaddyFarmers: React.FC = () => {
     const headers = [
       'PaddyFarmerID', 'GovtFarmerID', 'FarmerName', 'NameEn', 'Village', 'VillageEn',
       'TribalStatus', 'GutNo', 'KhataNo', 'SatbaraVillage', 'TotalAreaHa', 'PaddyAreaHa',
-      'Mobile', 'Aadhar', 'BankAccountNo', 'TokenNo', 'PurchaseDate', 'Variety',
+      'Mobile', 'Aadhar', 'BankAccountNo', 'IFSCCode', 'TokenNo', 'PurchaseDate', 'Variety',
       'Bags', 'WeightQtl', 'RatePerQtl', 'GrossAmount', 'PaidAmount', 'PaymentDate', 'UTR', 'Remarks'
     ];
     const sample1 = [
       'MH-PADDY-10025', '987654321012', 'सुजान इसर बागडेरीया', 'Sujan Isar Bagderiya', 'इळदा', 'Ilada',
       'आदिवासी', '124/1', '45', 'इळदा', '1.20', '1.00',
-      '9876543210', '123456789012', '02003020001234', 'TK-2501', '15-12-2025', 'सामान्य (Common)',
+      '9876543210', '123456789012', '02003020001234', 'SBIN0001234', 'TK-2501', '15-12-2025', 'सामान्य (Common)',
       '50', '20.00', String(seasonMspCommon), String(Math.round(20 * seasonMspCommon)),
       String(Math.round(20 * seasonMspCommon)), '22-12-2025', 'PFMS998877', 'DBT पूर्ण (७/१२ क्र. १)'
     ];
     const sample2 = [
       'MH-PADDY-10025', '987654321012', 'सुजान इसर बागडेरीया', 'Sujan Isar Bagderiya', 'इळदा', 'Ilada',
       'आदिवासी', '85/2', '18', 'बोरगाव', '0.75', '0.65',
-      '9876543210', '', '', '', '', '', '', '', '', '', '', '', '', 'दुसरा ७/१२ गट (टोकन नाही)'
+      '9876543210', '', '', '', '', '', '', '', '', '', '', '', '', '', 'दुसरा ७/१२ गट (टोकन नाही)'
     ];
     const sample3 = [
       'MH-PADDY-10026', '', 'रमेश शामराव पाटील', 'Ramesh Shamrao Patil', 'इळदा', 'Ilada',
       'गैर-आदिवासी', '42/3', '12', 'इळदा', '0.90', '0.80',
-      '9822001122', '234567890123', '02003020005678', 'TK-2502', '15-12-2025', 'ग्रेड-A / अव्वल (Grade-A)',
+      '9822001122', '234567890123', '02003020005678', 'MAHB0000456', 'TK-2502', '15-12-2025', 'ग्रेड-A / अव्वल (Grade-A)',
       '40', '16.00', String(seasonMspGradeA), String(Math.round(16 * seasonMspGradeA)), '0', '', '', 'प्रलंबित'
     ];
     const wb = XLSX.utils.book_new();
@@ -572,7 +584,7 @@ const PaddyFarmers: React.FC = () => {
     ws['!cols'] = [
       { wch: 18 }, { wch: 16 }, { wch: 24 }, { wch: 24 }, { wch: 14 }, { wch: 14 },
       { wch: 16 }, { wch: 12 }, { wch: 10 }, { wch: 14 }, { wch: 12 }, { wch: 12 },
-      { wch: 14 }, { wch: 16 }, { wch: 18 }, { wch: 12 }, { wch: 14 },
+      { wch: 14 }, { wch: 16 }, { wch: 18 }, { wch: 14 }, { wch: 12 }, { wch: 14 },
       { wch: 18 }, { wch: 8 }, { wch: 12 }, { wch: 12 }, { wch: 14 }, { wch: 14 },
       { wch: 14 }, { wch: 14 }, { wch: 22 }
     ];
@@ -642,30 +654,40 @@ const PaddyFarmers: React.FC = () => {
       subtitle: `हंगाम: ${selectedSeason} | तारीख: ${format(new Date(), 'dd-MM-yyyy')}`,
       headers: [
         'अ.क्र.', 'महामंडळ Farmer ID', 'सभासद क्र.', 'शेतकऱ्याचे नाव', 'इंग्रजी नाव', 'गाव', 'प्रवर्ग (आदि/गैर-आदि)',
+        'बँक खाते क्र.', 'IFSC Code',
         'टोकन क्र.', 'खरेदी दिनांक', 'पोती', 'वजन (Qtl)', 'दर (₹)',
         'एकूण देय (₹)', 'जमा रक्कम (₹)', 'येणे बाकी (₹)', 'पेमेंट स्थिती', 'UTR / संदर्भ'
       ],
-      rows: seasonTokens.map((t, idx) => [
-        idx + 1,
-        t.paddyFarmerId,
-        t.memberNo || 'बिगर-सभासद',
-        t.farmerName,
-        t.farmerNameEn || '-',
-        t.village,
-        t.isTribal === true ? 'आदिवासी' : t.isTribal === false ? 'गैर-आदिवासी' : '-',
-        t.tokenNumber,
-        fmtDate(t.purchaseDate),
-        t.bags,
-        Number((t.weightQtl || 0).toFixed(2)),
-        t.ratePerQtl,
-        t.grossAmount,
-        t.paidAmount,
-        Math.max(0, t.grossAmount - t.paidAmount),
-        t.paymentStatus === 'Paid' ? 'पूर्ण जमा (Paid)' : t.paymentStatus === 'Partial' ? 'अंशतः जमा' : 'प्रलंबित (Pending)',
-        t.utrOrRef || '-'
-      ]),
+      rows: seasonTokens.map((t, idx) => {
+        const tokAgg = farmerAggregates.find(fa =>
+          (t.memberId && fa.memberId === t.memberId) ||
+          (t.paddyFarmerId && fa.paddyFarmerId === t.paddyFarmerId)
+        );
+        const tokLinkedM = t.memberId ? members.find(m => m.id === t.memberId) : undefined;
+        return [
+          idx + 1,
+          t.paddyFarmerId,
+          t.memberNo || 'बिगर-सभासद',
+          t.farmerName,
+          t.farmerNameEn || '-',
+          t.village,
+          t.isTribal === true ? 'आदिवासी' : t.isTribal === false ? 'गैर-आदिवासी' : '-',
+          t.bankAccountNo || tokAgg?.bankAccountNo || tokLinkedM?.bankAccountNo || '-',
+          t.ifscCode || tokAgg?.ifscCode || tokLinkedM?.ifscCode || '-',
+          t.tokenNumber,
+          fmtDate(t.purchaseDate),
+          t.bags,
+          Number((t.weightQtl || 0).toFixed(2)),
+          t.ratePerQtl,
+          t.grossAmount,
+          t.paidAmount,
+          Math.max(0, t.grossAmount - t.paidAmount),
+          t.paymentStatus === 'Paid' ? 'पूर्ण जमा (Paid)' : t.paymentStatus === 'Partial' ? 'अंशतः जमा' : 'प्रलंबित (Pending)',
+          t.utrOrRef || '-'
+        ];
+      }),
       totalsRow: [
-        '', '', '', `एकूण (${seasonTokens.length} टोकन)`, '', '', '', '', '',
+        '', '', '', `एकूण (${seasonTokens.length} टोकन)`, '', '', '', '', '', '', '',
         seasonTokens.reduce((s, t) => s + t.bags, 0),
         Number(seasonTokens.reduce((s, t) => s + t.weightQtl, 0).toFixed(2)),
         '',
@@ -674,8 +696,8 @@ const PaddyFarmers: React.FC = () => {
         seasonTokens.reduce((s, t) => s + Math.max(0, t.grossAmount - t.paidAmount), 0),
         '', ''
       ],
-      alignments: ['center', 'center', 'center', 'left', 'left', 'center', 'center', 'center', 'center', 'right', 'right', 'right', 'right', 'right', 'right', 'center', 'center'],
-      colWidths: [7, 18, 13, 24, 22, 13, 16, 14, 12, 10, 12, 10, 15, 15, 15, 16, 18]
+      alignments: ['center', 'center', 'center', 'left', 'left', 'center', 'center', 'center', 'center', 'center', 'center', 'right', 'right', 'right', 'right', 'right', 'right', 'center', 'center'],
+      colWidths: [7, 18, 13, 24, 22, 13, 16, 18, 14, 14, 12, 10, 12, 10, 15, 15, 15, 16, 18]
     });
 
     const wsFarmers = buildGenericStyledSheet({
@@ -683,6 +705,7 @@ const PaddyFarmers: React.FC = () => {
       subtitle: `हंगाम: ${selectedSeason}`,
       headers: [
         'अ.क्र.', 'महामंडळ Farmer ID', 'प्रकार / सभासद क्र.', 'शेतकऱ्याचे नाव', 'इंग्रजी नाव', 'गाव', 'प्रवर्ग (आदि/गैर-आदि)',
+        'बँक खाते क्र.', 'IFSC Code',
         '७/१२ संख्या', 'गट क्र. तपशील', 'एकूण जमीन (Ha.R)', 'धान आराजी (Ha.R)', 'मर्यादा (Qtl)',
         'एकूण टोकन', 'एकूण पोती', 'एकूण वजन (Qtl)', 'शिल्लक मर्यादा (Qtl)', 'एकूण देय (₹)', 'जमा रक्कम (₹)', 'येणे बाकी (₹)'
       ],
@@ -697,6 +720,8 @@ const PaddyFarmers: React.FC = () => {
           f.nameEn || '-',
           f.village,
           f.isTribal === true ? 'आदिवासी' : f.isTribal === false ? 'गैर-आदिवासी' : '-',
+          f.bankAccountNo || '-',
+          f.ifscCode || '-',
           f.satbaraList.length,
           f.satbaraList.map(s => `${s.gutNo} (${s.paddyAreaHa.toFixed(2)})`).join(', ') || '-',
           f.totalLandAreaHa > 0 ? Number(f.totalLandAreaHa.toFixed(2)) : 0,
@@ -712,7 +737,7 @@ const PaddyFarmers: React.FC = () => {
         ];
       }),
       totalsRow: [
-        '', '', '', `एकूण (${farmerAggregates.length} शेतकरी)`, '', '', '',
+        '', '', '', `एकूण (${farmerAggregates.length} शेतकरी)`, '', '', '', '', '',
         farmerAggregates.reduce((s, f) => s + f.satbaraList.length, 0),
         '',
         sumHectareR(farmerAggregates.map(f => f.totalLandAreaHa)),
@@ -728,8 +753,8 @@ const PaddyFarmers: React.FC = () => {
         farmerAggregates.reduce((s, f) => s + f.totalPaid, 0),
         farmerAggregates.reduce((s, f) => s + Math.max(0, f.totalGross - f.totalPaid), 0)
       ],
-      alignments: ['center', 'center', 'center', 'left', 'left', 'center', 'center', 'center', 'left', 'right', 'right', 'right', 'center', 'right', 'right', 'right', 'right', 'right', 'right'],
-      colWidths: [7, 20, 18, 24, 22, 14, 16, 11, 28, 15, 15, 13, 12, 12, 14, 15, 15, 15, 15]
+      alignments: ['center', 'center', 'center', 'left', 'left', 'center', 'center', 'center', 'center', 'center', 'left', 'right', 'right', 'right', 'center', 'right', 'right', 'right', 'right', 'right', 'right'],
+      colWidths: [7, 20, 18, 24, 22, 14, 16, 18, 14, 11, 28, 15, 15, 13, 12, 12, 14, 15, 15, 15, 15]
     });
 
     XLSXStyle.utils.book_append_sheet(wb, wsFarmers, 'Farmer_Wise_Summary');
@@ -1039,7 +1064,7 @@ const PaddyFarmers: React.FC = () => {
                               <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-sky-100 text-sky-800 dark:bg-sky-900/40 dark:text-sky-300">गैर-आदि</span>
                             )}
                           </div>
-                          <div className="text-[11px] text-slate-500">{tokDisplayVillage}{t.mobile ? ` • ${t.mobile}` : ''}</div>
+                          <div className="text-[11px] text-slate-500">{tokDisplayVillage}{t.mobile ? ` • ${t.mobile}` : ''}{t.ifscCode ? ` • IFSC: ${t.ifscCode}` : ''}</div>
                         </td>
                         <td className="px-3 py-2.5 whitespace-nowrap">
                           {t.memberId ? (
@@ -1148,6 +1173,7 @@ const PaddyFarmers: React.FC = () => {
                     <th className="px-3 py-2.5 whitespace-nowrap">{colLabel('शेतकऱ्याचे नाव')}</th>
                     <th className="px-3 py-2.5 whitespace-nowrap">{colLabel('गांव')}</th>
                     <th className="px-3 py-2.5 whitespace-nowrap">{colLabel('मोबाईल क्र.')}</th>
+                    <th className="px-3 py-2.5 whitespace-nowrap">{colLabel('बँक खाते / IFSC')}</th>
                     <th className="px-3 py-2.5 whitespace-nowrap">{colLabel('सभासद प्रोफाईल')}</th>
                     <th className="px-3 py-2.5 text-center whitespace-nowrap">{colLabel('टोकन')}</th>
                     <th className="px-3 py-2.5 text-right whitespace-nowrap">{colLabel('एकूण पोती')}</th>
@@ -1194,6 +1220,18 @@ const PaddyFarmers: React.FC = () => {
                         </td>
                         <td className="px-3 py-2.5 font-mono text-xs text-slate-600 dark:text-slate-300 whitespace-nowrap">
                           {f.mobile || '-'}
+                        </td>
+                        <td className="px-3 py-2.5 font-mono text-xs text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                          {f.bankAccountNo || f.ifscCode ? (
+                            <div>
+                              <div>{f.bankAccountNo || '-'}</div>
+                              {f.ifscCode && (
+                                <div className="text-[11px] font-bold text-indigo-600 dark:text-indigo-400">
+                                  IFSC: {f.ifscCode}
+                                </div>
+                              )}
+                            </div>
+                          ) : '-'}
                         </td>
                         <td className="px-3 py-2.5 whitespace-nowrap">
                           {f.memberId ? (
@@ -1275,7 +1313,7 @@ const PaddyFarmers: React.FC = () => {
                   })}
                   {farmerAggregates.length === 0 && (
                     <tr>
-                      <td colSpan={12} className="p-8 text-center text-slate-400">
+                      <td colSpan={13} className="p-8 text-center text-slate-400">
                         शेतकरी माहिती आढळली नाही.
                       </td>
                     </tr>
