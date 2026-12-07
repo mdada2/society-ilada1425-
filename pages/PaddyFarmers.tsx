@@ -37,18 +37,12 @@ import {
   buildUpdatedMemberFromPatch,
   computeSatbaraTotals,
   getLocalizedText,
-  isAsciiEnglishText,
-  mergeSatbaraLists,
-  parseNumericInput as parseNum,
   sumHectareR
 } from '../utils/paddySatbara';
 import {
   createMemberMatchLookup,
   formatPaddyDate as fmtDate,
-  makeFallbackFarmerId,
-  normalizeText,
-  parseExcelDateToISO,
-  parseTribalStatus
+  processMahamandalImportRows
 } from '../utils/paddyTokenUtils';
 import PaddyTokenModal, {
   PaddyTokenMemberPatch,
@@ -595,324 +589,37 @@ const PaddyFarmers: React.FC = () => {
       const wb = XLSX.read(buf, { type: 'array', cellDates: true });
       const ws = wb.Sheets[wb.SheetNames[0]];
       const rows = XLSX.utils.sheet_to_json<any[]>(ws, { header: 1 });
-      if (!rows || rows.length < 2) {
+      const targetSeason = selectedSeason === 'ALL' ? defaultSeasonCode : selectedSeason;
+
+      const result = processMahamandalImportRows({
+        rows,
+        targetSeason,
+        members,
+        existingProfiles: paddyFarmerProfiles,
+        resolveMspForVariety,
+        saveMatchedPaddyIdToMembers,
+        overwriteExistingFarmerIds
+      });
+
+      if (result.error === 'EMPTY_SHEET') {
         showToast('Excel फाईलमध्ये डेटा रिकामा आहे.', 'warning');
         e.target.value = '';
         return;
       }
-
-      const headers = (rows[0] as any[]).map(h => String(h || '').trim().toLowerCase());
-      const findCol = (candidates: string[]) => {
-        for (const c of candidates) {
-          const exactIdx = headers.findIndex(h => h === c);
-          if (exactIdx !== -1) return exactIdx;
-        }
-        for (const c of candidates) {
-          const partialIdx = headers.findIndex(h => h.includes(c));
-          if (partialIdx !== -1) return partialIdx;
-        }
-        return -1;
-      };
-
-      const idxMemberNo = findCol(['memberno', 'member no', 'सभासद क्र.', 'सभासद क्र']);
-      const idxPaddyId = findCol(['paddyfarmerid', 'paddy farmer id', 'mahamandal id', 'procurement id', 'किसान आयडी', 'महामंडळ id', 'mahamandal', 'महामंडळ', 'farmerid', 'farmer id', 'kisan id']);
-      const idxGovtId = findCol(['govtfarmerid', 'govt farmer id', 'agristack', '७/१२ id', '7/12 id', '७/१२', '7/12']);
-      const idxNameEn = findCol(['nameen', 'name (english)', 'farmernameen', 'farmer name en', 'farmer name (english)', 'english name', 'englishname', 'इंग्रजी नाव']);
-      const idxName = findCol(['farmername', 'farmer name', 'शेतकऱ्याचे नाव', 'शेतकरी नाव', 'नाव (मराठी)', 'नाव', 'name']);
-      const idxVillageEn = findCol(['villageen', 'village (english)', 'village en', 'english village', 'गावाचे इंग्रजी नाव']);
-      const idxVillage = findCol(['village', 'गाव', 'city']);
-      const idxTribal = findCol(['tribalstatus', 'tribal status', 'tribal', 'is tribal', 'istribal', 'आदिवासी', 'आदि / गैर-आदि', 'प्रवर्ग', 'caste', 'category']);
-      const idxGutNo = findCol(['gutno', 'gut no', 'surveyno', 'survey no', 'gat no', 'gatno', '7/12 no', 'satbara', 'गट क्र.', 'गट क्र', 'सर्व्हे क्र', 'सातबारा']);
-      const idxKhataNo = findCol(['khatano', 'khata no', '8a', '८-अ', 'खाते क्र.', 'खाते क्र', 'खाता क्र']);
-      const idxSatbaraVillage = findCol(['satbaravillage', 'landvillage', 'satbara village', '७/१२ गाव', 'जमीन गाव', 'शिवार']);
-      const idxTotalHa = findCol(['totalareaha', 'total area ha', 'total ha', 'total area', 'एकूण हेक्टर', 'एकूण आराजी']);
-      const idxPaddyHa = findCol(['paddyareaha', 'paddy area ha', 'paddy ha', 'paddy area', 'sownarea', 'croparea', 'धान क्षेत्र', 'धान हेक्टर', 'धान आराजी', 'areaha', 'area ha', 'hectare', 'आराजी', 'हेक्टर']);
-      const idxMobile = findCol(['mobile', 'phone', 'मोबाईल']);
-      const idxAadhar = findCol(['aadhar', 'aadhaar', 'uid', 'आधार']);
-      const idxBank = findCol(['bankaccountno', 'bank account', 'bank acc', 'बँक खाते', 'account no']);
-      const idxToken = findCol(['tokenno', 'token no', 'token number', 'टोकन', 'receipt']);
-      const idxDate = findCol(['purchasedate', 'purchase date', 'date', 'दिनांक', 'तारीख']);
-      const idxVariety = findCol(['variety', 'grade', 'धान प्रकार', 'प्रकार']);
-      const idxBags = findCol(['bags', 'पोती', 'पोते']);
-      const idxWeight = findCol(['weightqtl', 'weight', 'qtl', 'quantity', 'वजन', 'क्विंटल']);
-      const idxRate = findCol(['rateperqtl', 'rate', 'msp', 'दर']);
-      const idxGross = findCol(['grossamount', 'gross', 'total amount', 'amount', 'रक्कम', 'देय']);
-      const idxPaid = findCol(['paidamount', 'paid', 'जमा रक्कम', 'जमा']);
-      const idxPayDate = findCol(['paymentdate', 'payment date', 'जमा तारीख']);
-      const idxPayStatus = findCol(['paymentstatus', 'payment status', 'status', 'स्थिती']);
-      const idxUtr = findCol(['utr', 'ref', 'संदर्भ']);
-      const idxRemarks = findCol(['remarks', 'note', 'शेरा']);
-
-      const effectiveNameIdx = idxName !== -1 ? idxName : idxNameEn;
-      const effectiveVillageIdx = idxVillage !== -1 ? idxVillage : idxVillageEn;
-
-      if (effectiveNameIdx === -1 && idxMemberNo === -1) {
-        showToast("Excel मध्ये 'FarmerName' / 'नाव' किंवा 'MemberNo' हा कॉलम सापडला नाही.", 'warning');
+      if (result.error === 'MISSING_NAME_COLUMN') {
+        showToast("Excel मध्ये 'FarmerName' / 'Name (English)' / 'नाव' किंवा 'MemberNo' हा कॉलम सापडला नाही.", 'warning');
         e.target.value = '';
         return;
       }
 
-      const targetSeason = selectedSeason === 'ALL' ? defaultSeasonCode : selectedSeason;
-      const profileMap = new Map<string, PaddyFarmerProfile>();
-      const profileByPaddyIdInBatch = new Map<string, PaddyFarmerProfile>();
-      const newTokens: PaddyTokenRecord[] = [];
-      const memberUpdatesMap = new Map<string, {
-        memberId: string;
-        farmerId?: string;
-        paddyFarmerId?: string;
-        nameEn?: string;
-        villageEn?: string;
-      }>();
-      let linkedCount = 0;
-      let nonMemberCount = 0;
-      let farmerIdFilledCount = 0;
-      let nameEnFilledCount = 0;
-      let tribalRowCount = 0;
-      let nonTribalRowCount = 0;
-      let satbaraRowCount = 0;
-
-      for (let r = 1; r < rows.length; r++) {
-        const row = rows[r] as any[];
-        if (!row || row.every(c => c === undefined || c === null || String(c).trim() === '')) continue;
-
-        const memberNoCell = idxMemberNo !== -1 ? String(row[idxMemberNo] || '').trim() : '';
-        const rawNameCell = effectiveNameIdx !== -1 ? String(row[effectiveNameIdx] || '').trim() : '';
-
-        const explicitNameEn = idxNameEn !== -1 ? String(row[idxNameEn] || '').trim() : '';
-        const detectedNameEn = explicitNameEn || (isAsciiEnglishText(rawNameCell) ? rawNameCell : '');
-
-        const rawVillage = effectiveVillageIdx !== -1 ? String(row[effectiveVillageIdx] || '').trim() : '';
-        const explicitVillageEn = idxVillageEn !== -1 ? String(row[idxVillageEn] || '').trim() : '';
-        const detectedVillageEn = explicitVillageEn || (isAsciiEnglishText(rawVillage) ? rawVillage : '');
-
-        const paddyFarmerId = idxPaddyId !== -1 ? String(row[idxPaddyId] || '').trim() : '';
-        const govtFarmerId = idxGovtId !== -1 ? String(row[idxGovtId] || '').trim() : '';
-        const mobile = idxMobile !== -1 ? String(row[idxMobile] || '').trim() : '';
-        const aadhar = idxAadhar !== -1 ? String(row[idxAadhar] || '').trim() : '';
-        const bankAcc = idxBank !== -1 ? String(row[idxBank] || '').trim() : '';
-
-        const matchedMember = memberMatchLookup.findMatch(
-          paddyFarmerId,
-          aadhar,
-          bankAcc,
-          rawNameCell,
-          rawVillage,
-          govtFarmerId,
-          mobile,
-          detectedNameEn,
-          detectedVillageEn,
-          memberNoCell
-        );
-
-        const prevByPid = paddyFarmerId ? profileByPaddyIdInBatch.get(normalizeText(paddyFarmerId)) : undefined;
-        const storedByPid = paddyFarmerId
-          ? paddyFarmerProfiles.find(p => p.season === targetSeason && normalizeText(p.paddyFarmerId) === normalizeText(paddyFarmerId))
-          : undefined;
-        const rawName = rawNameCell || matchedMember?.name || prevByPid?.name || storedByPid?.name || '';
-        if (!rawName) continue;
-
-        const tribalParsed = parseTribalStatus(
-          idxTribal !== -1 ? row[idxTribal] : '',
-          matchedMember
-        );
-        if (tribalParsed.isTribal === true) tribalRowCount++;
-        else if (tribalParsed.isTribal === false) nonTribalRowCount++;
-
-        if (matchedMember) {
-          linkedCount++;
-          if (saveMatchedPaddyIdToMembers) {
-            const existingUpd: {
-              memberId: string;
-              farmerId?: string;
-              paddyFarmerId?: string;
-              nameEn?: string;
-              villageEn?: string;
-            } = memberUpdatesMap.get(matchedMember.id) || { memberId: matchedMember.id };
-            const shouldOverwrite = overwriteExistingFarmerIds;
-            const farmerIdCandidate =
-              govtFarmerId ||
-              (!matchedMember.farmerId || (shouldOverwrite && matchedMember.farmerId === matchedMember.paddyFarmerId)
-                ? paddyFarmerId
-                : '');
-            let touched = memberUpdatesMap.has(matchedMember.id);
-
-            if (paddyFarmerId && (!matchedMember.paddyFarmerId || (shouldOverwrite && paddyFarmerId !== matchedMember.paddyFarmerId)) && !existingUpd.paddyFarmerId) {
-              existingUpd.paddyFarmerId = paddyFarmerId;
-              touched = true;
-            }
-            if (farmerIdCandidate && (!matchedMember.farmerId || (shouldOverwrite && farmerIdCandidate !== matchedMember.farmerId)) && !existingUpd.farmerId) {
-              existingUpd.farmerId = farmerIdCandidate;
-              farmerIdFilledCount++;
-              touched = true;
-            }
-            if (detectedNameEn && !matchedMember.nameEn && !existingUpd.nameEn) {
-              existingUpd.nameEn = detectedNameEn;
-              nameEnFilledCount++;
-              touched = true;
-            }
-            if (detectedVillageEn && !matchedMember.villageEn && !existingUpd.villageEn) {
-              existingUpd.villageEn = detectedVillageEn;
-              touched = true;
-            }
-            if (touched) {
-              memberUpdatesMap.set(matchedMember.id, existingUpd);
-            }
-          }
-        } else {
-          nonMemberCount++;
-        }
-
-        const displayName =
-          isAsciiEnglishText(rawName) && matchedMember?.name ? matchedMember.name : rawName;
-        const displayVillage =
-          (isAsciiEnglishText(rawVillage) && matchedMember?.village ? matchedMember.village : rawVillage) ||
-          matchedMember?.village ||
-          prevByPid?.village ||
-          'इळदा';
-        const effectivePaddyId =
-          paddyFarmerId ||
-          makeFallbackFarmerId(matchedMember, govtFarmerId, displayName, displayVillage, mobile);
-        const resolvedNameEn = detectedNameEn || matchedMember?.nameEn || undefined;
-        const resolvedVillageEn = detectedVillageEn || matchedMember?.villageEn || undefined;
-        const resolvedGovtId = govtFarmerId || matchedMember?.farmerId || undefined;
-
-        const tokenNo = idxToken !== -1 ? String(row[idxToken] || '').trim() : '';
-        const varietyStr = idxVariety !== -1 ? String(row[idxVariety] || '').trim() : '';
-        const bags = idxBags !== -1 ? Math.round(parseNum(row[idxBags])) : 0;
-        const weightQtl = idxWeight !== -1 ? parseNum(row[idxWeight]) : 0;
-        const seasonDefaultRate = resolveMspForVariety(varietyStr);
-        const parsedRate = idxRate !== -1 ? parseNum(row[idxRate]) : 0;
-        const ratePerQtl = parsedRate > 0 ? parsedRate : seasonDefaultRate;
-        const grossAmount =
-          idxGross !== -1 && parseNum(row[idxGross]) > 0
-            ? Math.round(parseNum(row[idxGross]))
-            : Math.round(weightQtl * ratePerQtl);
-        let paidAmount = idxPaid !== -1 ? Math.round(parseNum(row[idxPaid])) : 0;
-        const rawStatusStr = idxPayStatus !== -1 ? String(row[idxPayStatus] || '').trim().toLowerCase() : '';
-        if (paidAmount === 0 && grossAmount > 0 && /paid|पूर्ण|जमा|completed|done/.test(rawStatusStr)) {
-          paidAmount = grossAmount;
-        }
-        const hasTokenData = Boolean(tokenNo || weightQtl > 0 || bags > 0 || grossAmount > 0);
-
-        const gutNo = idxGutNo !== -1 ? String(row[idxGutNo] || '').trim() : '';
-        const khataNo = idxKhataNo !== -1 ? String(row[idxKhataNo] || '').trim() : '';
-        const satbaraVillage =
-          (idxSatbaraVillage !== -1 ? String(row[idxSatbaraVillage] || '').trim() : '') || displayVillage;
-        const parsedTotalHa = idxTotalHa !== -1 ? parseNum(row[idxTotalHa]) : 0;
-        const parsedPaddyHa = idxPaddyHa !== -1 ? parseNum(row[idxPaddyHa]) : 0;
-        const paddyAreaHa = parsedPaddyHa > 0 ? Number(parsedPaddyHa.toFixed(2)) : Number(parsedTotalHa.toFixed(2));
-        const totalAreaHa = parsedTotalHa > 0 ? Number(parsedTotalHa.toFixed(2)) : paddyAreaHa;
-
-        const profileKey = `${targetSeason}_${effectivePaddyId.trim().toLowerCase()}`;
-        const existingInMap = profileMap.get(profileKey);
-        const currentSatbaraList = existingInMap?.satbaraList || [];
-
-        let incomingSatbara: PaddySatbaraEntry[] = [];
-        if (gutNo) {
-          incomingSatbara = [{
-            id: `sat_${Date.now()}_${r}`,
-            village: satbaraVillage,
-            khataNo: khataNo || undefined,
-            gutNo,
-            totalAreaHa,
-            paddyAreaHa
-          }];
-          satbaraRowCount++;
-        } else if (!hasTokenData && (paddyAreaHa > 0 || totalAreaHa > 0)) {
-          incomingSatbara = [{
-            id: `sat_${Date.now()}_${r}`,
-            village: satbaraVillage,
-            khataNo: khataNo || undefined,
-            gutNo: `७/१२-${currentSatbaraList.length + 1}`,
-            totalAreaHa,
-            paddyAreaHa
-          }];
-          satbaraRowCount++;
-        } else if (hasTokenData && (paddyAreaHa > 0 || totalAreaHa > 0) && currentSatbaraList.length === 0) {
-          incomingSatbara = [{
-            id: `sat_${Date.now()}_${r}`,
-            village: satbaraVillage,
-            khataNo: khataNo || undefined,
-            gutNo: 'मुख्य ७/१२',
-            totalAreaHa,
-            paddyAreaHa
-          }];
-          satbaraRowCount++;
-        }
-
-        const mergedSatbara = mergeSatbaraLists(currentSatbaraList, incomingSatbara);
-        const areaTotals = mergedSatbara.length > 0 ? computeSatbaraTotals(mergedSatbara) : null;
-
-        const nextProfile: PaddyFarmerProfile = {
-          id: existingInMap?.id || `pprof_${targetSeason}_${effectivePaddyId}`,
-          season: targetSeason,
-          paddyFarmerId: effectivePaddyId,
-          memberId: matchedMember?.id || existingInMap?.memberId,
-          memberNo: matchedMember?.memberNo || existingInMap?.memberNo,
-          name: existingInMap?.name || displayName,
-          nameEn: resolvedNameEn || existingInMap?.nameEn,
-          village: existingInMap?.village || displayVillage,
-          villageEn: resolvedVillageEn || existingInMap?.villageEn,
-          isTribal: tribalParsed.isTribal !== undefined ? tribalParsed.isTribal : existingInMap?.isTribal,
-          farmerCategory: tribalParsed.farmerCategory || existingInMap?.farmerCategory,
-          mobile: mobile || matchedMember?.mobile || existingInMap?.mobile || undefined,
-          aadhar: aadhar || existingInMap?.aadhar || undefined,
-          bankAccountNo: bankAcc || matchedMember?.bankAccountNo || existingInMap?.bankAccountNo || undefined,
-          govtFarmerId: resolvedGovtId || existingInMap?.govtFarmerId,
-          satbaraList: mergedSatbara.length > 0 ? mergedSatbara : existingInMap?.satbaraList,
-          totalPaddyAreaHa: areaTotals ? areaTotals.totalPaddyAreaHa : existingInMap?.totalPaddyAreaHa,
-          totalLandAreaHa: areaTotals ? areaTotals.totalLandAreaHa : existingInMap?.totalLandAreaHa,
-          registeredAcres: areaTotals ? areaTotals.registeredAcres : existingInMap?.registeredAcres,
-          timestamp: Date.now()
-        };
-
-        profileMap.set(profileKey, nextProfile);
-        if (paddyFarmerId) profileByPaddyIdInBatch.set(normalizeText(paddyFarmerId), nextProfile);
-
-        if (hasTokenData) {
-          const paymentStatus: PaddyTokenRecord['paymentStatus'] =
-            grossAmount > 0 && paidAmount >= grossAmount ? 'Paid' : paidAmount > 0 ? 'Partial' : 'Pending';
-          const purchaseDateIso = idxDate !== -1 ? parseExcelDateToISO(row[idxDate]) : format(new Date(), 'yyyy-MM-dd');
-
-          newTokens.push({
-            id: `ptok_${Date.now()}_${r}`,
-            season: targetSeason,
-            paddyFarmerId: effectivePaddyId,
-            govtFarmerId: resolvedGovtId,
-            memberId: matchedMember?.id,
-            memberNo: matchedMember?.memberNo,
-            farmerName: displayName,
-            farmerNameEn: resolvedNameEn,
-            village: displayVillage,
-            mobile: mobile || matchedMember?.mobile || undefined,
-            aadhar: aadhar || undefined,
-            bankAccountNo: bankAcc || matchedMember?.bankAccountNo || undefined,
-            isTribal: tribalParsed.isTribal,
-            farmerCategory: tribalParsed.farmerCategory,
-            tokenNumber: tokenNo || `AUTO-${purchaseDateIso.replace(/-/g, '')}-${r}`,
-            purchaseDate: purchaseDateIso,
-            paddyVariety: varietyStr || undefined,
-            bags,
-            weightQtl,
-            ratePerQtl,
-            grossAmount,
-            paidAmount,
-            paymentDate: paidAmount > 0 && idxPayDate !== -1 ? parseExcelDateToISO(row[idxPayDate]) : undefined,
-            paymentStatus,
-            utrOrRef: idxUtr !== -1 ? String(row[idxUtr] || '').trim() || undefined : undefined,
-            remarks: idxRemarks !== -1 ? String(row[idxRemarks] || '').trim() || undefined : undefined,
-            timestamp: Date.now()
-          });
-        }
-      }
-
-      const newProfiles = Array.from(profileMap.values());
-      const memberUpdates = Array.from(memberUpdatesMap.values());
+      const { newProfiles, newTokens, memberUpdates, upgradedFallbackIds, stats } = result;
       importPaddyTokensAndProfiles(newProfiles, newTokens, memberUpdates, {
-        overwriteExistingIds: saveMatchedPaddyIdToMembers && overwriteExistingFarmerIds
+        overwriteExistingIds: saveMatchedPaddyIdToMembers && overwriteExistingFarmerIds,
+        upgradedFallbackIds
       });
+
       setImportSummary(
-        `हंगाम ${targetSeason}: एकूण ${newProfiles.length} अद्वितीय शेतकरी प्रोफाईल्स (${satbaraRowCount} ७/१२ नोंदी) व ${newTokens.length} टोकन नोंदी इम्पोर्ट झाल्या (${linkedCount} ओळी सभासद लिंक, ${nonMemberCount} बिगर-सभासद | आदिवासी: ${tribalRowCount}, गैर-आदिवासी: ${nonTribalRowCount} | ${farmerIdFilledCount} सभासदांचे Farmer ID ${overwriteExistingFarmerIds ? 'अपडेट' : 'जतन'} व ${nameEnFilledCount} इंग्रजी नाव जतन).`
+        `हंगाम ${targetSeason}: एकूण ${newProfiles.length} अद्वितीय शेतकरी प्रोफाईल्स (${stats.satbaraRowCount} ७/१२ नोंदी) व ${newTokens.length} टोकन नोंदी इम्पोर्ट झाल्या (${stats.linkedCount} ओळी सभासद लिंक, ${stats.nonMemberCount} बिगर-सभासद | आदिवासी: ${stats.tribalRowCount}, गैर-आदिवासी: ${stats.nonTribalRowCount} | ${stats.farmerIdFilledCount} सभासदांचे Farmer ID ${overwriteExistingFarmerIds ? 'अपडेट' : 'जतन'} व ${stats.nameEnFilledCount} इंग्रजी नाव जतन).`
       );
       showToast(
         `इम्पोर्ट पूर्ण: ${newProfiles.length} शेतकरी व ${newTokens.length} टोकन नोंदी!`,
@@ -1609,7 +1316,11 @@ const PaddyFarmers: React.FC = () => {
             </div>
             <div className="flex-1 overflow-y-auto overscroll-contain p-4 sm:p-5 space-y-4 text-sm">
               <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-                तुम्ही महामंडळाची <b>शेतकरी नोंदणी यादी</b> किंवा <b>खरेदी टोकन व पेमेंट यादी</b> मोजक्या माहितीसहही (किमान <b>FarmerName</b> किंवा <b>MemberNo</b>) Excel अपलोड करू शकता. आधार, बँक खाते, मोबाईल, Farmer ID, सभासद क्र. किंवा नाव+गाव (इंग्रजी/मराठी) नुसार आपोआप लिंक होईल.
+                तुम्ही महामंडळाची <b>शेतकरी नोंदणी यादी</b> किंवा <b>खरेदी टोकन व पेमेंट यादी</b> मोजक्या माहितीसहही (किमान <b>FarmerName</b>, <b>Name (English)</b> किंवा <b>MemberNo</b>) Excel अपलोड करू शकता. <b>महामंडळ Farmer ID, आधार कार्ड, Govt Farmer ID (७/१२)</b>, बँक खाते, सभासद क्र. किंवा नाव+गाव (इंग्रजी/मराठी) नुसार युनिक ओळख व लिंकिंग होईल — एकाच कुटुंबातील शेअर मोबाईल नंबरमुळे दोन शेतकऱ्यांची प्रोफाईल मिक्स होणार नाही.
+                <br />
+                <span className="text-[11px] font-bold text-indigo-700 dark:text-indigo-300">
+                  * बिगर-सभासद व फक्त इंग्रजी नावाने असलेल्या शेतकऱ्यांचीही स्वतंत्र प्रोफाईल तयार होते.
+                </span>
                 <br />
                 <span className="text-[11px] font-bold text-teal-700 dark:text-teal-300">
                   * अनेक ७/१२ गटांसाठी (`GutNo`, `TotalAreaHa`, `PaddyAreaHa`, `SatbaraVillage`): एकाच शेतकऱ्याचे वेगवेगळ्या ओळींत (टोकनशिवाय सुद्धा) गट दिल्यास ते आपोआप एकत्र होऊन एकूण हेक्टर.आर आराजीची बेरीज निघते.

@@ -20,6 +20,11 @@ import { Capacitor } from '@capacitor/core';
 import { SocialLogin } from '@capgo/capacitor-social-login';
 import { computeSatbaraTotals, mergeSatbaraLists } from '../utils/paddySatbara';
 import {
+  findExistingProfileByUniqueIds,
+  mergePaddyFarmerProfileRecord,
+  normalizeText
+} from '../utils/paddyTokenUtils';
+import {
   filterMemberViewData,
   isLocalHostEnvironment,
   isPrimaryAdminEmail,
@@ -118,7 +123,10 @@ interface AppContextType {
     profiles: PaddyFarmerProfile[],
     tokens: PaddyTokenRecord[],
     memberUpdates?: Array<{ memberId: string; farmerId?: string; paddyFarmerId?: string; nameEn?: string; villageEn?: string }>,
-    options?: { overwriteExistingIds?: boolean }
+    options?: {
+      overwriteExistingIds?: boolean;
+      upgradedFallbackIds?: Array<{ season: string; oldPaddyFarmerId: string; newPaddyFarmerId: string }>;
+    }
   ) => void;
   addSocietyBank: (bank: SocietyBank) => void;
   updateSocietyBank: (bank: SocietyBank) => void;
@@ -1476,40 +1484,26 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const upsertPaddyFarmerProfiles = (profiles: PaddyFarmerProfile[]) => {
     if (!guardWrite('create')) return;
     setPaddyFarmerProfiles(prev => {
-      const map = new Map<string, PaddyFarmerProfile>();
-      prev.forEach(p => map.set(`${sanitizeSeasonCode(p.season)}_${p.paddyFarmerId.trim().toLowerCase()}`, p));
-      profiles.forEach(p => {
-        const key = `${sanitizeSeasonCode(p.season)}_${p.paddyFarmerId.trim().toLowerCase()}`;
-        const existing = map.get(key);
-        if (!existing) {
-          const satbaraList = p.satbaraList || [];
+      const nextList: PaddyFarmerProfile[] = [...prev];
+      profiles.forEach(rawProfile => {
+        const seasonCode = sanitizeSeasonCode(rawProfile.season);
+        const incoming: PaddyFarmerProfile = { ...rawProfile, season: seasonCode };
+        const matched = findExistingProfileByUniqueIds(nextList, seasonCode, {
+          paddyFarmerId: incoming.paddyFarmerId,
+          govtFarmerId: incoming.govtFarmerId,
+          aadhar: incoming.aadhar
+        });
+        if (!matched) {
+          const satbaraList = incoming.satbaraList || [];
           const totals = satbaraList.length > 0 ? computeSatbaraTotals(satbaraList) : null;
-          map.set(key, totals ? { ...p, satbaraList, ...totals } : p);
+          nextList.push(totals ? { ...incoming, satbaraList, ...totals } : incoming);
           return;
         }
-        const mergedSatbara = mergeSatbaraLists(existing.satbaraList || [], p.satbaraList || []);
-        const totals = mergedSatbara.length > 0 ? computeSatbaraTotals(mergedSatbara) : null;
-        map.set(key, {
-          ...existing,
-          ...p,
-          id: existing.id,
-          memberId: p.memberId || existing.memberId,
-          memberNo: p.memberNo || existing.memberNo,
-          nameEn: p.nameEn || existing.nameEn,
-          villageEn: p.villageEn || existing.villageEn,
-          mobile: p.mobile || existing.mobile,
-          aadhar: p.aadhar || existing.aadhar,
-          bankAccountNo: p.bankAccountNo || existing.bankAccountNo,
-          govtFarmerId: p.govtFarmerId || existing.govtFarmerId,
-          isTribal: p.isTribal !== undefined ? p.isTribal : existing.isTribal,
-          farmerCategory: p.farmerCategory || existing.farmerCategory,
-          satbaraList: mergedSatbara.length > 0 ? mergedSatbara : existing.satbaraList,
-          totalPaddyAreaHa: totals ? totals.totalPaddyAreaHa : (p.totalPaddyAreaHa ?? existing.totalPaddyAreaHa),
-          totalLandAreaHa: totals ? totals.totalLandAreaHa : (p.totalLandAreaHa ?? existing.totalLandAreaHa),
-          registeredAcres: totals ? totals.registeredAcres : (p.registeredAcres ?? existing.registeredAcres)
-        });
+        const { merged } = mergePaddyFarmerProfileRecord(matched, incoming);
+        const idx = nextList.indexOf(matched);
+        if (idx !== -1) nextList[idx] = merged;
       });
-      return Array.from(map.values());
+      return nextList;
     });
   };
 
@@ -1595,17 +1589,29 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     profiles: PaddyFarmerProfile[],
     tokens: PaddyTokenRecord[],
     memberUpdates?: Array<{ memberId: string; farmerId?: string; paddyFarmerId?: string; nameEn?: string; villageEn?: string }>,
-    options?: { overwriteExistingIds?: boolean }
+    options?: {
+      overwriteExistingIds?: boolean;
+      upgradedFallbackIds?: Array<{ season: string; oldPaddyFarmerId: string; newPaddyFarmerId: string }>;
+    }
   ) => {
     if (!guardWrite('admin', 'Excel इम्पोर्ट फक्त Admin करू शकतात.')) return;
     const overwriteIds = !!options?.overwriteExistingIds;
+    const upgradeMap = new Map<string, string>();
+    (options?.upgradedFallbackIds || []).forEach(u => {
+      const k = `${sanitizeSeasonCode(u.season)}_${normalizeText(u.oldPaddyFarmerId)}`;
+      upgradeMap.set(k, u.newPaddyFarmerId);
+    });
+
     if (profiles.length > 0) upsertPaddyFarmerProfiles(profiles);
-    if (tokens.length > 0) {
+    if (tokens.length > 0 || upgradeMap.size > 0) {
       setPaddyTokens(prev => {
         const map = new Map<string, PaddyTokenRecord>();
         prev.forEach(t => {
-          const key = `${sanitizeSeasonCode(t.season)}_${t.tokenNumber.trim()}_${t.paddyFarmerId.trim().toLowerCase()}`;
-          map.set(key, t);
+          const seasonCode = sanitizeSeasonCode(t.season);
+          const upgradedPid = upgradeMap.get(`${seasonCode}_${normalizeText(t.paddyFarmerId)}`);
+          const normalizedToken = upgradedPid ? { ...t, paddyFarmerId: upgradedPid } : t;
+          const key = `${seasonCode}_${normalizedToken.tokenNumber.trim()}_${normalizedToken.paddyFarmerId.trim().toLowerCase()}`;
+          map.set(key, normalizedToken);
         });
         tokens.forEach(t => {
           const key = `${sanitizeSeasonCode(t.season)}_${t.tokenNumber.trim()}_${t.paddyFarmerId.trim().toLowerCase()}`;
