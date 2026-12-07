@@ -164,6 +164,202 @@ export const buildGenericStyledSheet = ({
   return ws;
 };
 
+const normalizeYmdDate = (value?: string | null): string => {
+  const clean = normalizeDigits(value);
+  if (!clean) return '';
+  if (/^\d{4}-\d{2}-\d{2}/.test(clean)) return clean.slice(0, 10);
+  const parts = clean.split(/[-/]/);
+  if (parts.length === 3) {
+    if (parts[0].length <= 2 && parts[2].length === 4) {
+      return `${parts[2]}-${parts[1].padStart(2, '0')}-${parts[0].padStart(2, '0')}`;
+    }
+    if (parts[0].length === 4) {
+      return `${parts[0]}-${parts[1].padStart(2, '0')}-${parts[2].padStart(2, '0')}`;
+    }
+  }
+  return clean;
+};
+
+const parseLocalYmdDate = (value?: string | null): Date => {
+  const ymd = normalizeYmdDate(value);
+  if (!ymd) return new Date(NaN);
+  const parts = ymd.split('-');
+  if (parts.length === 3) {
+    const y = Number(parts[0]);
+    const m = Number(parts[1]);
+    const d = Number(parts[2]);
+    if (!isNaN(y) && !isNaN(m) && !isNaN(d)) {
+      return new Date(y, m - 1, d);
+    }
+  }
+  return new Date(ymd);
+};
+
+export const getFinancialYearStart = (d: Date): number =>
+  d.getMonth() >= 3 ? d.getFullYear() : d.getFullYear() - 1;
+
+const extractLoanPrincipalRepaid = (t: Transaction): number => {
+  const basePrin = typeof t.principalPaid === 'number'
+    ? Math.max(0, t.principalPaid)
+    : Math.max(0, (t.amount || 0) - (t.interestPaid || 0));
+  let waivedPrin = 0;
+  if (!t.isGovtWaiver) {
+    if (t.waivedAmount && t.waivedAmount > 0) {
+      waivedPrin = t.waivedAmount;
+    } else if (t.details) {
+      const match = t.details.match(/कर्ज माफी: ₹(\d+)/);
+      if (match) waivedPrin = parseInt(match[1], 10) || 0;
+    }
+  }
+  return basePrin + waivedPrin;
+};
+
+interface ResolvedDemandLoanState {
+  loanDateStr: string;
+  loanType: 'Short Term' | 'Medium Term';
+  remainingPrincipal: number;
+  lastRepayDate: string;
+  interestCalcStart: string;
+  interestOnlyPaidInCycle: number;
+}
+
+const resolveMemberDemandLoanState = (
+  m: Member,
+  memberTxns: Transaction[],
+  normDemandDate: string,
+  targetFY: number
+): ResolvedDemandLoanState | null => {
+  const loanTxns = memberTxns
+    .map(t => ({ t, txDate: normalizeYmdDate(t.date) }))
+    .filter(({ txDate }) => Boolean(txDate))
+    .sort((a, b) => {
+      const cmp = a.txDate.localeCompare(b.txDate);
+      if (cmp !== 0) return cmp;
+      const aDebit = a.t.type?.toLowerCase().trim() === 'debit' ? 0 : 1;
+      const bDebit = b.t.type?.toLowerCase().trim() === 'debit' ? 0 : 1;
+      if (aDebit !== bDebit) return aDebit - bDebit;
+      return (a.t.timestamp || 0) - (b.t.timestamp || 0);
+    });
+
+  const txnsUpToDemand = loanTxns.filter(({ txDate }) => txDate <= normDemandDate);
+  const txnsAfterDemand = loanTxns.filter(({ txDate }) => txDate > normDemandDate);
+  const hasDebitUpToDemand = txnsUpToDemand.some(({ t }) => t.type?.toLowerCase().trim() === 'debit');
+
+  const defaultType: 'Short Term' | 'Medium Term' = m.loanType === 'Medium Term' ? 'Medium Term' : 'Short Term';
+
+  if (hasDebitUpToDemand) {
+    let cyclePrin = 0;
+    let cycleStartDate = '';
+    let cycleLoanType: 'Short Term' | 'Medium Term' = defaultType;
+    let lastRepayDate = '-';
+    let interestCalcStart = '';
+    let interestOnlyPaidInCycle = 0;
+
+    for (const { t, txDate } of txnsUpToDemand) {
+      const txKind = t.type?.toLowerCase().trim();
+      if (txKind === 'debit') {
+        if (cyclePrin <= 5) {
+          cycleStartDate = txDate;
+          cycleLoanType = (t as any).loanType === 'Medium Term' ? 'Medium Term' : defaultType;
+          cyclePrin = Math.max(0, t.amount || 0);
+          lastRepayDate = '-';
+          interestCalcStart = txDate;
+          interestOnlyPaidInCycle = 0;
+        } else {
+          cyclePrin += Math.max(0, t.amount || 0);
+        }
+      } else if (txKind === 'credit' && cyclePrin > 0) {
+        const repaidPrin = extractLoanPrincipalRepaid(t);
+        const intPaid = Math.max(0, t.interestPaid || 0);
+        cyclePrin = Math.max(0, cyclePrin - repaidPrin);
+        lastRepayDate = txDate;
+
+        if (repaidPrin > 0 && intPaid > 0) {
+          interestCalcStart = txDate;
+          interestOnlyPaidInCycle = 0;
+        } else if (intPaid > 0) {
+          interestOnlyPaidInCycle += intPaid;
+        }
+
+        if (cyclePrin <= 5) {
+          cyclePrin = 0;
+          cycleStartDate = '';
+          lastRepayDate = '-';
+          interestCalcStart = '';
+          interestOnlyPaidInCycle = 0;
+        }
+      }
+    }
+
+    if (cyclePrin <= 5 || !cycleStartDate) return null;
+
+    return {
+      loanDateStr: cycleStartDate,
+      loanType: cycleLoanType,
+      remainingPrincipal: Math.round(cyclePrin),
+      lastRepayDate,
+      interestCalcStart: interestCalcStart || cycleStartDate,
+      interestOnlyPaidInCycle
+    };
+  }
+
+  // Fallback for Excel/opening-imported loans without prior Debit transactions up to demandDate.
+  // Roll back post-demand repayments/disbursements against current member master principal cleanly.
+  const debitedAfterDemand = txnsAfterDemand
+    .filter(({ t }) => t.type?.toLowerCase().trim() === 'debit')
+    .reduce((sum, { t }) => sum + (t.amount || 0), 0);
+  const creditsAfterDemand = txnsAfterDemand.filter(({ t }) => t.type?.toLowerCase().trim() === 'credit');
+  const repaidAfterDemand = creditsAfterDemand.reduce((sum, { t }) => sum + extractLoanPrincipalRepaid(t), 0);
+
+  const remainingPrincipal = Math.max(0, Math.round((m.loanPrincipal || 0) + repaidAfterDemand - debitedAfterDemand));
+  if (remainingPrincipal <= 0) return null;
+
+  const normOrigDate = normalizeYmdDate(m.originalLoanDate);
+  const normLastCalcDate = normalizeYmdDate(m.lastLoanCalculationDate);
+  let loanDateStr = '';
+
+  if (normOrigDate && normOrigDate <= normDemandDate) {
+    loanDateStr = normOrigDate;
+  } else if (repaidAfterDemand > 0) {
+    const prevDateFromCredit = creditsAfterDemand
+      .map(({ t }) => normalizeYmdDate(t.previousLoanCalculationDate))
+      .find(Boolean);
+    loanDateStr = prevDateFromCredit || `${targetFY - 1}-04-01`;
+  } else if (normOrigDate && normOrigDate > normDemandDate) {
+    // Loan only started after demandDate
+    return null;
+  } else if (normLastCalcDate && normLastCalcDate <= normDemandDate) {
+    loanDateStr = normLastCalcDate;
+  } else {
+    loanDateStr = `${targetFY - 1}-04-01`;
+  }
+
+  const creditsInCycle = txnsUpToDemand.filter(({ t, txDate }) => t.type?.toLowerCase().trim() === 'credit' && txDate >= loanDateStr);
+  const lastRepayDate = creditsInCycle.length > 0 ? creditsInCycle[creditsInCycle.length - 1].txDate : '-';
+
+  let interestCalcStart = loanDateStr;
+  let interestOnlyPaidInCycle = 0;
+  for (const { t, txDate } of creditsInCycle) {
+    const repaidPrin = extractLoanPrincipalRepaid(t);
+    const intPaid = Math.max(0, t.interestPaid || 0);
+    if (repaidPrin > 0 && intPaid > 0) {
+      interestCalcStart = txDate;
+      interestOnlyPaidInCycle = 0;
+    } else if (intPaid > 0) {
+      interestOnlyPaidInCycle += intPaid;
+    }
+  }
+
+  return {
+    loanDateStr,
+    loanType: defaultType,
+    remainingPrincipal,
+    lastRepayDate,
+    interestCalcStart,
+    interestOnlyPaidInCycle
+  };
+};
+
 // --- Demand Register Computation & Builders ---
 
 export const computeDemandRegisterData = (
@@ -172,58 +368,56 @@ export const computeDemandRegisterData = (
   settings: AppSettings,
   demandDate: string
 ) => {
-  const demandDtObj = new Date(demandDate);
-  const targetYear = demandDtObj.getMonth() < 3 ? demandDtObj.getFullYear() - 1 : demandDtObj.getFullYear();
+  const normDemandDate = normalizeYmdDate(demandDate) || demandDate;
+  const demandDtObj = parseLocalYmdDate(normDemandDate);
+  const targetYear = !isNaN(demandDtObj.getTime())
+    ? getFinancialYearStart(demandDtObj)
+    : new Date().getFullYear();
+
+  const loanTxnsByMember = new Map<string, Transaction[]>();
+  transactions.forEach((t) => {
+    if (!t.memberId || t.accountType?.toLowerCase().trim() !== 'loan') return;
+    const list = loanTxnsByMember.get(t.memberId);
+    if (list) list.push(t);
+    else loanTxnsByMember.set(t.memberId, [t]);
+  });
 
   const demandData = members.map((m) => {
-    const loanTx = transactions
-      .filter(t => t.memberId === m.id && t.type === 'Debit' && t.accountType === 'Loan' && t.date <= demandDate)
-      .sort((a, b) => b.date.localeCompare(a.date))[0];
-
-    let principal = 0;
-    let loanDateStr = '';
-    let loanType = m.loanType || 'Short Term';
-
-    if (loanTx) {
-      principal = loanTx.amount;
-      loanDateStr = loanTx.date;
-      if ((loanTx as any).loanType) loanType = (loanTx as any).loanType;
-    } else if (m.loanPrincipal > 0) {
-      principal = m.loanPrincipal;
-      loanDateStr = m.originalLoanDate || '2025-04-01';
-    } else {
-      return null;
-    }
-
-    const repayments = transactions.filter(t =>
-      t.memberId === m.id &&
-      t.type === 'Credit' &&
-      t.accountType === 'Loan' &&
-      t.date >= loanDateStr &&
-      t.date <= demandDate
+    const resolved = resolveMemberDemandLoanState(
+      m,
+      loanTxnsByMember.get(m.id) || [],
+      normDemandDate,
+      targetYear
     );
-    const totalRepaid = repayments.reduce((sum, r) => sum + r.amount, 0);
-    const remainingPrincipal = Math.max(0, principal - totalRepaid);
+    if (!resolved) return null;
 
-    if (remainingPrincipal <= 0) return null;
+    const {
+      loanDateStr,
+      loanType,
+      remainingPrincipal,
+      lastRepayDate,
+      interestCalcStart,
+      interestOnlyPaidInCycle
+    } = resolved;
 
-    const loanYear = new Date(loanDateStr).getFullYear();
     const isShortTerm = loanType === 'Short Term';
-    const isCurrent = isShortTerm ? (loanYear >= targetYear - 1) : (loanYear >= targetYear - 2);
+    const loanDtObj = parseLocalYmdDate(loanDateStr);
+    const loanFY = !isNaN(loanDtObj.getTime()) ? getFinancialYearStart(loanDtObj) : targetYear - 1;
+    const fyDiff = Math.max(0, targetYear - loanFY);
 
-    let overdueYearsLabel = 'चालु';
-    if (!isCurrent) {
-      const yearsDiff = targetYear - loanYear - (isShortTerm ? 1 : 2);
-      overdueYearsLabel = String(Math.max(1, yearsDiff));
-    }
+    // Uniform Financial Year rule for both ST (अमु) and MT (ममु):
+    // Only current FY loans (loanFY >= targetYear, e.g. >= 01-04-2026) are 'चालु'.
+    // Previous FYs (e.g. 01-04-2025..31-03-2026 as of 31-10-2026) are overdue by fyDiff years (1, 2, 3...).
+    const isCurrentFYLoan = fyDiff === 0;
+    const isCurrent = isCurrentFYLoan;
+    const overdueYearsLabel = isCurrent ? 'चालु' : String(fyDiff);
 
-    const isCurrentFYLoan = new Date(loanDateStr) >= new Date(`${targetYear}-04-01`);
     let calculatedInterest = 0;
     if (!isCurrentFYLoan) {
       const { interest: accInt } = calculateLoanInterest(
         remainingPrincipal,
-        loanDateStr,
-        demandDate,
+        interestCalcStart,
+        normDemandDate,
         settings.financialYearStart,
         settings.financialYearEnd,
         false,
@@ -232,7 +426,8 @@ export const computeDemandRegisterData = (
         settings.subsequentYearInterestRate || 12,
         0
       );
-      calculatedInterest = Math.min(accInt, remainingPrincipal);
+      const netAccrued = Math.max(0, accInt - interestOnlyPaidInCycle);
+      calculatedInterest = Math.min(netAccrued, remainingPrincipal);
     }
 
     const isSt = isShortTerm;
@@ -245,12 +440,6 @@ export const computeDemandRegisterData = (
     const mtOverdueInt = !isSt ? calculatedInterest : 0;
 
     const totalDemand = stOverduePrin + stCurrentPrin + stOverdueInt + mtOverduePrin + mtCurrentPrin + mtOverdueInt;
-
-    let lastRepayDate = '-';
-    if (repayments.length > 0) {
-      const sorted = [...repayments].sort((a, b) => b.date.localeCompare(a.date));
-      lastRepayDate = sorted[0].date;
-    }
 
     return {
       id: m.id,
@@ -373,7 +562,7 @@ export const buildDemandDetailedSheet = (
   rows: any[],
   demandDate: string,
   targetYear: number,
-  demandFilter: 'all' | 'current_new' | 'current_old' | 'overdue' = 'all'
+  demandFilter: 'all' | 'current' | 'current_new' | 'current_old' | 'overdue' = 'all'
 ) => {
   const ws: any = {};
   const merges: any[] = [];
@@ -408,7 +597,7 @@ export const buildDemandDetailedSheet = (
 
   const filterSuffix =
     demandFilter === 'overdue' ? ' (फक्त थकीत)'
-    : demandFilter === 'current_new' ? ' (चालू नवीन)'
+    : demandFilter === 'current' || demandFilter === 'current_new' ? ' (फक्त चालू)'
     : demandFilter === 'current_old' ? ' (चालू मागील)'
     : '';
   merges.push({ s: { r: 1, c: 0 }, e: { r: 1, c: 15 } });
@@ -1107,12 +1296,7 @@ export const computeNPAReportData = (
     groupedMap.get(key)!.push(item);
   });
 
-  const getFYStartYear = (d: Date) => {
-    const y = d.getFullYear();
-    const month = d.getMonth();
-    return month >= 3 ? y : y - 1;
-  };
-  const activeEndFY = getFYStartYear(new Date(activeEnd));
+  const activeEndFY = getFinancialYearStart(parseLocalYmdDate(activeEnd));
 
   const npaData = Array.from(groupedMap.values()).map((groupItems) => {
     const first = groupItems[0];
@@ -1129,7 +1313,7 @@ export const computeNPAReportData = (
     };
 
     groupItems.forEach(item => {
-      const loanFY = getFYStartYear(new Date(item.loanDate));
+      const loanFY = getFinancialYearStart(parseLocalYmdDate(item.loanDate));
       const ageYears = activeEndFY - loanFY + 1;
       const principal = item.remainingPrincipal;
       const interest = item.interest6 || 0;

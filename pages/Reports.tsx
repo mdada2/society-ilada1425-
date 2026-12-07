@@ -154,7 +154,7 @@ const Reports = () => {
     return `${fyYear}-10-31`;
   });
   const [showDemandSummary, setShowDemandSummary] = useState(false);
-  const [demandFilter, setDemandFilter] = useState<'all' | 'current_new' | 'current_old' | 'overdue'>('all');
+  const [demandFilter, setDemandFilter] = useState<'all' | 'current' | 'overdue'>('all');
   const [paddyReportSeasonFilter, setPaddyReportSeasonFilter] = useState<string>('All');
   const [dividendRate, setDividendRate] = useState<number>(10);
 
@@ -498,8 +498,7 @@ const Reports = () => {
     });
 
   const filterDemandRows = (rows: any[]) => rows.filter(d => {
-    if (demandFilter === 'current_new') return d.overdueYears === 'चालु' && d.isCurrentFY;
-    if (demandFilter === 'current_old') return d.overdueYears === 'चालु' && !d.isCurrentFY;
+    if (demandFilter === 'current') return d.overdueYears === 'चालु' && d.isCurrentFY;
     if (demandFilter === 'overdue') return d.overdueYears !== 'चालु';
     return true;
   });
@@ -3129,12 +3128,11 @@ const Reports = () => {
                 <span className="text-sm font-bold text-slate-700 dark:text-slate-300">सभासद प्रकार (Filter):</span>
                 <select
                   value={demandFilter}
-                  onChange={(e) => setDemandFilter(e.target.value as 'all' | 'current_new' | 'current_old' | 'overdue')}
+                  onChange={(e) => setDemandFilter(e.target.value as 'all' | 'current' | 'overdue')}
                   className="p-1.5 border dark:border-slate-600 rounded text-sm bg-white dark:bg-slate-700 text-slate-900 dark:text-white font-bold text-indigo-600 dark:text-indigo-400 focus:outline-none focus:ring-2 focus:ring-indigo-500"
                 >
                   <option value="all">सर्व कर्जदार सभासद (All)</option>
-                  <option value="current_new">चालू सभासद - या वर्षी कर्ज घेतलेले (Current - New)</option>
-                  <option value="current_old">चालू सभासद - मागील वर्षी कर्ज घेतलेले (Current - Old)</option>
+                  <option value="current">फक्त चालू सभासद - चालू आर्थिक वर्ष (Current FY)</option>
                   <option value="overdue">फक्त थकीत सभासद (Overdue Only)</option>
                 </select>
               </div>
@@ -3164,7 +3162,7 @@ const Reports = () => {
               </button>
             </div>
             <div className="text-xs text-slate-500 max-w-md">
-              * ही कर्ज मागणी यादी निवडलेल्या तारखेपर्यंतच्या थकबाकी व चालू कर्जाचा तपशील दर्शवते.
+              * ही कर्ज मागणी यादी निवडलेल्या तारखेपर्यंतची आर्थिक वर्षानुसार थकबाकी व चालू कर्जाचा तपशील दर्शवते.
             </div>
           </div>
           <div className="flex-1 min-h-0">
