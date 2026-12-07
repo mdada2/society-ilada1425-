@@ -122,7 +122,16 @@ interface AppContextType {
   importPaddyTokensAndProfiles: (
     profiles: PaddyFarmerProfile[],
     tokens: PaddyTokenRecord[],
-    memberUpdates?: Array<{ memberId: string; farmerId?: string; paddyFarmerId?: string; nameEn?: string; villageEn?: string; ifscCode?: string }>,
+    memberUpdates?: Array<{
+      memberId: string;
+      farmerId?: string;
+      paddyFarmerId?: string;
+      nameEn?: string;
+      villageEn?: string;
+      ifscCode?: string;
+      gender?: 'Male' | 'Female' | 'Other';
+      dob?: string;
+    }>,
     options?: {
       overwriteExistingIds?: boolean;
       upgradedFallbackIds?: Array<{ season: string; oldPaddyFarmerId: string; newPaddyFarmerId: string }>;
@@ -1565,6 +1574,8 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           farmerName: normalized.name,
           farmerNameEn: normalized.nameEn,
           village: normalized.village,
+          gender: normalized.gender,
+          dob: normalized.dob,
           mobile: normalized.mobile,
           aadhar: normalized.aadhar,
           bankAccountNo: normalized.bankAccountNo,
@@ -1589,7 +1600,16 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const importPaddyTokensAndProfiles = (
     profiles: PaddyFarmerProfile[],
     tokens: PaddyTokenRecord[],
-    memberUpdates?: Array<{ memberId: string; farmerId?: string; paddyFarmerId?: string; nameEn?: string; villageEn?: string; ifscCode?: string }>,
+    memberUpdates?: Array<{
+      memberId: string;
+      farmerId?: string;
+      paddyFarmerId?: string;
+      nameEn?: string;
+      villageEn?: string;
+      ifscCode?: string;
+      gender?: 'Male' | 'Female' | 'Other';
+      dob?: string;
+    }>,
     options?: {
       overwriteExistingIds?: boolean;
       upgradedFallbackIds?: Array<{ season: string; oldPaddyFarmerId: string; newPaddyFarmerId: string }>;
@@ -1633,7 +1653,9 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           paddyFarmerId: u.paddyFarmerId ? ((overwriteIds || !m.paddyFarmerId) ? u.paddyFarmerId : m.paddyFarmerId) : m.paddyFarmerId,
           nameEn: (!m.nameEn && u.nameEn) ? u.nameEn : m.nameEn,
           villageEn: (!m.villageEn && u.villageEn) ? u.villageEn : m.villageEn,
-          ifscCode: (!m.ifscCode && u.ifscCode) ? u.ifscCode : m.ifscCode
+          ifscCode: (!m.ifscCode && u.ifscCode) ? u.ifscCode : m.ifscCode,
+          gender: (!m.gender && u.gender) ? u.gender : m.gender,
+          dob: (!m.dob && u.dob) ? u.dob : m.dob
         };
       }));
     }

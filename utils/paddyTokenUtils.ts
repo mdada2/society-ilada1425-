@@ -31,14 +31,15 @@ export const formatPaddyDate = (iso?: string): string => {
   return p.length === 3 ? `${p[2]}-${p[1]}-${p[0]}` : iso;
 };
 
-export const parseExcelDateToISO = (val: any): string => {
-  if (val === undefined || val === null || val === '') return format(new Date(), 'yyyy-MM-dd');
+export const parseOptionalExcelDateToISO = (val: unknown): string | undefined => {
+  if (val === undefined || val === null || val === '') return undefined;
   if (val instanceof Date && !isNaN(val.getTime())) return format(val, 'yyyy-MM-dd');
   if (typeof val === 'number') {
     const dt = new Date(Math.round((val - 25569) * 86400 * 1000));
     if (!isNaN(dt.getTime())) return format(dt, 'yyyy-MM-dd');
   }
   const s = String(val).trim();
+  if (!s) return undefined;
   if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10);
   const parts = s.split(/[-/.]/);
   if (parts.length === 3) {
@@ -49,7 +50,29 @@ export const parseExcelDateToISO = (val: any): string => {
       return `${parts[0]}-${parts[1].padStart(2, '0')}-${parts[2].padStart(2, '0')}`;
     }
   }
-  return format(new Date(), 'yyyy-MM-dd');
+  return undefined;
+};
+
+export const parseExcelDateToISO = (val: any): string =>
+  parseOptionalExcelDateToISO(val) || format(new Date(), 'yyyy-MM-dd');
+
+export const parseFarmerGender = (val: unknown): 'Male' | 'Female' | 'Other' | undefined => {
+  const raw = String(val ?? '').trim().toLowerCase();
+  if (!raw) return undefined;
+  if (/female|\bf\b|woman|mahila|lady|mrs\.?|ms\.?|स्त्री|महिला/.test(raw)) return 'Female';
+  if (/male|\bm\b|man|purush|mr\.?|पुरुष/.test(raw)) return 'Male';
+  if (/other|trans|इतर/.test(raw)) return 'Other';
+  return undefined;
+};
+
+export const formatFarmerGender = (
+  gender?: string,
+  style: 'short' | 'full' = 'short'
+): string => {
+  if (gender === 'Male') return style === 'full' ? 'पुरुष (Male)' : 'पुरुष';
+  if (gender === 'Female') return style === 'full' ? 'स्त्री (Female)' : 'स्त्री';
+  if (gender === 'Other') return style === 'full' ? 'इतर (Other)' : 'इतर';
+  return '-';
 };
 
 export const parseTribalStatus = (
@@ -319,6 +342,8 @@ export interface MahamandalMemberUpdate {
   nameEn?: string;
   villageEn?: string;
   ifscCode?: string;
+  gender?: 'Male' | 'Female' | 'Other';
+  dob?: string;
 }
 
 export interface ProcessMahamandalImportParams {
@@ -379,6 +404,8 @@ export const mergePaddyFarmerProfileRecord = (
     villageEn: incoming.villageEn || existing.villageEn,
     memberId: incoming.memberId || existing.memberId,
     memberNo: incoming.memberNo || existing.memberNo,
+    gender: incoming.gender || existing.gender,
+    dob: incoming.dob || existing.dob,
     mobile: incoming.mobile || existing.mobile,
     aadhar: incoming.aadhar || existing.aadhar,
     bankAccountNo: incoming.bankAccountNo || existing.bankAccountNo,
@@ -462,6 +489,8 @@ export const processMahamandalImportRows = ({
     'english village', 'गावाचे इंग्रजी नाव', 'गाव (इंग्रजी)'
   ]);
   const idxVillage = findCol(['village', 'गाव (मराठी)', 'गाव', 'city']);
+  const idxGender = findCol(['gender', 'sex', 'लिंग']);
+  const idxDob = findCol(['dob', 'date of birth', 'dateofbirth', 'birth date', 'birthdate', 'जन्मतारीख', 'जन्म तारीख']);
   const idxTribal = findCol(['tribalstatus', 'tribal status', 'tribal', 'is tribal', 'istribal', 'आदिवासी', 'आदि / गैर-आदि', 'प्रवर्ग', 'caste', 'category']);
   const idxGutNo = findCol(['gutno', 'gut no', 'surveyno', 'survey no', 'gat no', 'gatno', '7/12 no', 'satbara', 'गट क्र.', 'गट क्र', 'सर्व्हे क्र', 'सातबारा']);
   const idxKhataNo = findCol(['khatano', 'khata no', '8a', '८-अ', 'खाते क्र.', 'खाते क्र', 'खाता क्र']);
@@ -534,6 +563,8 @@ export const processMahamandalImportRows = ({
     const aadhar = idxAadhar !== -1 ? String(row[idxAadhar] || '').trim() : '';
     const bankAcc = idxBank !== -1 ? String(row[idxBank] || '').trim() : '';
     const ifscCode = idxIfsc !== -1 ? String(row[idxIfsc] || '').trim().toUpperCase().replace(/\s+/g, '') : '';
+    const parsedGender = idxGender !== -1 ? parseFarmerGender(row[idxGender]) : undefined;
+    const parsedDob = idxDob !== -1 ? parseOptionalExcelDateToISO(row[idxDob]) : undefined;
 
     const matchedMember = memberMatchLookup.findMatch(
       paddyFarmerId,
@@ -618,6 +649,14 @@ export const processMahamandalImportRows = ({
           existingUpd.ifscCode = ifscCode;
           touched = true;
         }
+        if (parsedGender && !matchedMember.gender && !existingUpd.gender) {
+          existingUpd.gender = parsedGender;
+          touched = true;
+        }
+        if (parsedDob && !matchedMember.dob && !existingUpd.dob) {
+          existingUpd.dob = parsedDob;
+          touched = true;
+        }
         if (touched) {
           memberUpdatesMap.set(matchedMember.id, existingUpd);
         }
@@ -645,6 +684,8 @@ export const processMahamandalImportRows = ({
     const resolvedVillageEn = detectedVillageEn || matchedMember?.villageEn || undefined;
     const resolvedGovtId = govtFarmerId || matchedMember?.farmerId || undefined;
     const resolvedIfscCode = ifscCode || matchedMember?.ifscCode || undefined;
+    const resolvedGender = parsedGender || matchedMember?.gender || undefined;
+    const resolvedDob = parsedDob || matchedMember?.dob || undefined;
 
     const tokenNo = idxToken !== -1 ? String(row[idxToken] || '').trim() : '';
     const varietyStr = idxVariety !== -1 ? String(row[idxVariety] || '').trim() : '';
@@ -721,6 +762,8 @@ export const processMahamandalImportRows = ({
       nameEn: resolvedNameEn,
       village: displayVillage,
       villageEn: resolvedVillageEn,
+      gender: resolvedGender,
+      dob: resolvedDob,
       isTribal: tribalParsed.isTribal,
       farmerCategory: tribalParsed.farmerCategory,
       mobile: mobile || matchedMember?.mobile || undefined,
@@ -787,6 +830,8 @@ export const processMahamandalImportRows = ({
         farmerName: displayName,
         farmerNameEn: resolvedNameEn,
         village: displayVillage,
+        gender: resolvedGender,
+        dob: resolvedDob,
         mobile: mobile || matchedMember?.mobile || undefined,
         aadhar: aadhar || matchedMember?.aadhar || undefined,
         bankAccountNo: bankAcc || matchedMember?.bankAccountNo || undefined,

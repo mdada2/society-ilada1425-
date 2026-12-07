@@ -26,6 +26,7 @@ import {
   getLocalizedText
 } from '../utils/paddySatbara';
 import { useScrollRestoration } from '../utils/useScrollRestoration';
+import { formatFarmerGender, formatPaddyDate } from '../utils/paddyTokenUtils';
 import PaddyTokenModal, { PaddyTokenMemberPatch } from '../components/PaddyTokenModal';
 import PaddySatbaraModal, { PaddySatbaraModalTarget } from '../components/PaddySatbaraModal';
 import PaddyFarmerProfileModal, { PaddyFarmerEditTarget } from '../components/PaddyFarmerProfileModal';
@@ -113,6 +114,14 @@ const PaddyFarmerProfile: React.FC = () => {
       linkedMember?.nameEn ||
       (lang === 'en' ? linkedMember?.name : undefined);
     const village = profile?.village || firstToken?.village || 'इळदा';
+    const gender =
+      profile?.gender ||
+      farmerTokens.find(t => t.gender)?.gender ||
+      linkedMember?.gender;
+    const dob =
+      profile?.dob ||
+      farmerTokens.find(t => t.dob)?.dob ||
+      linkedMember?.dob;
     const villageEn =
       profile?.villageEn ||
       linkedMember?.villageEn ||
@@ -180,6 +189,8 @@ const PaddyFarmerProfile: React.FC = () => {
       nameEn,
       village,
       villageEn,
+      gender,
+      dob,
       mobile,
       aadhar,
       bankAccountNo,
@@ -244,6 +255,8 @@ const PaddyFarmerProfile: React.FC = () => {
       nameEn: resolvedFarmer.nameEn,
       village: resolvedFarmer.village,
       villageEn: resolvedFarmer.villageEn,
+      gender: resolvedFarmer.gender,
+      dob: resolvedFarmer.dob,
       mobile: resolvedFarmer.mobile,
       aadhar: resolvedFarmer.aadhar,
       bankAccountNo: resolvedFarmer.bankAccountNo,
@@ -265,6 +278,8 @@ const PaddyFarmerProfile: React.FC = () => {
       name: resolvedFarmer.name,
       nameEn: resolvedFarmer.nameEn,
       village: resolvedFarmer.village,
+      gender: resolvedFarmer.gender,
+      dob: resolvedFarmer.dob,
       mobile: resolvedFarmer.mobile,
       bankAccountNo: resolvedFarmer.bankAccountNo,
       ifscCode: resolvedFarmer.ifscCode,
@@ -482,7 +497,7 @@ const PaddyFarmerProfile: React.FC = () => {
         </div>
 
         {/* Farmer KYC & Registration Details Grid */}
-        <div className="p-4 sm:p-5 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 text-xs">
+        <div className="p-4 sm:p-5 grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
           <div className="p-3 rounded-xl bg-indigo-50/70 dark:bg-indigo-950/30 border border-indigo-100 dark:border-indigo-900">
             <span className="text-[10px] font-bold text-indigo-600 dark:text-indigo-400 uppercase block">महामंडळ Farmer ID</span>
             <span className="font-mono font-bold text-slate-900 dark:text-white mt-0.5 block break-all">
@@ -498,6 +513,18 @@ const PaddyFarmerProfile: React.FC = () => {
           <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-900 border dark:border-slate-700">
             <span className="text-[10px] font-bold text-slate-500 uppercase block">गाव (Village)</span>
             <span className="font-bold text-slate-900 dark:text-white mt-0.5 block">{displayVillage}</span>
+          </div>
+          <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-900 border dark:border-slate-700">
+            <span className="text-[10px] font-bold text-slate-500 uppercase block">लिंग (Gender)</span>
+            <span className="font-bold text-slate-900 dark:text-white mt-0.5 block">
+              {resolvedFarmer.gender ? formatFarmerGender(resolvedFarmer.gender, 'full') : 'नोंद नाही'}
+            </span>
+          </div>
+          <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-900 border dark:border-slate-700">
+            <span className="text-[10px] font-bold text-slate-500 uppercase block">जन्मतारीख (DOB)</span>
+            <span className="font-mono font-bold text-slate-900 dark:text-white mt-0.5 block">
+              {resolvedFarmer.dob ? formatPaddyDate(resolvedFarmer.dob) : 'नोंद नाही'}
+            </span>
           </div>
           <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-900 border dark:border-slate-700">
             <span className="text-[10px] font-bold text-slate-500 uppercase block">मोबाईल क्र.</span>
@@ -799,6 +826,8 @@ const PaddyFarmerProfile: React.FC = () => {
           farmerNameEn: resolvedFarmer.nameEn,
           village: resolvedFarmer.village,
           villageEn: resolvedFarmer.villageEn,
+          gender: resolvedFarmer.gender,
+          dob: resolvedFarmer.dob,
           mobile: resolvedFarmer.mobile,
           aadhar: resolvedFarmer.aadhar,
           bankAccountNo: resolvedFarmer.bankAccountNo,

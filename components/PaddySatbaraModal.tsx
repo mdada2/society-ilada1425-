@@ -15,6 +15,8 @@ export interface PaddySatbaraModalTarget {
   name: string;
   nameEn?: string;
   village: string;
+  gender?: 'Male' | 'Female' | 'Other';
+  dob?: string;
   mobile?: string;
   bankAccountNo?: string;
   ifscCode?: string;
@@ -108,6 +110,8 @@ const PaddySatbaraModal: React.FC<PaddySatbaraModalProps> = ({
       name: target.name,
       nameEn: target.nameEn,
       village: target.village,
+      gender: target.gender,
+      dob: target.dob,
       mobile: target.mobile,
       bankAccountNo: target.bankAccountNo,
       ifscCode: target.ifscCode,

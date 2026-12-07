@@ -298,6 +298,8 @@ export interface PaddyFarmerProfile {
   nameEn?: string;             // इंग्रजी नाव (Excel मधून असल्यास)
   village: string;
   villageEn?: string;
+  gender?: 'Male' | 'Female' | 'Other';
+  dob?: string;
   mobile?: string;
   aadhar?: string;
   bankAccountNo?: string;
@@ -321,6 +323,8 @@ export interface PaddyTokenRecord {
   farmerName: string;
   farmerNameEn?: string;
   village: string;
+  gender?: 'Male' | 'Female' | 'Other';
+  dob?: string;
   mobile?: string;
   aadhar?: string;
   bankAccountNo?: string;

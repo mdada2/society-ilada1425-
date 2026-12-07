@@ -53,6 +53,8 @@ export const buildUpdatedMemberFromPatch = (
     farmerId?: string;
     nameEn?: string;
     villageEn?: string;
+    gender?: 'Male' | 'Female' | 'Other';
+    dob?: string;
     mobile?: string;
     aadhar?: string;
     bankAccountNo?: string;
@@ -110,6 +112,21 @@ export const buildUpdatedMemberFromPatch = (
     (!member.ifscCode || (patch.overwriteKycFields && cleanIfsc !== member.ifscCode))
   ) {
     next.ifscCode = cleanIfsc;
+    changed = true;
+  }
+  if (
+    patch.gender &&
+    (!member.gender || (patch.overwriteKycFields && patch.gender !== member.gender))
+  ) {
+    next.gender = patch.gender;
+    changed = true;
+  }
+  const cleanDob = patch.dob?.trim();
+  if (
+    cleanDob &&
+    (!member.dob || (patch.overwriteKycFields && cleanDob !== member.dob))
+  ) {
+    next.dob = cleanDob;
     changed = true;
   }
   return changed ? next : null;

@@ -22,6 +22,8 @@ export interface PaddyFarmerEditTarget {
   nameEn?: string;
   village: string;
   villageEn?: string;
+  gender?: 'Male' | 'Female' | 'Other';
+  dob?: string;
   mobile?: string;
   aadhar?: string;
   bankAccountNo?: string;
@@ -69,6 +71,8 @@ const PaddyFarmerProfileModal: React.FC<PaddyFarmerProfileModalProps> = ({
   const [nameEn, setNameEn] = useState('');
   const [village, setVillage] = useState('इळदा');
   const [villageEn, setVillageEn] = useState('');
+  const [gender, setGender] = useState<'Male' | 'Female' | 'Other' | ''>('');
+  const [dob, setDob] = useState('');
   const [tribalStatus, setTribalStatus] = useState<'tribal' | 'non_tribal' | ''>('');
   const [mobile, setMobile] = useState('');
   const [aadhar, setAadhar] = useState('');
@@ -90,6 +94,8 @@ const PaddyFarmerProfileModal: React.FC<PaddyFarmerProfileModalProps> = ({
     setNameEn(target.nameEn || linked?.nameEn || '');
     setVillage(target.village || linked?.village || 'इळदा');
     setVillageEn(target.villageEn || linked?.villageEn || '');
+    setGender(target.gender || linked?.gender || '');
+    setDob(target.dob || linked?.dob || '');
     setTribalStatus(
       target.isTribal === true
         ? 'tribal'
@@ -161,6 +167,8 @@ const PaddyFarmerProfileModal: React.FC<PaddyFarmerProfileModalProps> = ({
     setNameEn(prev => prev.trim() || m.nameEn || '');
     setVillage(prev => prev.trim() || m.village || 'इळदा');
     setVillageEn(prev => prev.trim() || m.villageEn || '');
+    setGender(prev => prev || m.gender || '');
+    setDob(prev => prev.trim() || m.dob || '');
     setTribalStatus(prev => prev || (m.category === 'ST' ? 'tribal' : 'non_tribal'));
     setMobile(prev => prev.trim() || m.mobile || '');
     setAadhar(prev => prev.trim() || m.aadhar || '');
@@ -216,6 +224,8 @@ const PaddyFarmerProfileModal: React.FC<PaddyFarmerProfileModalProps> = ({
       nameEn: resolvedNameEn,
       village: village.trim() || 'इळदा',
       villageEn: villageEn.trim() || matched?.villageEn || undefined,
+      gender: gender || undefined,
+      dob: dob.trim() || undefined,
       mobile: mobile.trim() || undefined,
       aadhar: aadhar.trim() || undefined,
       bankAccountNo: bankAccountNo.trim() || undefined,
@@ -255,11 +265,13 @@ const PaddyFarmerProfileModal: React.FC<PaddyFarmerProfileModalProps> = ({
         hasChange = true;
       }
       const cleanIfsc = ifscCode.trim().toUpperCase().replace(/\s+/g, '');
+      const cleanDob = dob.trim();
       const kycPairs = [
         ['mobile', mobile.trim(), matched.mobile],
         ['aadhar', aadhar.trim(), matched.aadhar],
         ['bankAccountNo', bankAccountNo.trim(), matched.bankAccountNo],
-        ['ifscCode', cleanIfsc, matched.ifscCode]
+        ['ifscCode', cleanIfsc, matched.ifscCode],
+        ['dob', cleanDob, matched.dob]
       ] as const;
       kycPairs.forEach(([field, val, existingVal]) => {
         if (!val) return;
@@ -269,6 +281,11 @@ const PaddyFarmerProfileModal: React.FC<PaddyFarmerProfileModalProps> = ({
           hasChange = true;
         }
       });
+      if (gender && (!matched.gender || (overwriteContactKyc && gender !== matched.gender))) {
+        patch.gender = gender;
+        if (matched.gender) patch.overwriteKycFields = true;
+        hasChange = true;
+      }
       if (hasChange) memberPatch = patch;
     }
 
@@ -293,7 +310,9 @@ const PaddyFarmerProfileModal: React.FC<PaddyFarmerProfileModalProps> = ({
           bankAccountNo.trim() !== linkedMember.bankAccountNo) ||
         (normalizedIfscInput &&
           linkedMember.ifscCode &&
-          normalizedIfscInput !== linkedMember.ifscCode))
+          normalizedIfscInput !== linkedMember.ifscCode) ||
+        (gender && linkedMember.gender && gender !== linkedMember.gender) ||
+        (dob.trim() && linkedMember.dob && dob.trim() !== linkedMember.dob))
   );
 
   const modalNode = (
@@ -460,6 +479,28 @@ const PaddyFarmerProfileModal: React.FC<PaddyFarmerProfileModalProps> = ({
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
+                <label className="block text-xs font-bold text-slate-500 mb-1">लिंग (Gender)</label>
+                <select
+                  value={gender}
+                  onChange={e => setGender(e.target.value as any)}
+                  className="w-full p-2 border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-900 dark:text-white"
+                >
+                  <option value="">निवडा (ऐच्छिक)</option>
+                  <option value="Male">Male (पुरुष)</option>
+                  <option value="Female">Female (स्त्री)</option>
+                  <option value="Other">Other (इतर)</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-500 mb-1">जन्मतारीख (Date of Birth)</label>
+                <input
+                  type="date"
+                  value={dob}
+                  onChange={e => setDob(e.target.value)}
+                  className="w-full p-2 border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-900 dark:text-white [color-scheme:light] dark:[color-scheme:dark]"
+                />
+              </div>
+              <div>
                 <label className="block text-xs font-bold text-slate-500 mb-1">मोबाईल नंबर (Mobile)</label>
                 <input
                   type="tel"
@@ -515,7 +556,7 @@ const PaddyFarmerProfileModal: React.FC<PaddyFarmerProfileModalProps> = ({
                     onChange={e => setSyncToMember(e.target.checked)}
                     className="accent-indigo-600"
                   />
-                  ही माहिती (AgriStack ID, महामंडळ ID, इंग्रजी नाव, मोबाईल, आधार, बँक क्र., IFSC) सभासद #{linkedMember.memberNo} च्या प्रोफाईलवर रिकामा असल्यास आपोआप जतन करा
+                  ही माहिती (AgriStack ID, महामंडळ ID, इंग्रजी नाव, लिंग, जन्मतारीख, मोबाईल, आधार, बँक क्र., IFSC) सभासद #{linkedMember.memberNo} च्या प्रोफाईलवर रिकामा असल्यास आपोआप जतन करा
                 </label>
                 {syncToMember && showOverwriteGovtOption && (
                   <label className="flex items-center gap-2 text-xs text-amber-700 dark:text-amber-300 pl-5 cursor-pointer font-bold">
@@ -536,7 +577,7 @@ const PaddyFarmerProfileModal: React.FC<PaddyFarmerProfileModalProps> = ({
                       onChange={e => setOverwriteContactKyc(e.target.checked)}
                       className="accent-amber-600"
                     />
-                    आधीची प्रोफाईल माहिती (मोबाईल / आधार / बँक क्र. / IFSC) नवीन माहितीसह अपडेट करा
+                    आधीची प्रोफाईल माहिती (लिंग / जन्मतारीख / मोबाईल / आधार / बँक क्र. / IFSC) नवीन माहितीसह अपडेट करा
                   </label>
                 )}
               </div>

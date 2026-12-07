@@ -303,6 +303,8 @@ const MemberDetails = () => {
             name: member.name,
             nameEn: member.nameEn,
             village: member.village,
+            gender: member.gender,
+            dob: member.dob,
             mobile: member.mobile,
             bankAccountNo: member.bankAccountNo,
             ifscCode: member.ifscCode,
