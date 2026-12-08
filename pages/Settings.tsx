@@ -427,10 +427,10 @@ const Settings = () => {
         else if (pct > 50) barColor = 'bg-amber-500';
 
         return (
-            <div className="space-y-1.5">
-                <div className="flex justify-between text-xs font-bold text-slate-700 dark:text-slate-300">
-                    <span>{title}</span>
-                    <span>{formatKB(size)} / {formatKB(limit)} ({pct}%)</span>
+            <div className="space-y-1.5 min-w-0">
+                <div className="flex flex-wrap justify-between items-baseline gap-x-2 gap-y-0.5 text-xs font-bold text-slate-700 dark:text-slate-300">
+                    <span className="break-words">{title}</span>
+                    <span className="shrink-0 text-[11px]">{formatKB(size)} / {formatKB(limit)} ({pct}%)</span>
                 </div>
                 <div className="w-full bg-slate-100 dark:bg-slate-700 rounded-full h-2.5 overflow-hidden">
                     <div className={`${barColor} h-2.5 rounded-full transition-all duration-500`} style={{ width: `${pct}%` }}></div>
@@ -444,7 +444,7 @@ const Settings = () => {
         : '2026-27';
 
     return (
-        <div className="p-4 md:p-6 max-w-5xl mx-auto relative pb-24 space-y-5">
+        <div className="w-full min-w-0 max-w-5xl mx-auto px-3 py-4 sm:p-5 md:p-6 relative pb-24 space-y-4 overflow-x-hidden">
             {isLoading && !isRestoringCloud && (
                 <div className="fixed inset-0 bg-black/60 z-[100] flex items-center justify-center backdrop-blur-sm">
                     <div className="bg-white dark:bg-slate-800 p-8 rounded-2xl shadow-2xl flex flex-col items-center animate-fade-in border border-slate-200 dark:border-slate-700">
@@ -511,8 +511,8 @@ const Settings = () => {
                 </div>
             )}
 
-            {/* Mobile Horizontal Pill Tabs */}
-            <div className="lg:hidden flex gap-2 overflow-x-auto pb-1 scrollbar-none">
+            {/* Mobile Wrapped Pill Tabs (All 5 tabs visible at once, zero horizontal clipping) */}
+            <div className="lg:hidden w-full flex flex-wrap gap-1.5">
                 {navTabs.map(tab => {
                     const isActive = activeTab === tab.id;
                     return (
@@ -520,7 +520,7 @@ const Settings = () => {
                             key={tab.id}
                             type="button"
                             onClick={() => setActiveTab(tab.id)}
-                            className={`flex items-center gap-2 px-3.5 py-2.5 rounded-xl text-xs font-bold whitespace-nowrap border transition-all ${
+                            className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-[11px] font-bold border transition-all ${
                                 isActive
                                     ? 'bg-slate-900 text-white border-slate-900 dark:bg-blue-600 dark:border-blue-600 shadow-md'
                                     : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
@@ -529,7 +529,7 @@ const Settings = () => {
                             {tab.icon}
                             <span>{tab.label}</span>
                             {tab.badge && (
-                                <span className={`px-1.5 py-0.5 rounded-md text-[10px] font-black ${
+                                <span className={`px-1.5 py-0.5 rounded-md text-[9px] font-black ${
                                     isActive ? 'bg-white/20 text-white' : tab.badgeColor
                                 }`}>
                                     {tab.badge}
@@ -541,7 +541,7 @@ const Settings = () => {
             </div>
 
             {/* Main Desktop 2-Column / Mobile 1-Column Shell */}
-            <div className="grid grid-cols-1 lg:grid-cols-[250px_1fr] gap-5 items-start">
+            <div className="w-full min-w-0 grid grid-cols-1 lg:grid-cols-[250px_1fr] gap-5 items-start">
                 {/* Desktop Left Tab Navigation */}
                 <aside className="hidden lg:flex flex-col gap-1.5 bg-white dark:bg-slate-800 p-2.5 rounded-2xl shadow-sm border border-slate-200/80 dark:border-slate-700 sticky top-4">
                     {navTabs.map(tab => {
@@ -587,13 +587,13 @@ const Settings = () => {
                 </aside>
 
                 {/* Active Tab Content */}
-                <div className="min-w-0 space-y-5">
+                <div className="w-full min-w-0 space-y-4">
                     {/* TAB 1: APPEARANCE & LANGUAGE */}
                     {activeTab === 'appearance' && (
                         <>
                             {/* Theme Card (Local) */}
-                            <div className="bg-white dark:bg-slate-800 p-5 rounded-2xl shadow-sm border border-slate-200/80 dark:border-slate-700 space-y-4">
-                                <div className="flex items-center justify-between gap-2">
+                            <div className="bg-white dark:bg-slate-800 p-4 sm:p-5 rounded-2xl shadow-sm border border-slate-200/80 dark:border-slate-700 space-y-4">
+                                <div className="flex flex-wrap items-center justify-between gap-2">
                                     <div>
                                         <h3 className="font-bold text-base md:text-lg text-slate-800 dark:text-white flex items-center gap-2">
                                             <Monitor size={19} className="text-blue-600" />
@@ -633,8 +633,8 @@ const Settings = () => {
                             </div>
 
                             {/* Language & Numerals Card (Cloud Synced) */}
-                            <div className="bg-white dark:bg-slate-800 p-5 rounded-2xl shadow-sm border border-slate-200/80 dark:border-slate-700 space-y-5">
-                                <div className="flex items-center justify-between gap-2">
+                            <div className="bg-white dark:bg-slate-800 p-4 sm:p-5 rounded-2xl shadow-sm border border-slate-200/80 dark:border-slate-700 space-y-5">
+                                <div className="flex flex-wrap items-center justify-between gap-2">
                                     <div>
                                         <h3 className="font-bold text-base md:text-lg text-slate-800 dark:text-white">
                                             भाषा व अंक प्रणाली (Language &amp; Numerals)
@@ -713,7 +713,7 @@ const Settings = () => {
                                     <label className="block text-sm font-bold text-slate-700 dark:text-slate-300">
                                         सभासदांच्या नावांची व रिपोर्ट टॅब्सची भाषा (Member Names Language)
                                     </label>
-                                    <div className="grid grid-cols-2 gap-2.5">
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                                         {[
                                             { val: 'mr' as const, label: 'मराठी (Default)', desc: 'मराठी नावे व टॅब शीर्षके' },
                                             { val: 'en' as const, label: 'English (इंग्रजी)', desc: 'English Names & Tab Titles' },
@@ -742,8 +742,8 @@ const Settings = () => {
                             </div>
 
                             {/* Custom Column Labels Card */}
-                            <div className="bg-white dark:bg-slate-800 p-5 rounded-2xl shadow-sm border border-slate-200/80 dark:border-slate-700 space-y-3">
-                                <div className="flex items-center justify-between gap-2">
+                            <div className="bg-white dark:bg-slate-800 p-4 sm:p-5 rounded-2xl shadow-sm border border-slate-200/80 dark:border-slate-700 space-y-3">
+                                <div className="flex flex-wrap items-center justify-between gap-2">
                                     <h3 className="font-bold text-base text-slate-800 dark:text-white flex items-center gap-2">
                                         <Sliders size={18} className="text-indigo-500" />
                                         रकान्यांची सानुकूल नावे (Custom Column Labels)
@@ -1015,7 +1015,7 @@ const Settings = () => {
                     {activeTab === 'backup' && (
                         <>
                             {/* Cloud Storage Metrics & Archive */}
-                            <div className="bg-white dark:bg-slate-800 rounded-2xl shadow-sm border border-slate-200/80 dark:border-slate-700 p-5 space-y-4">
+                            <div className="bg-white dark:bg-slate-800 rounded-2xl shadow-sm border border-slate-200/80 dark:border-slate-700 p-4 sm:p-5 space-y-4">
                                 <div>
                                     <h3 className="font-bold text-base md:text-lg flex items-center gap-2 text-slate-800 dark:text-white">
                                         <HardDrive size={20} className="text-emerald-600" />
@@ -1063,7 +1063,7 @@ const Settings = () => {
                                         </div>
                                     )}
 
-                                    <div className="border-t dark:border-slate-700 pt-3 flex justify-between items-center text-sm font-bold text-slate-800 dark:text-white">
+                                    <div className="border-t dark:border-slate-700 pt-3 flex flex-wrap justify-between items-center gap-2 text-xs sm:text-sm font-bold text-slate-800 dark:text-white">
                                         <span>एकूण साठवलेला डेटा (Total Space Used)</span>
                                         <span className={metrics.totalUsed > 3500000 ? 'text-red-500' : 'text-emerald-600 dark:text-emerald-400'}>
                                             {formatKB(metrics.totalUsed)} / {formatKB(metrics.totalLimit)} ({totalPct}%)
@@ -1106,9 +1106,9 @@ const Settings = () => {
                                         </p>
 
                                         <div className="p-3.5 bg-slate-50 dark:bg-slate-700/30 rounded-xl border dark:border-slate-600 space-y-3">
-                                            <p className="text-xs text-slate-600 dark:text-slate-300 flex items-center gap-2">
+                                            <p className="text-xs text-slate-600 dark:text-slate-300 flex flex-wrap items-center gap-1.5 break-all">
                                                 <Check size={15} className="text-green-600 shrink-0" />
-                                                Last JSON Backup: <b className="truncate">{lastBackupStr}</b>
+                                                <span>Last JSON Backup:</span> <b>{lastBackupStr}</b>
                                             </p>
                                             <div className="flex items-center justify-between pt-2.5 border-t dark:border-slate-600 gap-2">
                                                 <div>
@@ -1258,8 +1258,8 @@ const Settings = () => {
                     {activeTab === 'ai_about' && (
                         <>
                             {/* Unified Society Mitra AI Configuration */}
-                            <div className="bg-white dark:bg-slate-800 p-5 rounded-2xl shadow-sm border border-slate-200/80 dark:border-slate-700 space-y-5">
-                                <div className="flex items-center justify-between gap-3">
+                            <div className="bg-white dark:bg-slate-800 p-4 sm:p-5 rounded-2xl shadow-sm border border-slate-200/80 dark:border-slate-700 space-y-5">
+                                <div className="flex flex-wrap items-center justify-between gap-2">
                                     <div>
                                         <h3 className="font-bold text-base md:text-lg flex items-center gap-2 text-slate-800 dark:text-white">
                                             <Bot size={20} className="text-blue-600" />
@@ -1369,10 +1369,10 @@ const Settings = () => {
                                                         Get Key
                                                     </a>
                                                 </div>
-                                                <div className="flex items-center gap-2">
+                                                <div className="flex flex-col sm:flex-row sm:items-center gap-2">
                                                     <input
                                                         type={isLockedReadOnly ? 'password' : 'text'}
-                                                        className={`flex-1 p-2.5 border dark:border-slate-600 rounded-xl text-sm font-mono ${
+                                                        className={`flex-1 min-w-0 w-full p-2.5 border dark:border-slate-600 rounded-xl text-sm font-mono ${
                                                             isLockedReadOnly
                                                                 ? 'bg-green-50 dark:bg-green-900/20 border-green-500'
                                                                 : 'bg-white dark:bg-slate-700'
@@ -1435,7 +1435,7 @@ const Settings = () => {
                                             href="https://society-ilada1425.vercel.app/"
                                             target="_blank"
                                             rel="noopener noreferrer"
-                                            className="text-blue-600 dark:text-blue-400 font-mono text-sm font-bold hover:underline inline-flex items-center gap-1.5"
+                                            className="text-blue-600 dark:text-blue-400 font-mono text-sm font-bold hover:underline inline-flex items-center gap-1.5 break-all"
                                         >
                                             society-ilada1425.vercel.app
                                             <ExternalLink size={14} />

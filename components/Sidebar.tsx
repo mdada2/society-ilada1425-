@@ -86,7 +86,7 @@ const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose, onOpenSearch }) => {
                 <Link
                   key={item.path}
                   to={item.path}
-                  className={`flex flex-col items-center justify-center min-w-[60px] py-1 px-2 rounded-ios transition-all duration-200 ios-touch ${isActive ? 'text-ios-blue' : 'text-ios-gray-500 dark:text-ios-gray-400'
+                  className={`flex-1 min-w-0 flex flex-col items-center justify-center py-1 px-1 rounded-ios transition-all duration-200 ios-touch ${isActive ? 'text-ios-blue' : 'text-ios-gray-500 dark:text-ios-gray-400'
                     }`}
                 >
                   <div className={`transition-transform duration-200 ${isActive ? 'scale-110' : 'scale-100'}`}>
