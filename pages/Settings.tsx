@@ -1,13 +1,98 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useApp } from '../context/AppContext';
 import { useDialog } from '../context/DialogContext';
-import { Lock, Moon, Sun, Monitor, Download, Upload, HardDrive, CalendarRange, Loader2, Check, AlertTriangle, AlertCircle, Copy, CloudDownload, RefreshCw, Sliders, Bot, ToggleLeft, ToggleRight, Smartphone, CheckCircle2 } from 'lucide-react';
+import {
+    Lock, Unlock, Moon, Sun, Monitor, Download, Upload, HardDrive,
+    CalendarRange, Loader2, Check, AlertTriangle, AlertCircle, Copy,
+    CloudDownload, RefreshCw, Sliders, Bot, Smartphone, CheckCircle2,
+    ShieldCheck, Palette, Percent, Eye, EyeOff, Archive, ExternalLink
+} from 'lucide-react';
 import { ThemeMode } from '../types';
 import { format } from 'date-fns';
 import { downloadBlob } from '../utils/downloadUtils';
 import { validateAndNormalizeBackup } from '../utils/backupUtils';
 import { suggestNextFinancialYear } from '../utils/firestoreStorageUtils';
 import UserAccessManager from '../components/UserAccessManager';
+
+type SettingsTabId = 'appearance' | 'financial' | 'backup' | 'security' | 'ai_about';
+type AiProviderId = 'gemini' | 'openai' | 'claude';
+
+interface AiProviderMeta {
+    id: AiProviderId;
+    title: string;
+    selectLabel: string;
+    placeholder: string;
+    keyUrl: string;
+    field: 'geminiApiKey' | 'openaiApiKey' | 'claudeApiKey';
+    successLabel: string;
+}
+
+const AI_PROVIDERS: AiProviderMeta[] = [
+    {
+        id: 'gemini',
+        title: 'Google Gemini API',
+        selectLabel: '🤖 Google Gemini',
+        placeholder: 'AIza...',
+        keyUrl: 'https://aistudio.google.com/apikey',
+        field: 'geminiApiKey',
+        successLabel: 'Gemini API Key जतन झाली!',
+    },
+    {
+        id: 'openai',
+        title: 'OpenAI GPT API',
+        selectLabel: '🧠 OpenAI GPT',
+        placeholder: 'sk-...',
+        keyUrl: 'https://platform.openai.com/api-keys',
+        field: 'openaiApiKey',
+        successLabel: 'OpenAI API Key जतन झाली!',
+    },
+    {
+        id: 'claude',
+        title: 'Anthropic Claude API',
+        selectLabel: '💬 Anthropic Claude',
+        placeholder: 'sk-ant-...',
+        keyUrl: 'https://console.anthropic.com/settings/keys',
+        field: 'claudeApiKey',
+        successLabel: 'Claude API Key जतन झाली!',
+    },
+];
+
+interface ToggleSwitchProps {
+    checked: boolean;
+    onChange: () => void;
+    activeColor?: 'blue' | 'emerald';
+    ariaLabel: string;
+}
+
+const ToggleSwitch: React.FC<ToggleSwitchProps> = ({
+    checked,
+    onChange,
+    activeColor = 'blue',
+    ariaLabel,
+}) => {
+    const bgClass = checked
+        ? activeColor === 'emerald'
+            ? 'bg-emerald-600'
+            : 'bg-blue-600'
+        : 'bg-slate-300 dark:bg-slate-600';
+
+    return (
+        <button
+            type="button"
+            role="switch"
+            aria-checked={checked}
+            aria-label={ariaLabel}
+            onClick={onChange}
+            className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors focus:outline-none focus:ring-2 focus:ring-blue-400/50 ${bgClass}`}
+        >
+            <span
+                className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
+                    checked ? 'translate-x-6' : 'translate-x-1'
+                }`}
+            />
+        </button>
+    );
+};
 
 const Settings = () => {
     const {
@@ -24,24 +109,59 @@ const Settings = () => {
         archivedTransactions,
         archivePastTransactions,
         startNewFinancialYear,
+        currentAccess,
     } = useApp();
     const { showConfirm, showToast } = useDialog();
+
+    const [activeTab, setActiveTab] = useState<SettingsTabId>('appearance');
     const [newPin, setNewPin] = useState('');
+    const [showPinValue, setShowPinValue] = useState(false);
     const [isLoading, setIsLoading] = useState(false);
     const [isRestoringCloud, setIsRestoringCloud] = useState(false);
     const [isArchiving, setIsArchiving] = useState(false);
     const [editingProvider, setEditingProvider] = useState<string | null>(null);
 
+    // Draft interest rate inputs so multi-digit typing never pops up confirm per keystroke
+    const savedFirstRate = settings.firstYearInterestRate ?? 6;
+    const savedSubsequentRate = settings.subsequentYearInterestRate ?? 12;
+    const [firstYearRateInput, setFirstYearRateInput] = useState<string>(String(savedFirstRate));
+    const [subsequentRateInput, setSubsequentRateInput] = useState<string>(String(savedSubsequentRate));
+
+    useEffect(() => {
+        setFirstYearRateInput(String(savedFirstRate));
+    }, [savedFirstRate]);
+
+    useEffect(() => {
+        setSubsequentRateInput(String(savedSubsequentRate));
+    }, [savedSubsequentRate]);
+
+    const metrics = getStorageMetrics();
+    const totalPct = Math.min(100, Math.round((metrics.totalUsed / metrics.totalLimit) * 100));
+    const nextSuggestedFY = suggestNextFinancialYear(settings.financialYearStart);
+    const activeTxns = transactions.filter(t => !archivedTransactions.some(art => art.id === t.id));
+    const activeTxnsEligibleForNextFY = activeTxns.filter(
+        t => new Date(t.date) < new Date(nextSuggestedFY.start)
+    ).length;
+    const archiveCutoffDate = settings.financialYearStart ? new Date(settings.financialYearStart) : null;
+    const archiveEligibleCount = archiveCutoffDate
+        ? activeTxns.filter(t => new Date(t.date) < archiveCutoffDate).length
+        : 0;
+
     const handleUpdatePin = () => {
-        if (newPin.length < 4) return alert("PIN must be at least 4 digits");
-        updateSettings({ securityPin: newPin });
-        alert("Security PIN Updated Successfully");
+        const cleanPin = newPin.trim();
+        if (!/^\d{4}$/.test(cleanPin)) {
+            showToast('कृपया ४ अंकी संख्यात्मक PIN टाका (उदा. 1234).', 'warning', 'अवैध PIN');
+            return;
+        }
+        updateSettings({ securityPin: cleanPin });
+        showToast('Security PIN यशस्वीरित्या अद्ययावत केला!', 'success', 'PIN जतन');
         setNewPin('');
+        setShowPinValue(false);
     };
 
     const handleArchiveTransactions = async () => {
         if (!settings.financialYearStart) {
-            alert("कृपया प्रथम आर्थिक वर्ष सेट करा.");
+            showToast('कृपया प्रथम आर्थिक वर्ष सेट करा.', 'warning', 'आर्थिक वर्ष आवश्यक');
             return;
         }
         const cutoffDateStr = format(new Date(settings.financialYearStart), 'dd-MM-yyyy');
@@ -61,14 +181,14 @@ const Settings = () => {
             try {
                 const result = await archivePastTransactions();
                 if (result.success) {
-                    alert(`यशस्वी! ${result.count} व्यवहार आर्काइव्ह करण्यात आले आहेत.`);
-                    window.location.reload();
+                    showToast(`यशस्वी! ${result.count} व्यवहार आर्काइव्ह केले आहेत. अ‍ॅप रिफ्रेश होत आहे...`, 'success', 'आर्काइव्ह पूर्ण', 1200);
+                    setTimeout(() => window.location.reload(), 900);
                 } else {
-                    alert(result.message || "Failed to archive transactions.");
+                    showToast(result.message || 'व्यवहार आर्काइव्ह करताना त्रुटी आली.', 'error');
                 }
             } catch (e) {
                 console.error(e);
-                alert("Error during archiving.");
+                showToast('आर्काइव्ह करताना त्रुटी आली.', 'error');
             } finally {
                 setIsArchiving(false);
             }
@@ -83,11 +203,6 @@ const Settings = () => {
         if (field === 'start') updateSettings({ financialYearStart: value });
         else updateSettings({ financialYearEnd: value });
     };
-
-    const nextSuggestedFY = suggestNextFinancialYear(settings.financialYearStart);
-    const activeTxnsEligibleForNextFY = transactions.filter(
-        t => !archivedTransactions.some(art => art.id === t.id) && new Date(t.date) < new Date(nextSuggestedFY.start)
-    ).length;
 
     const handleStartNextFinancialYear = async () => {
         const confirmed = await showConfirm({
@@ -118,6 +233,41 @@ const Settings = () => {
         }
     };
 
+    const isInterestRateDirty =
+        parseFloat(firstYearRateInput) !== savedFirstRate ||
+        parseFloat(subsequentRateInput) !== savedSubsequentRate;
+
+    const handleSaveInterestRates = async () => {
+        const firstVal = parseFloat(firstYearRateInput);
+        const subVal = parseFloat(subsequentRateInput);
+        if (
+            !Number.isFinite(firstVal) || firstVal < 0 || firstVal > 100 ||
+            !Number.isFinite(subVal) || subVal < 0 || subVal > 100
+        ) {
+            showToast('व्याज दर 0 ते 100% च्या दरम्यान असावा.', 'warning', 'अवैध व्याज दर');
+            return;
+        }
+
+        const confirmed = await showConfirm({
+            title: 'Save Loan Interest Rates?',
+            titleMr: 'कर्ज व्याज दर जतन करायचे?',
+            message: `Set First Year rate to ${firstVal}% and Subsequent Years rate to ${subVal}%?`,
+            messageMr: `पहिल्या वर्षाचा दर ${firstVal}% व नंतरच्या वर्षांचा दर ${subVal}% करायचा? हा बदल फक्त भविष्यातील कर्ज गणनेवर लागू होईल.`,
+            icon: '⚠️',
+            confirmText: 'Save Rates',
+            confirmTextMr: 'दर सेव्ह करा',
+            confirmColor: 'blue'
+        });
+
+        if (confirmed) {
+            updateSettings({
+                firstYearInterestRate: firstVal,
+                subsequentYearInterestRate: subVal,
+            });
+            showToast(`व्याज दर (${firstVal}% / ${subVal}%) जतन केले!`, 'success', 'व्याज धोरण अपडेट');
+        }
+    };
+
     const toggleAutoBackup = () => {
         updateSettings({ autoBackupOnLogout: !settings.autoBackupOnLogout });
     };
@@ -131,7 +281,7 @@ const Settings = () => {
         setTimeout(async () => {
             const backupData = getFullBackupData();
             const fileName = `Society_Ilada_Backup_${format(new Date(), 'dd-MM-yyyy')}.json`;
-            const blob = new Blob([JSON.stringify(backupData, null, 2)], { type: "application/json" });
+            const blob = new Blob([JSON.stringify(backupData, null, 2)], { type: 'application/json' });
             await downloadBlob(blob, fileName);
             updateSettings({ lastBackupDate: backupData.timestamp });
             setIsLoading(false);
@@ -195,20 +345,106 @@ const Settings = () => {
         });
 
         if (confirmed) {
-            setIsRestoringCloud(true); setIsLoading(true);
+            setIsRestoringCloud(true);
+            setIsLoading(true);
             const success = await restoreFromCloud();
             if (success) {
                 showToast('क्लाउड डेटा रिस्टोअर पूर्ण झाले! अ‍ॅप पुन्हा सुरू होत आहे...', 'success', 'रिस्टोअर पूर्ण', 1200);
                 setTimeout(() => window.location.reload(), 900);
+            } else {
+                setIsRestoringCloud(false);
+                setIsLoading(false);
             }
-            else { setIsRestoringCloud(false); setIsLoading(false); }
         }
     };
 
-    const lastBackupStr = settings.lastBackupDate ? format(new Date(settings.lastBackupDate), 'dd-MM-yyyy HH:mm a') : 'Never';
+    const lastBackupStr = settings.lastBackupDate
+        ? format(new Date(settings.lastBackupDate), 'dd-MM-yyyy HH:mm a')
+        : 'कधीही नाही (Never)';
+
+    const formatKB = (bytes: number) => `${(bytes / 1024).toFixed(2)} KB`;
+
+    const selectedProviderId: AiProviderId =
+        (settings.selectedAiProvider as AiProviderId) || 'gemini';
+    const activeProviderMeta =
+        AI_PROVIDERS.find(p => p.id === selectedProviderId) || AI_PROVIDERS[0];
+
+    const navTabs: Array<{
+        id: SettingsTabId;
+        label: string;
+        sublabel: string;
+        icon: React.ReactNode;
+        badge?: string;
+        badgeColor?: string;
+    }> = [
+        {
+            id: 'appearance',
+            label: 'दृश्य व भाषा',
+            sublabel: 'Theme, Numerals & Labels',
+            icon: <Palette size={18} />,
+        },
+        {
+            id: 'financial',
+            label: 'आर्थिक वर्ष व व्याज',
+            sublabel: 'FY Dates & Loan Policy',
+            icon: <CalendarRange size={18} />,
+            badge: settings.interestRatesLocked ? 'Locked' : undefined,
+            badgeColor: 'bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-300',
+        },
+        {
+            id: 'backup',
+            label: 'डेटा, बॅकअप व क्लाउड',
+            sublabel: 'JSON, Cloud & Storage',
+            icon: <HardDrive size={18} />,
+            badge: `${totalPct}%`,
+            badgeColor:
+                totalPct > 75
+                    ? 'bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-300'
+                    : 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300',
+        },
+        {
+            id: 'security',
+            label: 'सुरक्षा व प्रवेश',
+            sublabel: 'PIN & Google Access',
+            icon: <ShieldCheck size={18} />,
+        },
+        {
+            id: 'ai_about',
+            label: 'AI व App माहिती',
+            sublabel: 'Mitra AI, Bot & Version',
+            icon: <Bot size={18} />,
+            badge: localSettings.enableAI ? 'ON' : 'OFF',
+            badgeColor: localSettings.enableAI
+                ? 'bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300'
+                : 'bg-slate-200 text-slate-600 dark:bg-slate-700 dark:text-slate-300',
+        },
+    ];
+
+    const renderStorageBar = (title: string, size: number, limit: number) => {
+        const pct = Math.min(100, Math.round((size / limit) * 100));
+        let barColor = 'bg-emerald-500';
+        if (pct > 80) barColor = 'bg-red-500';
+        else if (pct > 50) barColor = 'bg-amber-500';
+
+        return (
+            <div className="space-y-1.5">
+                <div className="flex justify-between text-xs font-bold text-slate-700 dark:text-slate-300">
+                    <span>{title}</span>
+                    <span>{formatKB(size)} / {formatKB(limit)} ({pct}%)</span>
+                </div>
+                <div className="w-full bg-slate-100 dark:bg-slate-700 rounded-full h-2.5 overflow-hidden">
+                    <div className={`${barColor} h-2.5 rounded-full transition-all duration-500`} style={{ width: `${pct}%` }}></div>
+                </div>
+            </div>
+        );
+    };
+
+    const currentFyBadgeLabel = settings.financialYearStart && settings.financialYearEnd
+        ? `${format(new Date(settings.financialYearStart), 'yyyy')}-${format(new Date(settings.financialYearEnd), 'yy')}`
+        : '2026-27';
 
     return (
-        <div className="p-6 md:pt-1 max-w-2xl mx-auto relative pb-24">
+        <div className="p-4 md:p-6 max-w-5xl mx-auto relative pb-24 space-y-5">
             {isLoading && !isRestoringCloud && (
                 <div className="fixed inset-0 bg-black/60 z-[100] flex items-center justify-center backdrop-blur-sm">
                     <div className="bg-white dark:bg-slate-800 p-8 rounded-2xl shadow-2xl flex flex-col items-center animate-fade-in border border-slate-200 dark:border-slate-700">
@@ -218,824 +454,1040 @@ const Settings = () => {
                 </div>
             )}
 
-            <h2 className="text-2xl font-bold mb-2 text-slate-800 dark:text-white">Settings</h2>
+            {/* Header Bar */}
+            <div className="bg-white dark:bg-slate-800 rounded-2xl p-4 md:p-5 shadow-sm border border-slate-200/80 dark:border-slate-700 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                    <h2 className="text-xl md:text-2xl font-extrabold text-slate-800 dark:text-white flex items-center gap-2">
+                        <Sliders className="text-blue-600 dark:text-blue-400" size={22} />
+                        सेटिंग्ज (App Settings)
+                    </h2>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                        भाषा, आर्थिक वर्ष, व्याज दर, क्लाउड बॅकअप व सुरक्षा नियंत्रण एकाच ठिकाणी
+                    </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2 text-xs font-bold">
+                    <span className="px-3 py-1.5 rounded-xl bg-emerald-50 dark:bg-emerald-900/30 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
+                        FY {currentFyBadgeLabel}
+                    </span>
+                    <span className="px-3 py-1.5 rounded-xl bg-blue-50 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800">
+                        Cloud: {totalPct}%
+                    </span>
+                    {archiveEligibleCount > 0 && (
+                        <button
+                            type="button"
+                            onClick={() => setActiveTab('backup')}
+                            className="px-3 py-1.5 rounded-xl bg-amber-50 dark:bg-amber-900/30 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800 hover:bg-amber-100 transition"
+                        >
+                            📦 {archiveEligibleCount} आर्काइव्ह बाकी
+                        </button>
+                    )}
+                </div>
+            </div>
 
-            <UserAccessManager />
-
+            {/* Global Critical Firestore Error Banner (always visible) */}
             {cloudPermissionError && (
-                <div className="bg-red-50 dark:bg-red-900/30 p-3 rounded-xl border-2 border-red-500 shadow-lg mb-2">
-                    <div className="flex items-center gap-3 text-red-700 dark:text-red-400 mb-4">
-                        <AlertTriangle size={28} />
-                        <h3 className="text-lg font-black uppercase">Firebase Rules Error!</h3>
+                <div className="bg-red-50 dark:bg-red-900/30 p-4 rounded-2xl border-2 border-red-500 shadow-lg">
+                    <div className="flex items-center gap-3 text-red-700 dark:text-red-400 mb-3">
+                        <AlertTriangle size={24} />
+                        <h3 className="text-base md:text-lg font-black uppercase">Firebase Rules Error!</h3>
                     </div>
-                    <p className="text-sm text-red-800 dark:text-red-300 mb-4 font-bold">Please update your Firestore rules to allow read/write.</p>
-                    <div className="bg-slate-900 text-green-400 p-4 rounded-lg font-mono text-xs relative overflow-x-auto">
+                    <p className="text-xs md:text-sm text-red-800 dark:text-red-300 mb-3 font-bold">
+                        कृपया Firestore read/write परवानग्या तपासा किंवा खालील नियम वापरा:
+                    </p>
+                    <div className="bg-slate-900 text-green-400 p-3.5 rounded-xl font-mono text-xs relative overflow-x-auto">
                         <pre>{`allow read, write: if true;`}</pre>
-                        <button onClick={() => { navigator.clipboard.writeText("allow read, write: if true;"); alert("Copied!"); }} className="absolute top-2 right-2 p-2 bg-slate-800 rounded text-slate-400"><Copy size={16} /></button>
+                        <button
+                            type="button"
+                            onClick={() => {
+                                navigator.clipboard.writeText('allow read, write: if true;');
+                                showToast('Firestore rule कॉपी केला!', 'success');
+                            }}
+                            className="absolute top-2 right-2 p-2 bg-slate-800 rounded-lg text-slate-300 hover:text-white"
+                            title="Copy Rule"
+                        >
+                            <Copy size={15} />
+                        </button>
                     </div>
                 </div>
             )}
 
-            {/* Local Visual Preferences (Does NOT Sync to Cloud) */}
-            <div className="bg-white dark:bg-slate-800 p-3 rounded-xl shadow-sm border dark:border-slate-700 mb-2">
-                <h3 className="font-bold text-lg mb-4 flex items-center gap-2 text-slate-800 dark:text-white">
-                    <Monitor size={20} /> Device Settings (स्थानिक - Local)
-                </h3>
-                <p className="text-xs text-slate-500 mb-4 italic">या सेटिंग्ज फक्त याच मोबाईलमध्ये सेव्ह होतील. (Local only)</p>
-
-                {/* AI Assistant Toggle moved here as requested */}
-                <div className="mb-4 p-4 bg-blue-50 dark:bg-blue-900/20 rounded-xl border border-blue-100 dark:border-blue-800 flex items-center justify-between">
-                    <div className="flex items-center gap-3">
-                        <div className={`p-2 rounded-xl ${localSettings.enableAI ? 'bg-blue-100 text-blue-600 dark:bg-blue-900/30 dark:text-blue-400' : 'bg-slate-100 text-slate-400 dark:bg-slate-700 dark:text-slate-500'}`}>
-                            <Bot size={24} />
-                        </div>
-                        <div>
-                            <h4 className="font-bold text-slate-800 dark:text-white text-sm">Society Mitra (AI)</h4>
-                            <p className="text-[10px] text-slate-500 dark:text-slate-400">Enable or disable AI on this device.</p>
-                        </div>
-                    </div>
-                    <button
-                        onClick={toggleAI}
-                        className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors focus:outline-none ${localSettings.enableAI ? 'bg-blue-600' : 'bg-slate-300 dark:bg-slate-600'}`}
-                    >
-                        <span className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${localSettings.enableAI ? 'translate-x-6' : 'translate-x-1'}`} />
-                    </button>
-                </div>
-
-                {/* Global App Numerals (Marathi / English) Setting */}
-                <div className="mb-5 p-4 bg-emerald-50 dark:bg-emerald-900/20 rounded-xl border border-emerald-200 dark:border-emerald-800 space-y-2.5">
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                        <div>
-                            <h4 className="font-bold text-slate-800 dark:text-white text-sm">
-                                App अंक भाषा (Global Marathi / English Numerals)
-                            </h4>
-                            <p className="text-[11px] text-slate-600 dark:text-slate-300">
-                                संपूर्ण App मध्ये (Dashboard, सभासद, व्यवहार, खर्च, पगार, NCL व रिपोर्ट्स) अंक मराठीत की इंग्रजीत दिसावेत ते निवडा
-                            </p>
-                        </div>
-                    </div>
-                    <div className="grid grid-cols-2 gap-2.5">
-                        <button
-                            type="button"
-                            onClick={() => {
-                                updateSettings({
-                                    appNumeralLanguage: 'mr',
-                                    salarySettings: {
-                                        ...(settings.salarySettings || {}),
-                                        defaultNumeralStyle: 'mr'
-                                    }
-                                });
-                                showToast('संपूर्ण App चे अंक मराठी (१,२३४) केले आहेत!', 'success', 'अंक भाषा बदल');
-                            }}
-                            className={`p-3 rounded-xl border text-left transition numerals-en ${
-                                (settings.appNumeralLanguage || 'mr') === 'mr'
-                                    ? 'bg-emerald-600 text-white border-emerald-600 shadow'
-                                    : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-600 hover:bg-emerald-100/50'
-                            }`}
-                        >
-                            <div className="font-black text-sm">मराठी अंक (१,२३४)</div>
-                            <div className={`text-[10px] ${(settings.appNumeralLanguage || 'mr') === 'mr' ? 'text-emerald-100' : 'text-slate-500'}`}>
-                                ₹२०,००० • १४२५ • २०२६
-                            </div>
-                        </button>
-                        <button
-                            type="button"
-                            onClick={() => {
-                                updateSettings({
-                                    appNumeralLanguage: 'en',
-                                    salarySettings: {
-                                        ...(settings.salarySettings || {}),
-                                        defaultNumeralStyle: 'en'
-                                    }
-                                });
-                                showToast('संपूर्ण App चे अंक इंग्रजी (1,234) केले आहेत!', 'success', 'अंक भाषा बदल');
-                            }}
-                            className={`p-3 rounded-xl border text-left transition numerals-en ${
-                                settings.appNumeralLanguage === 'en'
-                                    ? 'bg-blue-600 text-white border-blue-600 shadow'
-                                    : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-600 hover:bg-blue-100/50'
-                            }`}
-                        >
-                            <div className="font-black text-sm">इंग्रजी अंक (1,234)</div>
-                            <div className={`text-[10px] ${settings.appNumeralLanguage === 'en' ? 'text-blue-100' : 'text-slate-500'}`}>
-                                ₹20,000 • 1425 • 2026
-                            </div>
-                        </button>
-                    </div>
-                </div>
-
-                <div className="grid grid-cols-3 gap-4 mb-2">
-                    <button onClick={() => changeTheme('light')} className={`p-3 rounded-lg border flex flex-col items-center gap-2 ${localSettings.theme === 'light' ? 'bg-blue-50 border-blue-500 text-blue-700 dark:bg-slate-700 dark:border-blue-400' : 'border-slate-200 dark:border-slate-600'}`}><Sun size={24} />Light</button>
-                    <button onClick={() => changeTheme('dark')} className={`p-3 rounded-lg border flex flex-col items-center gap-2 ${localSettings.theme === 'dark' ? 'bg-blue-50 border-blue-500 text-blue-700 dark:bg-slate-700 dark:border-blue-400' : 'border-slate-200 dark:border-slate-600'}`}><Moon size={24} />Dark</button>
-                    <button onClick={() => changeTheme('system')} className={`p-3 rounded-lg border flex flex-col items-center gap-2 ${localSettings.theme === 'system' ? 'bg-blue-50 border-blue-500 text-blue-700 dark:bg-slate-700 dark:border-blue-400' : 'border-slate-200 dark:border-slate-600'}`}><Monitor size={24} />System</button>
-                </div>
-
-                <div className="space-y-4">
-                    <div>
-                        <label className="block text-sm font-medium mb-1 text-slate-700 dark:text-slate-300 flex items-center gap-2">
-                            <Sliders size={14} /> AI Window Transparency ({localSettings.aiTransparency}%)
-                        </label>
-                        <input
-                            type="range" min="10" max="100" step="5"
-                            value={localSettings.aiTransparency}
-                            onChange={e => updateLocalSettings({ aiTransparency: Number(e.target.value) })}
-                            className="w-full h-2 bg-slate-200 rounded-lg appearance-none cursor-pointer accent-blue-600"
-                        />
-                    </div>
-                    <div>
-                        <label className="block text-sm font-medium mb-1 text-slate-700 dark:text-slate-300">Glass Blur Strength</label>
-                        <div className="flex flex-wrap gap-2">
-                            {['none', 'sm', 'md', 'xl', '2xl'].map(lvl => (
-                                <button
-                                    key={lvl}
-                                    onClick={() => updateLocalSettings({ aiBlurStrength: lvl as any })}
-                                    className={`px-3 py-1 text-xs rounded-full border transition ${localSettings.aiBlurStrength === lvl ? 'bg-blue-600 text-white border-blue-600' : 'bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-600'}`}
-                                >
-                                    {lvl.toUpperCase()}
-                                </button>
-                            ))}
-                        </div>
-                    </div>
-                </div>
-            </div>
-
-            {/* Full JSON Backup & Restore Section */}
-            <div className="bg-white dark:bg-slate-800 p-4 rounded-xl shadow-sm border dark:border-slate-700 mb-2">
-                <h3 className="font-bold text-lg mb-1 flex items-center gap-2 text-slate-800 dark:text-white">
-                    <HardDrive size={20} className="text-blue-600" /> स्थानिक JSON बॅकअप व रिस्टोअर (Local Backup)
-                </h3>
-                <p className="text-xs text-slate-500 dark:text-slate-400 mb-3">
-                    तुमचा मुख्य डेटा Firebase Cloud वर आपोआप सिंक राहतोच; अतिरिक्त सुरक्षिततेसाठी येथून सर्व १९ विभागांची (सभासद, व्यवहार, आर्काइव्ह, बँक, ऑडिट, कर्मचारी पगार, धान खरेदी, टोकन व कस्टम टेबल्स) पूर्ण `.json` फाईल डाउनलोड व रिस्टोअर करता येते.
-                </p>
-                <div className="mb-4 p-4 bg-slate-50 dark:bg-slate-700/30 rounded-lg border dark:border-slate-600">
-                    <p className="text-sm text-slate-600 dark:text-slate-300 mb-3 flex items-center gap-2"><Check size={16} className="text-green-600" />Last JSON Backup: <b>{lastBackupStr}</b></p>
-                    <div className="flex items-center justify-between pt-3 border-t dark:border-slate-600">
-                        <div className="flex items-center gap-3">
-                            <div className={`p-2 rounded-full ${settings.autoBackupOnLogout ? 'bg-green-100 text-green-600' : 'bg-slate-200 text-slate-500'}`}>{settings.autoBackupOnLogout ? <Download size={20} /> : <AlertCircle size={20} />}</div>
-                            <div>
-                                <p className="font-bold text-slate-800 dark:text-white text-sm">Auto Backup on Logout</p>
-                                <p className="text-[11px] text-slate-500 dark:text-slate-400">लॉगआउट करताना संगणकात/मोबाईलवर आपोआप JSON फाईल सेव्ह होईल</p>
-                            </div>
-                        </div>
-                        <label className="relative inline-flex items-center cursor-pointer">
-                            <input type="checkbox" className="sr-only peer" checked={settings.autoBackupOnLogout || false} onChange={toggleAutoBackup} />
-                            <div className="w-11 h-6 bg-slate-200 peer-focus:outline-none peer-focus:ring-2 peer-focus:ring-green-300 dark:peer-focus:ring-green-800 rounded-full peer dark:bg-slate-600 peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all dark:border-gray-600 peer-checked:bg-green-600"></div>
-                        </label>
-                    </div>
-                </div>
-                <button onClick={handleDownloadBackup} disabled={isLoading} className="w-full p-4 border dark:border-slate-600 rounded-lg bg-blue-50 dark:bg-blue-900/20 hover:bg-blue-100 dark:hover:bg-blue-900/40 text-left transition disabled:opacity-50 flex items-center justify-between mb-3">
-                    <div className="flex items-center gap-3 font-bold text-blue-700 dark:text-blue-300"><Download size={24} /> Download Complete JSON Backup</div>
-                    <Download size={20} className="text-blue-400" />
-                </button>
-                <div className="relative w-full">
-                    <input 
-                        type="file" 
-                        accept=".json" 
-                        onChange={handleUploadBackup} 
-                        disabled={isLoading}
-                        className="hidden" 
-                        id="upload-json-backup" 
-                    />
-                    <label 
-                        htmlFor="upload-json-backup"
-                        className="w-full p-4 border dark:border-slate-600 rounded-lg bg-amber-50 dark:bg-amber-900/20 hover:bg-amber-100 dark:hover:bg-amber-900/40 text-left transition disabled:opacity-50 flex items-center justify-between cursor-pointer font-bold text-amber-700 dark:text-amber-300"
-                    >
-                        <div className="flex items-center gap-3"><Upload size={24} /> Upload & Restore JSON Backup</div>
-                        <Upload size={20} className="text-amber-400" />
-                    </label>
-                </div>
-            </div>
-
-            <div className="bg-white dark:bg-slate-800 rounded-xl shadow-sm border dark:border-slate-700 mb-2 overflow-hidden relative p-6">
-                <h3 className="font-bold text-lg mb-4 flex items-center gap-2 text-slate-800 dark:text-white"><CloudDownload size={20} className="text-indigo-600" /> Sync from Cloud</h3>
-                <button onClick={handleCloudRestore} disabled={isLoading} className={`w-full py-4 rounded-xl font-black uppercase tracking-widest shadow-lg transition flex items-center justify-center gap-3 ${isRestoringCloud ? 'bg-indigo-400 cursor-not-allowed' : 'bg-indigo-600 hover:bg-indigo-700 text-white'}`}>
-                    {isRestoringCloud ? <RefreshCw size={24} className="animate-spin" /> : <CloudDownload size={24} />}
-                    {isRestoringCloud ? 'Restoring...' : 'Restore From Cloud'}
-                </button>
-            </div>
-
-            {/* Cloud Database Storage Usage (Firebase) */}
-            <div className="bg-white dark:bg-slate-800 rounded-xl shadow-sm border dark:border-slate-700 mb-2 p-6">
-                <h3 className="font-bold text-lg mb-2 flex items-center gap-2 text-slate-800 dark:text-white">
-                    <HardDrive size={20} className="text-emerald-600" /> Cloud Database Space Used
-                </h3>
-                <p className="text-xs text-slate-500 dark:text-slate-400 mb-4 italic">
-                    Firebase Firestore मधील प्रत्येक फाईलची क्षमता 1 MB (1024 KB) आहे. आता सर्व मोठे विभाग (सभासद, वर्षनिहाय व्यवहार आर्काइव्ह व प्रत्येक धान हंगाम) <b>कॉम्पॅक्ट डेटा + ऑटो-शार्डिंग</b> द्वारे अनेक लहान फाईल्समध्ये आपोआप विभागले जातात, त्यामुळे कितीही वर्षे व कितीही हजार टोकन वाढले तरी मर्यादा कधीच अडणार नाही.
-                </p>
-
-                {(() => {
-                    const metrics = getStorageMetrics();
-                    const formatKB = (bytes: number) => `${(bytes / 1024).toFixed(2)} KB`;
-                    
-                    const renderBar = (title: string, size: number, limit: number) => {
-                        const pct = Math.min(100, Math.round((size / limit) * 100));
-                        let barColor = 'bg-emerald-500';
-                        if (pct > 80) barColor = 'bg-red-500';
-                        else if (pct > 50) barColor = 'bg-amber-500';
-
-                        return (
-                            <div className="space-y-1 mb-4">
-                                <div className="flex justify-between text-xs font-bold text-slate-700 dark:text-slate-300">
-                                    <span>{title}</span>
-                                    <span>{formatKB(size)} / {formatKB(limit)} ({pct}%)</span>
-                                </div>
-                                <div className="w-full bg-slate-100 dark:bg-slate-700 rounded-full h-2.5 overflow-hidden">
-                                    <div className={`${barColor} h-2.5 rounded-full transition-all duration-500`} style={{ width: `${pct}%` }}></div>
-                                </div>
-                            </div>
-                        );
-                    };
-
-                    const totalPct = Math.min(100, Math.round((metrics.totalUsed / metrics.totalLimit) * 100));
-
+            {/* Mobile Horizontal Pill Tabs */}
+            <div className="lg:hidden flex gap-2 overflow-x-auto pb-1 scrollbar-none">
+                {navTabs.map(tab => {
+                    const isActive = activeTab === tab.id;
                     return (
-                        <div className="space-y-4">
-                            {renderBar(metrics.core.name, metrics.core.size, metrics.core.limit)}
-                            {renderBar(metrics.members.name, metrics.members.size, metrics.members.limit)}
-                            {renderBar(metrics.txn.name, metrics.txn.size, metrics.txn.limit)}
-                            {renderBar(metrics.archive.name, metrics.archive.size, metrics.archive.limit)}
-                            {metrics.archive.perYear && metrics.archive.perYear.length > 0 && (
-                                <div className="flex flex-wrap gap-2 pl-2 -mt-2">
-                                    {metrics.archive.perYear.map(yr => (
-                                        <span
-                                            key={yr.fyKey}
-                                            className="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300"
-                                        >
-                                            FY {yr.fyLabel}: {formatKB(yr.size)} / {formatKB(yr.limit)} ({yr.chunkCount} तुकडे • {yr.count} व्यवहार)
-                                        </span>
-                                    ))}
-                                </div>
-                            )}
-                            {renderBar(metrics.paddy.name, metrics.paddy.size, metrics.paddy.limit)}
-                            {renderBar(metrics.paddyTokens.name, metrics.paddyTokens.size, metrics.paddyTokens.limit)}
-                            {metrics.paddyTokens.savedBytes && metrics.paddyTokens.savedBytes > 1024 ? (
-                                <div className="pl-2 -mt-2 text-[11px] font-bold text-emerald-700 dark:text-emerald-400">
-                                    कॉम्पॅक्ट स्टोरेज बचत: {formatKB(metrics.paddyTokens.savedBytes)} जागा वाचली (मूळ {formatKB(metrics.paddyTokens.rawSize || metrics.paddyTokens.size)} → Cloud {formatKB(metrics.paddyTokens.size)})
-                                </div>
-                            ) : null}
-                            {metrics.paddyTokens.perSeason.length > 0 && (
-                                <div className="flex flex-wrap gap-2 pl-2">
-                                    {metrics.paddyTokens.perSeason.map(ps => (
-                                        <span
-                                            key={ps.season}
-                                            className="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300"
-                                        >
-                                            हंगाम {ps.season}: {formatKB(ps.size)} / {formatKB(ps.limit)} ({ps.chunkCount || 1} तुकडे • {ps.profileCount} शेतकरी, {ps.tokenCount} टोकन)
-                                        </span>
-                                    ))}
-                                </div>
-                            )}
-
-                            <div className="border-t dark:border-slate-700 pt-3 flex justify-between items-center text-sm font-bold text-slate-800 dark:text-white">
-                                <span>एकूण साठवलेला डेटा (Total Space Used)</span>
-                                <span className={metrics.totalUsed > 3500000 ? 'text-red-500' : 'text-emerald-600 dark:text-emerald-400'}>
-                                    {formatKB(metrics.totalUsed)} / {formatKB(metrics.totalLimit)} ({totalPct}%)
+                        <button
+                            key={tab.id}
+                            type="button"
+                            onClick={() => setActiveTab(tab.id)}
+                            className={`flex items-center gap-2 px-3.5 py-2.5 rounded-xl text-xs font-bold whitespace-nowrap border transition-all ${
+                                isActive
+                                    ? 'bg-slate-900 text-white border-slate-900 dark:bg-blue-600 dark:border-blue-600 shadow-md'
+                                    : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                            }`}
+                        >
+                            {tab.icon}
+                            <span>{tab.label}</span>
+                            {tab.badge && (
+                                <span className={`px-1.5 py-0.5 rounded-md text-[10px] font-black ${
+                                    isActive ? 'bg-white/20 text-white' : tab.badgeColor
+                                }`}>
+                                    {tab.badge}
                                 </span>
-                            </div>
-                        </div>
-                    );
-                })()}
-
-                {/* Archiving Action Trigger Box */}
-                {(() => {
-                    if (!settings.financialYearStart) return null;
-                    const cutoff = new Date(settings.financialYearStart);
-                    
-                    // Filter active transactions to count eligible archive records
-                    const activeTxns = transactions.filter(t => !archivedTransactions.some(art => art.id === t.id));
-                    const eligibleCount = activeTxns.filter(t => new Date(t.date) < cutoff).length;
-
-                    if (eligibleCount === 0) return null;
-
-                    return (
-                        <div className="mt-6 p-4 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800/50 rounded-xl flex flex-col md:flex-row justify-between items-center gap-4 animate-in fade-in duration-300">
-                            <div className="flex-1">
-                                <h4 className="font-black text-amber-800 dark:text-amber-300 text-sm flex items-center gap-2">
-                                    <span>📦</span> मागील आर्थिक वर्षाचे व्यवहार आर्काइव्ह करा
-                                </h4>
-                                <p className="text-[11px] text-amber-700 dark:text-amber-400 mt-1">
-                                    आर्थिक वर्ष सुरू होण्यापूर्वीचे (Cutoff तारीख: {format(cutoff, 'dd-MM-yyyy')}) एकूण <b>{eligibleCount}</b> व्यवहार शिल्लक आहेत जे वेगळे केले जाऊ शकतात.
-                                </p>
-                            </div>
-                            <button
-                                onClick={handleArchiveTransactions}
-                                disabled={isArchiving}
-                                className="px-4 py-2.5 bg-amber-600 hover:bg-amber-700 text-white rounded-lg text-xs font-black shadow-md uppercase tracking-wider transition-all flex items-center gap-2 shrink-0 disabled:opacity-50"
-                            >
-                                {isArchiving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : 'Archiving / आर्काइव्ह'}
-                            </button>
-                        </div>
-                    );
-                })()}
-            </div>
-
-            <div className="bg-white dark:bg-slate-800 p-3 rounded-xl shadow-sm border dark:border-slate-700 mb-2">
-                <h3 className="font-bold text-lg mb-4 flex items-center gap-2 text-slate-800 dark:text-white"><CalendarRange size={20} /> Current Financial Year</h3>
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
-                    <input type="date" value={settings.financialYearStart} onChange={(e) => handleFYUpdate('start', e.target.value)} className="w-full p-2 border dark:border-slate-600 rounded bg-white dark:bg-slate-700 text-slate-900 dark:text-white" />
-                    <input type="date" value={settings.financialYearEnd} onChange={(e) => handleFYUpdate('end', e.target.value)} className="w-full p-2 border dark:border-slate-600 rounded bg-white dark:bg-slate-700 text-slate-900 dark:text-white" />
-                </div>
-
-                <div className="mb-4 p-3.5 rounded-xl bg-emerald-50/80 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/60 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                    <div className="text-xs text-emerald-900 dark:text-emerald-200 space-y-1">
-                        <div className="font-bold text-sm">प्रत्येक नवीन वर्षाची व्यवस्था (Multi-Year Ready)</div>
-                        <p className="text-[11px] leading-relaxed">
-                            नवीन आर्थिक वर्ष <b>{nextSuggestedFY.label}</b> सुरू केल्यास मागील व्यवहार वर्षनिहाय Cloud आर्काइव्हमध्ये स्वतंत्र जतन होतात (रिपोर्ट्स व व्याज गणनेसाठी कायम उपलब्ध), सर्व सभासदांचे कर्ज/बचत/शेअर्स/FD व बँक शिल्लक पुढील वर्षी कायम राहते, आणि प्रत्येक धान हंगाम स्वतंत्र तुकड्यांत साठवला जातो.
-                        </p>
-                    </div>
-                    <button
-                        type="button"
-                        onClick={handleStartNextFinancialYear}
-                        disabled={isArchiving}
-                        className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm shrink-0 disabled:opacity-50"
-                    >
-                        {nextSuggestedFY.label} वर्ष सुरू करा
-                    </button>
-                </div>
-                
-                <div className="border-t dark:border-slate-700 pt-4">
-                    <label className="block text-sm font-medium mb-2 text-slate-700 dark:text-slate-300">
-                        सभासदांच्या नावांची भाषा (Member Names Language)
-                    </label>
-                    <select
-                        value={settings.memberNameLanguage || 'mr'}
-                        onChange={(e) => updateSettings({ memberNameLanguage: e.target.value as 'mr' | 'en' })}
-                        className="w-full p-2 border dark:border-slate-600 rounded bg-white dark:bg-slate-700 text-slate-900 dark:text-white"
-                    >
-                        <option value="mr">मराठी (Default)</option>
-                        <option value="en">English (इंग्रजी)</option>
-                    </select>
-                </div>
-            </div>
-
-            {/* Loan Interest Policy Section */}
-            <div className="bg-white dark:bg-slate-800 p-3 rounded-xl shadow-sm border dark:border-slate-700 mb-2">
-                <div className="flex items-center justify-between mb-4">
-                    <h3 className="font-bold text-lg flex items-center gap-2 text-slate-800 dark:text-white">
-                        <CalendarRange size={20} /> Loan Interest Policy (कर्ज व्याज धोरण)
-                    </h3>
-
-                    {/* Lock/Unlock Toggle */}
-                    <div className="flex items-center gap-2">
-                        <span className={`text-sm font-medium ${settings.interestRatesLocked ? 'text-red-600 dark:text-red-400' : 'text-slate-500 dark:text-slate-400'}`}>
-                            {settings.interestRatesLocked ? '🔒 Locked' : '🔓 Unlocked'}
-                        </span>
-                        <button
-                            onClick={async () => {
-                                if (!settings.interestRatesLocked) {
-                                    // Locking - just lock it
-                                    updateSettings({ interestRatesLocked: true });
-                                } else {
-                                    // Unlocking - require confirmation
-                                    const confirmed = await showConfirm({
-                                        title: 'Unlock Interest Rates?',
-                                        titleMr: 'व्याज दर Unlock करायचे?',
-                                        message: 'Changes will affect all future loan calculations.',
-                                        messageMr: 'बदल केल्यास भविष्यातील सर्व कर्ज गणनेवर परिणाम होईल.',
-                                        icon: '🔓',
-                                        confirmText: 'Unlock',
-                                        confirmTextMr: 'Unlock करा',
-                                        confirmColor: 'amber'
-                                    });
-                                    if (confirmed) {
-                                        updateSettings({ interestRatesLocked: false });
-                                    }
-                                }
-                            }}
-                            className={`px-4 py-2 rounded-lg font-bold transition-all shadow-sm flex items-center gap-2 ${settings.interestRatesLocked
-                                ? 'bg-red-100 dark:bg-red-900/30 text-red-700 dark:text-red-300 hover:bg-red-200 dark:hover:bg-red-900/50'
-                                : 'bg-green-100 dark:bg-green-900/30 text-green-700 dark:text-green-300 hover:bg-green-200 dark:hover:bg-green-900/50'
-                                }`}
-                        >
-                            {settings.interestRatesLocked ? '🔓 Unlock' : '🔒 Lock'}
+                            )}
                         </button>
-                    </div>
-                </div>
-
-                <p className="text-xs text-slate-500 dark:text-slate-400 mb-4 italic">
-                    💡 सदस्यांच्या कर्जावरील व्याज दर येथे सेट करा. बदल फक्त भविष्यातील गणनेवर लागू होतील.
-                </p>
-
-                {settings.interestRatesLocked && (
-                    <div className="mb-4 p-3 bg-red-50 dark:bg-red-900/20 rounded-lg border border-red-200 dark:border-red-800 flex items-start gap-2">
-                        <span className="text-red-600 dark:text-red-400 text-xl">🔒</span>
-                        <div>
-                            <p className="text-sm font-bold text-red-700 dark:text-red-300">व्याज दर Lock आहेत</p>
-                            <p className="text-xs text-red-600 dark:text-red-400">बदल करण्यासाठी वरील "Unlock" बटण दाबा</p>
-                        </div>
-                    </div>
-                )}
-
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    {/* First Year Interest Rate */}
-                    <div className={`p-4 rounded-lg border transition-all ${settings.interestRatesLocked
-                        ? 'bg-slate-100 dark:bg-slate-700/50 border-slate-300 dark:border-slate-600 opacity-60'
-                        : 'bg-blue-50 dark:bg-blue-900/20 border-blue-200 dark:border-blue-800'
-                        }`}>
-                        <label className="block text-sm font-medium mb-2 text-slate-700 dark:text-slate-300">
-                            पहिल्या आर्थिक वर्षाचा व्याज दर (%)
-                        </label>
-                        <p className="text-[10px] text-slate-500 mb-2">First Financial Year Interest Rate</p>
-                        <input
-                            type="number"
-                            min="0"
-                            max="100"
-                            step="0.5"
-                            disabled={settings.interestRatesLocked}
-                            value={settings.firstYearInterestRate ?? 6}
-                            onChange={async (e) => {
-                                const value = parseFloat(e.target.value);
-                                if (value >= 0 && value <= 100) {
-                                    const confirmed = await showConfirm({
-                                        title: 'Change First Year Interest Rate?',
-                                        titleMr: 'पहिल्या वर्षाचा व्याज दर बदलवायचा?',
-                                        message: `Set first year interest rate to ${value}%? This will apply to future loans only.`,
-                                        messageMr: `पहिल्या वर्षाचा व्याज दर ${value}% करायचा? हा बदल फक्त नवीन कर्जांवर लागू होईल.`,
-                                        icon: '⚠️',
-                                        confirmText: 'Change',
-                                        confirmTextMr: 'बदला',
-                                        confirmColor: 'blue'
-                                    });
-                                    if (confirmed) {
-                                        updateSettings({ firstYearInterestRate: value });
-                                    }
-                                } else {
-                                    alert('व्याज दर 0 ते 100% च्या दरम्यान असावा');
-                                }
-                            }}
-                            className={`w-full p-2 border dark:border-slate-600 rounded text-center text-xl font-bold transition-all ${settings.interestRatesLocked
-                                ? 'bg-slate-200 dark:bg-slate-700 text-slate-500 dark:text-slate-400 cursor-not-allowed'
-                                : 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white'
-                                }`}
-                        />
-                        <p className="text-xs text-slate-500 mt-2 text-center">Default: 6%</p>
-                    </div>
-
-                    {/* Subsequent Years Interest Rate */}
-                    <div className={`p-4 rounded-lg border transition-all ${settings.interestRatesLocked
-                        ? 'bg-slate-100 dark:bg-slate-700/50 border-slate-300 dark:border-slate-600 opacity-60'
-                        : 'bg-green-50 dark:bg-green-900/20 border-green-200 dark:border-green-800'
-                        }`}>
-                        <label className="block text-sm font-medium mb-2 text-slate-700 dark:text-slate-300">
-                            नंतरच्या वर्षांचा व्याज दर (%)
-                        </label>
-                        <p className="text-[10px] text-slate-500 mb-2">Subsequent Years Interest Rate</p>
-                        <input
-                            type="number"
-                            min="0"
-                            max="100"
-                            step="0.5"
-                            disabled={settings.interestRatesLocked}
-                            value={settings.subsequentYearInterestRate ?? 12}
-                            onChange={async (e) => {
-                                const value = parseFloat(e.target.value);
-                                if (value >= 0 && value <= 100) {
-                                    const confirmed = await showConfirm({
-                                        title: 'Change Subsequent Years Rate?',
-                                        titleMr: 'नंतरच्या वर्षांचा व्याज दर बदलवायचा?',
-                                        message: `Set subsequent years rate to ${value}%? This will apply to future loans only.`,
-                                        messageMr: `नंतरच्या वर्षांचा व्याज दर ${value}% करायचा? हा बदल फक्त नवीन कर्जांवर लागू होईल.`,
-                                        icon: '⚠️',
-                                        confirmText: 'Change',
-                                        confirmTextMr: 'बदला',
-                                        confirmColor: 'blue'
-                                    });
-                                    if (confirmed) {
-                                        updateSettings({ subsequentYearInterestRate: value });
-                                    }
-                                } else {
-                                    alert('व्याज दर 0 ते 100% च्या दरम्यान असावा');
-                                }
-                            }}
-                            className={`w-full p-2 border dark:border-slate-600 rounded text-center text-xl font-bold transition-all ${settings.interestRatesLocked
-                                ? 'bg-slate-200 dark:bg-slate-700 text-slate-500 dark:text-slate-400 cursor-not-allowed'
-                                : 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white'
-                                }`}
-                        />
-                        <p className="text-xs text-slate-500 mt-2 text-center">Default: 12%</p>
-                    </div>
-                </div>
-
-                <div className="mt-4 p-3 bg-amber-50 dark:bg-amber-900/20 rounded-lg border border-amber-200 dark:border-amber-800">
-                    <p className="text-xs text-amber-800 dark:text-amber-300 flex items-center gap-2">
-                        <AlertTriangle size={14} />
-                        <span><strong>सूचना:</strong> व्याज दर बदलल्यास फक्त भविष्यातील गणनांवर परिणाम होईल. जुन्या व्याजाची पुनर्गणना होणार नाही.</span>
-                    </p>
-                </div>
-
-                {/* Sync-on-Lock Info */}
-                <div className={`mt-3 p-3 rounded-lg border flex items-start gap-2 ${settings.interestRatesLocked
-                    ? 'bg-green-50 dark:bg-green-900/20 border-green-200 dark:border-green-800'
-                    : 'bg-blue-50 dark:bg-blue-900/20 border-blue-200 dark:border-blue-800'
-                    }`}>
-                    <span className="text-lg">{settings.interestRatesLocked ? '☁️' : '📱'}</span>
-                    <div className="flex-1">
-                        {settings.interestRatesLocked ? (
-                            <>
-                                <p className="text-sm font-bold text-green-700 dark:text-green-300">Cloud Sync सक्षम आहे</p>
-                                <p className="text-xs text-green-600 dark:text-green-400">व्याज दर सर्व devices वर sync होतील</p>
-                            </>
-                        ) : (
-                            <>
-                                <p className="text-sm font-bold text-blue-700 dark:text-blue-300">Local-Only मोड</p>
-                                <p className="text-xs text-blue-600 dark:text-blue-400">बदल फक्त या device वर राहतील. Lock केल्यावरच Cloud वर sync होतील.</p>
-                            </>
-                        )}
-                    </div>
-                </div>
+                    );
+                })}
             </div>
 
-            {/* AI Configuration Section */}
-            <div className="bg-white dark:bg-slate-800 p-3 rounded-xl shadow-sm border dark:border-slate-700 mb-2">
-                <h3 className="font-bold text-lg mb-4 flex items-center gap-2 text-slate-800 dark:text-white"><Bot size={20} /> Society Mitra AI Configuration</h3>
-
-                {/* Provider Selection */}
-                <div className="mb-4">
-                    <label className="block text-sm font-medium mb-2 text-slate-700 dark:text-slate-300">Select AI Provider</label>
-                    <select
-                        value={settings.selectedAiProvider || 'gemini'}
-                        onChange={e => updateSettings({ selectedAiProvider: e.target.value as 'gemini' | 'openai' | 'claude' })}
-                        className="w-full p-2 border dark:border-slate-600 rounded bg-white dark:bg-slate-700 text-slate-900 dark:text-white"
-                    >
-                        <option value="gemini">🤖 Google Gemini</option>
-                        <option value="openai">🧠 OpenAI GPT</option>
-                        <option value="claude">💬 Anthropic Claude</option>
-                    </select>
-                </div>
-
-                {/* Conditional API Key Form - Show only selected provider */}
-                {(settings.selectedAiProvider === 'gemini' || !settings.selectedAiProvider) && (
-                    <div className="mb-4 p-4 bg-slate-50 dark:bg-slate-700/30 rounded-lg border dark:border-slate-600">
-                        <div className="flex items-center justify-between mb-3">
-                            <div className="flex items-center gap-2">
-                                <div className={`w-3 h-3 rounded-full ${settings.geminiApiKey ? 'bg-green-500 animate-pulse' : 'bg-slate-300'}`}></div>
-                                <h4 className="font-bold text-slate-800 dark:text-white text-sm">Google Gemini API</h4>
-                            </div>
-                            <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer" className="text-xs text-blue-600 underline">Get Key</a>
-                        </div>
-                        <div className="flex items-end gap-2">
-                            <div className="flex-1">
-                                <input
-                                    type={settings.geminiApiKey && editingProvider !== 'gemini' ? "password" : "text"}
-                                    className={`w-full p-2 border dark:border-slate-600 rounded text-sm font-mono ${settings.geminiApiKey && editingProvider !== 'gemini' ? 'bg-green-50 dark:bg-green-900/20 border-green-500' : 'bg-white dark:bg-slate-700'} text-slate-900 dark:text-white`}
-                                    value={settings.geminiApiKey || ''}
-                                    onChange={e => updateSettings({ geminiApiKey: e.target.value })}
-                                    placeholder="AIza..."
-                                    readOnly={settings.geminiApiKey && editingProvider !== 'gemini'}
-                                />
-                            </div>
-                            {settings.geminiApiKey && editingProvider !== 'gemini' ? (
-                                <button
-                                    onClick={() => setEditingProvider('gemini')}
-                                    className="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded transition text-sm"
-                                >
-                                    Edit
-                                </button>
-                            ) : (
-                                <button
-                                    onClick={() => {
-                                        if (settings.geminiApiKey) {
-                                            setEditingProvider(null);
-                                            alert("Gemini API Key saved!");
-                                        }
-                                    }}
-                                    className="bg-green-600 hover:bg-green-700 text-white px-4 py-2 rounded transition text-sm"
-                                >
-                                    Save
-                                </button>
-                            )}
-                        </div>
-                        {settings.geminiApiKey && editingProvider !== 'gemini' && (
-                            <div className="mt-2 flex items-center gap-2 text-green-600 text-xs">
-                                <CheckCircle2 size={14} /> Configured • Click Edit to change
-                            </div>
-                        )}
-                    </div>
-                )}
-
-                {settings.selectedAiProvider === 'openai' && (
-                    <div className="mb-4 p-4 bg-slate-50 dark:bg-slate-700/30 rounded-lg border dark:border-slate-600">
-                        <div className="flex items-center justify-between mb-3">
-                            <div className="flex items-center gap-2">
-                                <div className={`w-3 h-3 rounded-full ${settings.openaiApiKey ? 'bg-green-500 animate-pulse' : 'bg-slate-300'}`}></div>
-                                <h4 className="font-bold text-slate-800 dark:text-white text-sm">OpenAI GPT API</h4>
-                            </div>
-                            <a href="https://platform.openai.com/api-keys" target="_blank" rel="noopener noreferrer" className="text-xs text-blue-600 underline">Get Key</a>
-                        </div>
-                        <div className="flex items-end gap-2">
-                            <div className="flex-1">
-                                <input
-                                    type={settings.openaiApiKey && editingProvider !== 'openai' ? "password" : "text"}
-                                    className={`w-full p-2 border dark:border-slate-600 rounded text-sm font-mono ${settings.openaiApiKey && editingProvider !== 'openai' ? 'bg-green-50 dark:bg-green-900/20 border-green-500' : 'bg-white dark:bg-slate-700'} text-slate-900 dark:text-white`}
-                                    value={settings.openaiApiKey || ''}
-                                    onChange={e => updateSettings({ openaiApiKey: e.target.value })}
-                                    placeholder="sk-..."
-                                    readOnly={settings.openaiApiKey && editingProvider !== 'openai'}
-                                />
-                            </div>
-                            {settings.openaiApiKey && editingProvider !== 'openai' ? (
-                                <button
-                                    onClick={() => setEditingProvider('openai')}
-                                    className="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded transition text-sm"
-                                >
-                                    Edit
-                                </button>
-                            ) : (
-                                <button
-                                    onClick={() => {
-                                        if (settings.openaiApiKey) {
-                                            setEditingProvider(null);
-                                            alert("OpenAI API Key saved!");
-                                        }
-                                    }}
-                                    className="bg-green-600 hover:bg-green-700 text-white px-4 py-2 rounded transition text-sm"
-                                >
-                                    Save
-                                </button>
-                            )}
-                        </div>
-                        {settings.openaiApiKey && editingProvider !== 'openai' && (
-                            <div className="mt-2 flex items-center gap-2 text-green-600 text-xs">
-                                <CheckCircle2 size={14} /> Configured • Click Edit to change
-                            </div>
-                        )}
-                    </div>
-                )}
-
-                {settings.selectedAiProvider === 'claude' && (
-                    <div className="mb-4 p-4 bg-slate-50 dark:bg-slate-700/30 rounded-lg border dark:border-slate-600">
-                        <div className="flex items-center justify-between mb-3">
-                            <div className="flex items-center gap-2">
-                                <div className={`w-3 h-3 rounded-full ${settings.claudeApiKey ? 'bg-green-500 animate-pulse' : 'bg-slate-300'}`}></div>
-                                <h4 className="font-bold text-slate-800 dark:text-white text-sm">Anthropic Claude API</h4>
-                            </div>
-                            <a href="https://console.anthropic.com/settings/keys" target="_blank" rel="noopener noreferrer" className="text-xs text-blue-600 underline">Get Key</a>
-                        </div>
-                        <div className="flex items-end gap-2">
-                            <div className="flex-1">
-                                <input
-                                    type={settings.claudeApiKey && editingProvider !== 'claude' ? "password" : "text"}
-                                    className={`w-full p-2 border dark:border-slate-600 rounded text-sm font-mono ${settings.claudeApiKey && editingProvider !== 'claude' ? 'bg-green-50 dark:bg-green-900/20 border-green-500' : 'bg-white dark:bg-slate-700'} text-slate-900 dark:text-white`}
-                                    value={settings.claudeApiKey || ''}
-                                    onChange={e => updateSettings({ claudeApiKey: e.target.value })}
-                                    placeholder="sk-ant-..."
-                                    readOnly={settings.claudeApiKey && editingProvider !== 'claude'}
-                                />
-                            </div>
-                            {settings.claudeApiKey && editingProvider !== 'claude' ? (
-                                <button
-                                    onClick={() => setEditingProvider('claude')}
-                                    className="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded transition text-sm"
-                                >
-                                    Edit
-                                </button>
-                            ) : (
-                                <button
-                                    onClick={() => {
-                                        if (settings.claudeApiKey) {
-                                            setEditingProvider(null);
-                                            alert("Claude API Key saved!");
-                                        }
-                                    }}
-                                    className="bg-green-600 hover:bg-green-700 text-white px-4 py-2 rounded transition text-sm"
-                                >
-                                    Save
-                                </button>
-                            )}
-                        </div>
-                        {settings.claudeApiKey && editingProvider !== 'claude' && (
-                            <div className="mt-2 flex items-center gap-2 text-green-600 text-xs">
-                                <CheckCircle2 size={14} /> Configured • Click Edit to change
-                            </div>
-                        )}
-                    </div>
-                )}
-
-                <p className="text-xs text-slate-500 italic mt-4">
-                    💡 Tip: Configure all providers and switch between them using the dropdown above. Currently only Gemini is functional.
-                </p>
-            </div>
-
-            <div className="bg-white dark:bg-slate-800 p-3 rounded-xl shadow-sm border dark:border-slate-700 mb-2">
-                <h3 className="font-bold text-lg mb-4 flex items-center gap-2 text-slate-800 dark:text-white"><Smartphone size={20} /> App Information</h3>
-                <div className="space-y-3">
-                    <div className="p-4 bg-gradient-to-r from-blue-50 to-indigo-50 dark:from-blue-900/20 dark:to-indigo-900/20 rounded-lg border border-blue-200 dark:border-blue-800">
-                        <p className="text-xs text-slate-600 dark:text-slate-400 mb-1">Web Deployment</p>
-                        <a
-                            href="https://society-ilada1425.vercel.app/"
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="text-blue-600 dark:text-blue-400 font-mono text-sm hover:underline flex items-center gap-2"
-                        >
-                            society-ilada1425.vercel.app
-                            <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14" />
-                            </svg>
-                        </a>
-                    </div>
-                    <div className="p-4 bg-gradient-to-r from-sky-50 to-cyan-50 dark:from-sky-900/20 dark:to-cyan-900/20 rounded-lg border border-sky-200 dark:border-sky-800">
-                        <div className="flex items-center justify-between gap-2 mb-1">
-                            <p className="text-xs text-slate-600 dark:text-slate-400 flex items-center gap-1.5 font-semibold">
-                                <Bot size={14} className="text-sky-600 dark:text-sky-400" />
-                                Official Telegram Bot
-                            </p>
+            {/* Main Desktop 2-Column / Mobile 1-Column Shell */}
+            <div className="grid grid-cols-1 lg:grid-cols-[250px_1fr] gap-5 items-start">
+                {/* Desktop Left Tab Navigation */}
+                <aside className="hidden lg:flex flex-col gap-1.5 bg-white dark:bg-slate-800 p-2.5 rounded-2xl shadow-sm border border-slate-200/80 dark:border-slate-700 sticky top-4">
+                    {navTabs.map(tab => {
+                        const isActive = activeTab === tab.id;
+                        return (
                             <button
+                                key={tab.id}
                                 type="button"
-                                onClick={() => {
-                                    navigator.clipboard.writeText('@society_mitra_bot');
-                                    showToast('@society_mitra_bot कॉपी केले!', 'success');
-                                }}
-                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-white/80 dark:bg-slate-800 border border-sky-200 dark:border-sky-700 text-[11px] font-bold text-sky-700 dark:text-sky-300 hover:bg-sky-100 transition"
-                                title="Copy Bot Username"
+                                onClick={() => setActiveTab(tab.id)}
+                                className={`w-full text-left p-3 rounded-xl transition-all flex items-center justify-between gap-2 ${
+                                    isActive
+                                        ? 'bg-slate-900 text-white dark:bg-blue-600 shadow-md'
+                                        : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700/60'
+                                }`}
                             >
-                                <Copy size={12} /> Copy
+                                <div className="flex items-center gap-2.5 min-w-0">
+                                    <div className={`p-1.5 rounded-lg shrink-0 ${
+                                        isActive
+                                            ? 'bg-white/15 text-white'
+                                            : 'bg-slate-100 dark:bg-slate-700 text-slate-500 dark:text-slate-300'
+                                    }`}>
+                                        {tab.icon}
+                                    </div>
+                                    <div className="min-w-0">
+                                        <div className="font-bold text-xs truncate">{tab.label}</div>
+                                        <div className={`text-[10px] truncate ${
+                                            isActive ? 'text-slate-300 dark:text-blue-100' : 'text-slate-400'
+                                        }`}>
+                                            {tab.sublabel}
+                                        </div>
+                                    </div>
+                                </div>
+                                {tab.badge && (
+                                    <span className={`px-1.5 py-0.5 rounded-md text-[10px] font-black shrink-0 ${
+                                        isActive ? 'bg-white/20 text-white' : tab.badgeColor
+                                    }`}>
+                                        {tab.badge}
+                                    </span>
+                                )}
                             </button>
-                        </div>
-                        <a
-                            href="https://t.me/society_mitra_bot"
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="text-sky-700 dark:text-sky-300 font-mono font-bold text-sm hover:underline inline-flex items-center gap-2 numerals-en"
-                        >
-                            @society_mitra_bot
-                            <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14" />
-                            </svg>
-                        </a>
-                        <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
-                            सभासद बचत, कर्ज, धान टोकन व Admin आढावा Telegram वर पाहण्यासाठी
-                        </p>
-                    </div>
-                    <div className="grid grid-cols-2 gap-3">
-                        <div className="p-3 bg-slate-50 dark:bg-slate-700/30 rounded-lg">
-                            <p className="text-xs text-slate-500 dark:text-slate-400">Version</p>
-                            <p className="font-bold text-slate-800 dark:text-white">1.0.0</p>
-                        </div>
-                        <div className="p-3 bg-slate-50 dark:bg-slate-700/30 rounded-lg">
-                            <p className="text-xs text-slate-500 dark:text-slate-400">Platform</p>
-                            <p className="font-bold text-slate-800 dark:text-white">Web + Android</p>
-                        </div>
-                    </div>
-                </div>
-            </div>
+                        );
+                    })}
+                </aside>
 
-            <div className="bg-white dark:bg-slate-800 p-3 rounded-xl shadow-sm border dark:border-slate-700 mb-2">
-                <div className="flex items-center justify-between gap-2 mb-2">
-                    <h3 className="font-bold text-base text-slate-800 dark:text-white flex items-center gap-2">
-                        <Sliders size={18} className="text-indigo-500" />
-                        रकान्यांची सानुकूल नावे (Custom Column Labels)
-                    </h3>
-                    {settings.columnLabelOverrides && Object.keys(settings.columnLabelOverrides).length > 0 && (
-                        <button
-                            type="button"
-                            onClick={() => {
-                                updateSettings({ columnLabelOverrides: {} });
-                                showToast('सर्व रकान्यांची नावे मूळ (Default) केली!', 'info', 'रिसेट पूर्ण');
-                            }}
-                            className="px-2.5 py-1 rounded-lg bg-red-50 hover:bg-red-100 text-red-600 dark:bg-red-900/30 dark:text-red-300 text-xs font-bold"
-                        >
-                            सर्व रिसेट करा
-                        </button>
-                    )}
-                </div>
-                <p className="text-xs text-slate-500 dark:text-slate-400 mb-2">
-                    Society Mitra चॅटमधून (उदा. &quot;&apos;गांव&apos; रकान्याचे नाव &apos;मु.पो.&apos; कर&quot;) बदललेले सर्व रकाने येथे दिसतात.
-                </p>
-                {settings.columnLabelOverrides && Object.keys(settings.columnLabelOverrides).length > 0 ? (
-                    <div className="flex flex-wrap gap-2">
-                        {Object.entries(settings.columnLabelOverrides).map(([orig, renamed]) => (
-                            <div
-                                key={orig}
-                                className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-indigo-50 dark:bg-indigo-900/30 border border-indigo-200 dark:border-indigo-800 text-xs"
-                            >
-                                <span className="text-slate-500 line-through">{orig}</span>
-                                <span className="font-bold text-indigo-700 dark:text-indigo-300">→ {renamed}</span>
-                                <button
-                                    type="button"
-                                    onClick={() => {
-                                        const next = { ...(settings.columnLabelOverrides || {}) };
-                                        delete next[orig];
-                                        updateSettings({ columnLabelOverrides: next });
-                                        showToast(`"${orig}" मूळ नाव पुन्हा सेट केले!`, 'info');
-                                    }}
-                                    className="text-slate-400 hover:text-red-600 font-bold"
-                                    title="मूळ नाव परत आणा"
-                                >
-                                    ×
-                                </button>
+                {/* Active Tab Content */}
+                <div className="min-w-0 space-y-5">
+                    {/* TAB 1: APPEARANCE & LANGUAGE */}
+                    {activeTab === 'appearance' && (
+                        <>
+                            {/* Theme Card (Local) */}
+                            <div className="bg-white dark:bg-slate-800 p-5 rounded-2xl shadow-sm border border-slate-200/80 dark:border-slate-700 space-y-4">
+                                <div className="flex items-center justify-between gap-2">
+                                    <div>
+                                        <h3 className="font-bold text-base md:text-lg text-slate-800 dark:text-white flex items-center gap-2">
+                                            <Monitor size={19} className="text-blue-600" />
+                                            रंगसंगती व थीम (Display Theme)
+                                        </h3>
+                                        <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                                            दिवसा व रात्रीच्या सोयीसाठी थीम निवडा
+                                        </p>
+                                    </div>
+                                    <span className="px-2.5 py-1 rounded-full bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300 text-[10px] font-bold">
+                                        स्थानिक (हा डिव्हाइस)
+                                    </span>
+                                </div>
+
+                                <div className="grid grid-cols-3 gap-3">
+                                    {[
+                                        { id: 'light' as ThemeMode, label: 'Light', mr: 'उजेड', icon: <Sun size={20} /> },
+                                        { id: 'dark' as ThemeMode, label: 'Dark', mr: 'गडद', icon: <Moon size={20} /> },
+                                        { id: 'system' as ThemeMode, label: 'System', mr: 'सिस्टम', icon: <Monitor size={20} /> },
+                                    ].map(t => (
+                                        <button
+                                            key={t.id}
+                                            type="button"
+                                            onClick={() => changeTheme(t.id)}
+                                            className={`p-3.5 rounded-xl border flex flex-col items-center gap-1.5 transition-all ${
+                                                localSettings.theme === t.id
+                                                    ? 'bg-blue-50 border-blue-500 text-blue-700 dark:bg-blue-900/30 dark:border-blue-400 dark:text-blue-300 shadow-sm font-bold'
+                                                    : 'border-slate-200 dark:border-slate-600 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700/40'
+                                            }`}
+                                        >
+                                            {t.icon}
+                                            <span className="text-xs font-bold">{t.label}</span>
+                                            <span className="text-[10px] opacity-75">{t.mr}</span>
+                                        </button>
+                                    ))}
+                                </div>
                             </div>
-                        ))}
-                    </div>
-                ) : (
-                    <p className="text-xs text-slate-400 italic">अद्याप कोणताही रकाना बदललेला नाही.</p>
-                )}
-            </div>
 
-            <div className="bg-white dark:bg-slate-800 p-3 rounded-xl shadow-sm border dark:border-slate-700 mb-2">
-                <h3 className="font-bold text-lg mb-4 flex items-center gap-2 text-slate-800 dark:text-white"><Lock size={20} /> Security</h3>
-                <div className="flex items-end gap-4">
-                    <input type="text" className="flex-1 p-2 border dark:border-slate-600 rounded bg-white dark:bg-slate-700 text-slate-900 dark:text-white" maxLength={4} value={newPin} onChange={e => setNewPin(e.target.value)} placeholder="New PIN" />
-                    <button onClick={handleUpdatePin} className="bg-slate-800 dark:bg-blue-600 text-white px-4 py-2 rounded">Update</button>
+                            {/* Language & Numerals Card (Cloud Synced) */}
+                            <div className="bg-white dark:bg-slate-800 p-5 rounded-2xl shadow-sm border border-slate-200/80 dark:border-slate-700 space-y-5">
+                                <div className="flex items-center justify-between gap-2">
+                                    <div>
+                                        <h3 className="font-bold text-base md:text-lg text-slate-800 dark:text-white">
+                                            भाषा व अंक प्रणाली (Language &amp; Numerals)
+                                        </h3>
+                                        <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                                            संपूर्ण संस्थेसाठी अंक व नावांची भाषा ठरवा
+                                        </p>
+                                    </div>
+                                    <span className="px-2.5 py-1 rounded-full bg-emerald-50 dark:bg-emerald-900/30 text-emerald-700 dark:text-emerald-300 text-[10px] font-bold border border-emerald-200 dark:border-emerald-800">
+                                        ☁️ Cloud Sync
+                                    </span>
+                                </div>
+
+                                {/* Global Numerals */}
+                                <div className="p-4 bg-emerald-50/70 dark:bg-emerald-900/20 rounded-xl border border-emerald-200 dark:border-emerald-800 space-y-3">
+                                    <div>
+                                        <h4 className="font-bold text-slate-800 dark:text-white text-sm">
+                                            App अंक भाषा (Global Numerals)
+                                        </h4>
+                                        <p className="text-[11px] text-slate-600 dark:text-slate-300">
+                                            Dashboard, सभासद, व्यवहार, खर्च, पगार, NCL व रिपोर्ट्समध्ये अंक कसे दिसावेत ते निवडा
+                                        </p>
+                                    </div>
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                updateSettings({
+                                                    appNumeralLanguage: 'mr',
+                                                    salarySettings: {
+                                                        ...(settings.salarySettings || {}),
+                                                        defaultNumeralStyle: 'mr'
+                                                    }
+                                                });
+                                                showToast('संपूर्ण App चे अंक मराठी (१,२३४) केले आहेत!', 'success', 'अंक भाषा बदल');
+                                            }}
+                                            className={`p-3 rounded-xl border text-left transition numerals-en ${
+                                                (settings.appNumeralLanguage || 'mr') === 'mr'
+                                                    ? 'bg-emerald-600 text-white border-emerald-600 shadow'
+                                                    : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-600 hover:bg-emerald-100/50'
+                                            }`}
+                                        >
+                                            <div className="font-black text-sm">मराठी अंक (१,२३४)</div>
+                                            <div className={`text-[10px] ${(settings.appNumeralLanguage || 'mr') === 'mr' ? 'text-emerald-100' : 'text-slate-500'}`}>
+                                                ₹२०,००० • १४२५ • २०२६
+                                            </div>
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                updateSettings({
+                                                    appNumeralLanguage: 'en',
+                                                    salarySettings: {
+                                                        ...(settings.salarySettings || {}),
+                                                        defaultNumeralStyle: 'en'
+                                                    }
+                                                });
+                                                showToast('संपूर्ण App चे अंक इंग्रजी (1,234) केले आहेत!', 'success', 'अंक भाषा बदल');
+                                            }}
+                                            className={`p-3 rounded-xl border text-left transition numerals-en ${
+                                                settings.appNumeralLanguage === 'en'
+                                                    ? 'bg-blue-600 text-white border-blue-600 shadow'
+                                                    : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-600 hover:bg-blue-100/50'
+                                            }`}
+                                        >
+                                            <div className="font-black text-sm">इंग्रजी अंक (1,234)</div>
+                                            <div className={`text-[10px] ${settings.appNumeralLanguage === 'en' ? 'text-blue-100' : 'text-slate-500'}`}>
+                                                ₹20,000 • 1425 • 2026
+                                            </div>
+                                        </button>
+                                    </div>
+                                </div>
+
+                                {/* Member Name Language */}
+                                <div className="space-y-2">
+                                    <label className="block text-sm font-bold text-slate-700 dark:text-slate-300">
+                                        सभासदांच्या नावांची व रिपोर्ट टॅब्सची भाषा (Member Names Language)
+                                    </label>
+                                    <div className="grid grid-cols-2 gap-2.5">
+                                        {[
+                                            { val: 'mr' as const, label: 'मराठी (Default)', desc: 'मराठी नावे व टॅब शीर्षके' },
+                                            { val: 'en' as const, label: 'English (इंग्रजी)', desc: 'English Names & Tab Titles' },
+                                        ].map(opt => (
+                                            <button
+                                                key={opt.val}
+                                                type="button"
+                                                onClick={() => {
+                                                    updateSettings({ memberNameLanguage: opt.val });
+                                                    showToast(`नावांची भाषा ${opt.val === 'mr' ? 'मराठी' : 'English'} केली आहे!`, 'success');
+                                                }}
+                                                className={`p-3 rounded-xl border text-left transition ${
+                                                    (settings.memberNameLanguage || 'mr') === opt.val
+                                                        ? 'bg-indigo-600 text-white border-indigo-600 shadow'
+                                                        : 'bg-slate-50 dark:bg-slate-900/40 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-600'
+                                                }`}
+                                            >
+                                                <div className="font-bold text-xs">{opt.label}</div>
+                                                <div className={`text-[10px] mt-0.5 ${(settings.memberNameLanguage || 'mr') === opt.val ? 'text-indigo-100' : 'text-slate-400'}`}>
+                                                    {opt.desc}
+                                                </div>
+                                            </button>
+                                        ))}
+                                    </div>
+                                </div>
+                            </div>
+
+                            {/* Custom Column Labels Card */}
+                            <div className="bg-white dark:bg-slate-800 p-5 rounded-2xl shadow-sm border border-slate-200/80 dark:border-slate-700 space-y-3">
+                                <div className="flex items-center justify-between gap-2">
+                                    <h3 className="font-bold text-base text-slate-800 dark:text-white flex items-center gap-2">
+                                        <Sliders size={18} className="text-indigo-500" />
+                                        रकान्यांची सानुकूल नावे (Custom Column Labels)
+                                    </h3>
+                                    {settings.columnLabelOverrides && Object.keys(settings.columnLabelOverrides).length > 0 && (
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                updateSettings({ columnLabelOverrides: {} });
+                                                showToast('सर्व रकान्यांची नावे मूळ (Default) केली!', 'info', 'रिसेट पूर्ण');
+                                            }}
+                                            className="px-2.5 py-1 rounded-lg bg-red-50 hover:bg-red-100 text-red-600 dark:bg-red-900/30 dark:text-red-300 text-xs font-bold"
+                                        >
+                                            सर्व रिसेट करा
+                                        </button>
+                                    )}
+                                </div>
+                                <p className="text-xs text-slate-500 dark:text-slate-400">
+                                    Society Mitra चॅटमधून (उदा. &quot;&apos;गांव&apos; रकान्याचे नाव &apos;मु.पो.&apos; कर&quot;) बदललेले सर्व रकाने येथे दिसतात.
+                                </p>
+                                {settings.columnLabelOverrides && Object.keys(settings.columnLabelOverrides).length > 0 ? (
+                                    <div className="flex flex-wrap gap-2">
+                                        {Object.entries(settings.columnLabelOverrides).map(([orig, renamed]) => (
+                                            <div
+                                                key={orig}
+                                                className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-indigo-50 dark:bg-indigo-900/30 border border-indigo-200 dark:border-indigo-800 text-xs"
+                                            >
+                                                <span className="text-slate-500 line-through">{orig}</span>
+                                                <span className="font-bold text-indigo-700 dark:text-indigo-300">→ {renamed}</span>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => {
+                                                        const next = { ...(settings.columnLabelOverrides || {}) };
+                                                        delete next[orig];
+                                                        updateSettings({ columnLabelOverrides: next });
+                                                        showToast(`"${orig}" मूळ नाव पुन्हा सेट केले!`, 'info');
+                                                    }}
+                                                    className="text-slate-400 hover:text-red-600 font-bold"
+                                                    title="मूळ नाव परत आणा"
+                                                >
+                                                    ×
+                                                </button>
+                                            </div>
+                                        ))}
+                                    </div>
+                                ) : (
+                                    <p className="text-xs text-slate-400 italic">अद्याप कोणताही रकाना बदललेला नाही.</p>
+                                )}
+                            </div>
+                        </>
+                    )}
+
+                    {/* TAB 2: FINANCIAL YEAR & LOAN INTEREST POLICY */}
+                    {activeTab === 'financial' && (
+                        <>
+                            {/* Current Financial Year Card */}
+                            <div className="bg-white dark:bg-slate-800 p-5 rounded-2xl shadow-sm border border-slate-200/80 dark:border-slate-700 space-y-4">
+                                <h3 className="font-bold text-base md:text-lg flex items-center gap-2 text-slate-800 dark:text-white">
+                                    <CalendarRange size={20} className="text-blue-600" />
+                                    चालू आर्थिक वर्ष (Current Financial Year)
+                                </h3>
+
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                                    <div>
+                                        <label className="block text-xs font-bold mb-1.5 text-slate-600 dark:text-slate-300">
+                                            सुरुवातीची तारीख (FY Start Date)
+                                        </label>
+                                        <input
+                                            type="date"
+                                            value={settings.financialYearStart}
+                                            onChange={(e) => handleFYUpdate('start', e.target.value)}
+                                            className="w-full p-2.5 border dark:border-slate-600 rounded-xl bg-slate-50 dark:bg-slate-700 text-slate-900 dark:text-white text-sm font-semibold"
+                                        />
+                                    </div>
+                                    <div>
+                                        <label className="block text-xs font-bold mb-1.5 text-slate-600 dark:text-slate-300">
+                                            शेवटची तारीख (FY End Date)
+                                        </label>
+                                        <input
+                                            type="date"
+                                            value={settings.financialYearEnd}
+                                            onChange={(e) => handleFYUpdate('end', e.target.value)}
+                                            className="w-full p-2.5 border dark:border-slate-600 rounded-xl bg-slate-50 dark:bg-slate-700 text-slate-900 dark:text-white text-sm font-semibold"
+                                        />
+                                    </div>
+                                </div>
+
+                                <div className="p-4 rounded-xl bg-emerald-50/80 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/60 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                                    <div className="text-xs text-emerald-900 dark:text-emerald-200 space-y-1">
+                                        <div className="font-bold text-sm">प्रत्येक नवीन वर्षाची व्यवस्था (Multi-Year Ready)</div>
+                                        <p className="text-[11px] leading-relaxed">
+                                            नवीन आर्थिक वर्ष <b>{nextSuggestedFY.label}</b> सुरू केल्यास मागील व्यवहार वर्षनिहाय Cloud आर्काइव्हमध्ये स्वतंत्र जतन होतात (रिपोर्ट्स व व्याज गणनेसाठी कायम उपलब्ध), सर्व सभासदांचे कर्ज/बचत/शेअर्स/FD व बँक शिल्लक पुढील वर्षी कायम राहते, आणि प्रत्येक धान हंगाम स्वतंत्र तुकड्यांत साठवला जातो.
+                                        </p>
+                                    </div>
+                                    <button
+                                        type="button"
+                                        onClick={handleStartNextFinancialYear}
+                                        disabled={isArchiving}
+                                        className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm shrink-0 disabled:opacity-50 transition"
+                                    >
+                                        {isArchiving ? 'प्रक्रिया सुरू...' : `${nextSuggestedFY.label} वर्ष सुरू करा`}
+                                    </button>
+                                </div>
+                            </div>
+
+                            {/* Loan Interest Policy Card */}
+                            <div className="bg-white dark:bg-slate-800 p-5 rounded-2xl shadow-sm border border-slate-200/80 dark:border-slate-700 space-y-4">
+                                <div className="flex flex-wrap items-center justify-between gap-3">
+                                    <div>
+                                        <h3 className="font-bold text-base md:text-lg flex items-center gap-2 text-slate-800 dark:text-white">
+                                            <Percent size={20} className="text-emerald-600" />
+                                            कर्ज व्याज धोरण (Loan Interest Policy)
+                                        </h3>
+                                        <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                                            सदस्यांच्या कर्जावरील व्याज दर सेट करा (फक्त भविष्यातील गणनेसाठी)
+                                        </p>
+                                    </div>
+
+                                    <div className="flex items-center gap-2">
+                                        <span className={`text-xs font-bold ${settings.interestRatesLocked ? 'text-red-600 dark:text-red-400' : 'text-emerald-600 dark:text-emerald-400'}`}>
+                                            {settings.interestRatesLocked ? '🔒 Locked' : '🔓 Unlocked'}
+                                        </span>
+                                        <button
+                                            type="button"
+                                            onClick={async () => {
+                                                if (!settings.interestRatesLocked) {
+                                                    updateSettings({ interestRatesLocked: true });
+                                                    showToast('व्याज दर Lock व Cloud Sync केले!', 'success');
+                                                } else {
+                                                    const confirmed = await showConfirm({
+                                                        title: 'Unlock Interest Rates?',
+                                                        titleMr: 'व्याज दर Unlock करायचे?',
+                                                        message: 'Changes will affect all future loan calculations.',
+                                                        messageMr: 'बदल केल्यास भविष्यातील सर्व कर्ज गणनेवर परिणाम होईल.',
+                                                        icon: '🔓',
+                                                        confirmText: 'Unlock',
+                                                        confirmTextMr: 'Unlock करा',
+                                                        confirmColor: 'amber'
+                                                    });
+                                                    if (confirmed) {
+                                                        updateSettings({ interestRatesLocked: false });
+                                                    }
+                                                }
+                                            }}
+                                            className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all shadow-sm flex items-center gap-1.5 ${
+                                                settings.interestRatesLocked
+                                                    ? 'bg-red-100 dark:bg-red-900/30 text-red-700 dark:text-red-300 hover:bg-red-200 dark:hover:bg-red-900/50'
+                                                    : 'bg-green-100 dark:bg-green-900/30 text-green-700 dark:text-green-300 hover:bg-green-200 dark:hover:bg-green-900/50'
+                                            }`}
+                                        >
+                                            {settings.interestRatesLocked ? <><Unlock size={14} /> Unlock</> : <><Lock size={14} /> Lock</>}
+                                        </button>
+                                    </div>
+                                </div>
+
+                                {settings.interestRatesLocked && (
+                                    <div className="p-3 bg-red-50 dark:bg-red-900/20 rounded-xl border border-red-200 dark:border-red-800 flex items-center gap-2.5 text-xs">
+                                        <Lock size={18} className="text-red-600 dark:text-red-400 shrink-0" />
+                                        <div>
+                                            <p className="font-bold text-red-700 dark:text-red-300">व्याज दर Lock आहेत</p>
+                                            <p className="text-red-600 dark:text-red-400">दर बदलण्यासाठी वरील &quot;Unlock&quot; बटण दाबा.</p>
+                                        </div>
+                                    </div>
+                                )}
+
+                                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                    <div className={`p-4 rounded-xl border transition-all ${
+                                        settings.interestRatesLocked
+                                            ? 'bg-slate-100 dark:bg-slate-700/50 border-slate-300 dark:border-slate-600 opacity-70'
+                                            : 'bg-blue-50 dark:bg-blue-900/20 border-blue-200 dark:border-blue-800'
+                                    }`}>
+                                        <label className="block text-sm font-bold mb-0.5 text-slate-700 dark:text-slate-200">
+                                            पहिल्या आर्थिक वर्षाचा व्याज दर (%)
+                                        </label>
+                                        <p className="text-[10px] text-slate-500 mb-2">First Financial Year Interest Rate (Default: 6%)</p>
+                                        <input
+                                            type="number"
+                                            min="0"
+                                            max="100"
+                                            step="0.5"
+                                            disabled={settings.interestRatesLocked}
+                                            value={firstYearRateInput}
+                                            onChange={e => setFirstYearRateInput(e.target.value)}
+                                            className={`w-full p-2.5 border dark:border-slate-600 rounded-xl text-center text-xl font-black transition-all ${
+                                                settings.interestRatesLocked
+                                                    ? 'bg-slate-200 dark:bg-slate-700 text-slate-500 dark:text-slate-400 cursor-not-allowed'
+                                                    : 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white'
+                                            }`}
+                                        />
+                                    </div>
+
+                                    <div className={`p-4 rounded-xl border transition-all ${
+                                        settings.interestRatesLocked
+                                            ? 'bg-slate-100 dark:bg-slate-700/50 border-slate-300 dark:border-slate-600 opacity-70'
+                                            : 'bg-green-50 dark:bg-green-900/20 border-green-200 dark:border-green-800'
+                                    }`}>
+                                        <label className="block text-sm font-bold mb-0.5 text-slate-700 dark:text-slate-200">
+                                            नंतरच्या वर्षांचा व्याज दर (%)
+                                        </label>
+                                        <p className="text-[10px] text-slate-500 mb-2">Subsequent Years Interest Rate (Default: 12%)</p>
+                                        <input
+                                            type="number"
+                                            min="0"
+                                            max="100"
+                                            step="0.5"
+                                            disabled={settings.interestRatesLocked}
+                                            value={subsequentRateInput}
+                                            onChange={e => setSubsequentRateInput(e.target.value)}
+                                            className={`w-full p-2.5 border dark:border-slate-600 rounded-xl text-center text-xl font-black transition-all ${
+                                                settings.interestRatesLocked
+                                                    ? 'bg-slate-200 dark:bg-slate-700 text-slate-500 dark:text-slate-400 cursor-not-allowed'
+                                                    : 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white'
+                                            }`}
+                                        />
+                                    </div>
+                                </div>
+
+                                {!settings.interestRatesLocked && (
+                                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                                        <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                                            नवीन आकडे टाईप केल्यानंतर खालील बटणाने जतन करा:
+                                        </span>
+                                        <button
+                                            type="button"
+                                            onClick={handleSaveInterestRates}
+                                            className={`px-4 py-2 rounded-xl text-xs font-bold transition shadow-sm flex items-center gap-1.5 ${
+                                                isInterestRateDirty
+                                                    ? 'bg-blue-600 hover:bg-blue-700 text-white'
+                                                    : 'bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-200'
+                                            }`}
+                                        >
+                                            <Check size={14} /> व्याज दर सेव्ह करा (Save Rates)
+                                        </button>
+                                    </div>
+                                )}
+
+                                <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
+                                    <div className="p-3 bg-amber-50 dark:bg-amber-900/20 rounded-xl border border-amber-200 dark:border-amber-800 text-xs text-amber-800 dark:text-amber-300 flex items-start gap-2">
+                                        <AlertTriangle size={16} className="shrink-0 mt-0.5" />
+                                        <span><strong>सूचना:</strong> व्याज दर बदलल्यास फक्त भविष्यातील गणनांवर परिणाम होईल. जुन्या व्याजाची पुनर्गणना होणार नाही.</span>
+                                    </div>
+
+                                    <div className={`p-3 rounded-xl border flex items-start gap-2 text-xs ${
+                                        settings.interestRatesLocked
+                                            ? 'bg-green-50 dark:bg-green-900/20 border-green-200 dark:border-green-800 text-green-700 dark:text-green-300'
+                                            : 'bg-blue-50 dark:bg-blue-900/20 border-blue-200 dark:border-blue-800 text-blue-700 dark:text-blue-300'
+                                    }`}>
+                                        <span className="text-base leading-none">{settings.interestRatesLocked ? '☁️' : '📱'}</span>
+                                        <div>
+                                            {settings.interestRatesLocked ? (
+                                                <>
+                                                    <p className="font-bold">Cloud Sync सक्षम आहे</p>
+                                                    <p className="text-[11px] opacity-90">व्याज दर सर्व डिव्हाइसवर sync होतील.</p>
+                                                </>
+                                            ) : (
+                                                <>
+                                                    <p className="font-bold">Local-Only मोड</p>
+                                                    <p className="text-[11px] opacity-90">बदल फक्त या डिव्हाइसवर राहतील. Lock केल्यावर Cloud वर sync होतील.</p>
+                                                </>
+                                            )}
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                        </>
+                    )}
+
+                    {/* TAB 3: DATA, BACKUP & CLOUD */}
+                    {activeTab === 'backup' && (
+                        <>
+                            {/* Cloud Storage Metrics & Archive */}
+                            <div className="bg-white dark:bg-slate-800 rounded-2xl shadow-sm border border-slate-200/80 dark:border-slate-700 p-5 space-y-4">
+                                <div>
+                                    <h3 className="font-bold text-base md:text-lg flex items-center gap-2 text-slate-800 dark:text-white">
+                                        <HardDrive size={20} className="text-emerald-600" />
+                                        Cloud Database Space Used
+                                    </h3>
+                                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 italic">
+                                        Firebase Firestore मधील प्रत्येक फाईलची क्षमता 1 MB (1024 KB) आहे. आता सर्व मोठे विभाग (सभासद, वर्षनिहाय व्यवहार आर्काइव्ह व प्रत्येक धान हंगाम) <b>कॉम्पॅक्ट डेटा + ऑटो-शार्डिंग</b> द्वारे अनेक लहान फाईल्समध्ये आपोआप विभागले जातात, त्यामुळे कितीही वर्षे व कितीही हजार टोकन वाढले तरी मर्यादा कधीच अडणार नाही.
+                                    </p>
+                                </div>
+
+                                <div className="space-y-4">
+                                    {renderStorageBar(metrics.core.name, metrics.core.size, metrics.core.limit)}
+                                    {renderStorageBar(metrics.members.name, metrics.members.size, metrics.members.limit)}
+                                    {renderStorageBar(metrics.txn.name, metrics.txn.size, metrics.txn.limit)}
+                                    {renderStorageBar(metrics.archive.name, metrics.archive.size, metrics.archive.limit)}
+                                    {metrics.archive.perYear && metrics.archive.perYear.length > 0 && (
+                                        <div className="flex flex-wrap gap-2 pl-2 -mt-2">
+                                            {metrics.archive.perYear.map(yr => (
+                                                <span
+                                                    key={yr.fyKey}
+                                                    className="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300"
+                                                >
+                                                    FY {yr.fyLabel}: {formatKB(yr.size)} / {formatKB(yr.limit)} ({yr.chunkCount} तुकडे • {yr.count} व्यवहार)
+                                                </span>
+                                            ))}
+                                        </div>
+                                    )}
+                                    {renderStorageBar(metrics.paddy.name, metrics.paddy.size, metrics.paddy.limit)}
+                                    {renderStorageBar(metrics.paddyTokens.name, metrics.paddyTokens.size, metrics.paddyTokens.limit)}
+                                    {metrics.paddyTokens.savedBytes && metrics.paddyTokens.savedBytes > 1024 ? (
+                                        <div className="pl-2 -mt-2 text-[11px] font-bold text-emerald-700 dark:text-emerald-400">
+                                            कॉम्पॅक्ट स्टोरेज बचत: {formatKB(metrics.paddyTokens.savedBytes)} जागा वाचली (मूळ {formatKB(metrics.paddyTokens.rawSize || metrics.paddyTokens.size)} → Cloud {formatKB(metrics.paddyTokens.size)})
+                                        </div>
+                                    ) : null}
+                                    {metrics.paddyTokens.perSeason.length > 0 && (
+                                        <div className="flex flex-wrap gap-2 pl-2">
+                                            {metrics.paddyTokens.perSeason.map(ps => (
+                                                <span
+                                                    key={ps.season}
+                                                    className="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300"
+                                                >
+                                                    हंगाम {ps.season}: {formatKB(ps.size)} / {formatKB(ps.limit)} ({ps.chunkCount || 1} तुकडे • {ps.profileCount} शेतकरी, {ps.tokenCount} टोकन)
+                                                </span>
+                                            ))}
+                                        </div>
+                                    )}
+
+                                    <div className="border-t dark:border-slate-700 pt-3 flex justify-between items-center text-sm font-bold text-slate-800 dark:text-white">
+                                        <span>एकूण साठवलेला डेटा (Total Space Used)</span>
+                                        <span className={metrics.totalUsed > 3500000 ? 'text-red-500' : 'text-emerald-600 dark:text-emerald-400'}>
+                                            {formatKB(metrics.totalUsed)} / {formatKB(metrics.totalLimit)} ({totalPct}%)
+                                        </span>
+                                    </div>
+                                </div>
+
+                                {archiveCutoffDate && archiveEligibleCount > 0 && (
+                                    <div className="p-4 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800/50 rounded-xl flex flex-col md:flex-row justify-between items-center gap-4">
+                                        <div className="flex-1">
+                                            <h4 className="font-black text-amber-800 dark:text-amber-300 text-sm flex items-center gap-2">
+                                                <Archive size={16} /> मागील आर्थिक वर्षाचे व्यवहार आर्काइव्ह करा
+                                            </h4>
+                                            <p className="text-[11px] text-amber-700 dark:text-amber-400 mt-1">
+                                                आर्थिक वर्ष सुरू होण्यापूर्वीचे (Cutoff तारीख: {format(archiveCutoffDate, 'dd-MM-yyyy')}) एकूण <b>{archiveEligibleCount}</b> व्यवहार शिल्लक आहेत जे वेगळे केले जाऊ शकतात.
+                                            </p>
+                                        </div>
+                                        <button
+                                            type="button"
+                                            onClick={handleArchiveTransactions}
+                                            disabled={isArchiving}
+                                            className="px-4 py-2.5 bg-amber-600 hover:bg-amber-700 text-white rounded-xl text-xs font-black shadow-md transition-all flex items-center gap-2 shrink-0 disabled:opacity-50"
+                                        >
+                                            {isArchiving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : 'आर्काइव्ह करा (Archive)'}
+                                        </button>
+                                    </div>
+                                )}
+                            </div>
+
+                            {/* JSON Backup & Cloud Restore Grid */}
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+                                {/* Local JSON Backup */}
+                                <div className="bg-white dark:bg-slate-800 p-5 rounded-2xl shadow-sm border border-slate-200/80 dark:border-slate-700 flex flex-col justify-between space-y-4">
+                                    <div className="space-y-3">
+                                        <h3 className="font-bold text-base flex items-center gap-2 text-slate-800 dark:text-white">
+                                            <Download size={19} className="text-blue-600" /> स्थानिक JSON बॅकअप व रिस्टोअर
+                                        </h3>
+                                        <p className="text-xs text-slate-500 dark:text-slate-400">
+                                            सर्व १९ विभागांची (सभासद, व्यवहार, आर्काइव्ह, बँक, ऑडिट, पगार, धान खरेदी, टोकन व कस्टम टेबल्स) पूर्ण `.json` फाईल डाउनलोड किंवा रिस्टोअर करा.
+                                        </p>
+
+                                        <div className="p-3.5 bg-slate-50 dark:bg-slate-700/30 rounded-xl border dark:border-slate-600 space-y-3">
+                                            <p className="text-xs text-slate-600 dark:text-slate-300 flex items-center gap-2">
+                                                <Check size={15} className="text-green-600 shrink-0" />
+                                                Last JSON Backup: <b className="truncate">{lastBackupStr}</b>
+                                            </p>
+                                            <div className="flex items-center justify-between pt-2.5 border-t dark:border-slate-600 gap-2">
+                                                <div>
+                                                    <p className="font-bold text-slate-800 dark:text-white text-xs">Auto Backup on Logout</p>
+                                                    <p className="text-[10px] text-slate-500 dark:text-slate-400">लॉगआउटवर आपोआप JSON फाईल सेव्ह होईल</p>
+                                                </div>
+                                                <ToggleSwitch
+                                                    checked={settings.autoBackupOnLogout || false}
+                                                    onChange={toggleAutoBackup}
+                                                    activeColor="emerald"
+                                                    ariaLabel="Auto Backup on Logout"
+                                                />
+                                            </div>
+                                        </div>
+                                    </div>
+
+                                    <div className="space-y-2.5">
+                                        <button
+                                            type="button"
+                                            onClick={handleDownloadBackup}
+                                            disabled={isLoading}
+                                            className="w-full p-3.5 border border-blue-200 dark:border-blue-800 rounded-xl bg-blue-50 dark:bg-blue-900/20 hover:bg-blue-100 dark:hover:bg-blue-900/40 transition disabled:opacity-50 flex items-center justify-between font-bold text-xs text-blue-700 dark:text-blue-300"
+                                        >
+                                            <span className="flex items-center gap-2"><Download size={18} /> Download Complete JSON Backup</span>
+                                            <Download size={16} className="opacity-70" />
+                                        </button>
+
+                                        <div>
+                                            <input
+                                                type="file"
+                                                accept=".json"
+                                                onChange={handleUploadBackup}
+                                                disabled={isLoading}
+                                                className="hidden"
+                                                id="upload-json-backup"
+                                            />
+                                            <label
+                                                htmlFor="upload-json-backup"
+                                                className="w-full p-3.5 border border-amber-200 dark:border-amber-800 rounded-xl bg-amber-50 dark:bg-amber-900/20 hover:bg-amber-100 dark:hover:bg-amber-900/40 transition flex items-center justify-between cursor-pointer font-bold text-xs text-amber-700 dark:text-amber-300"
+                                            >
+                                                <span className="flex items-center gap-2"><Upload size={18} /> Upload &amp; Restore JSON Backup</span>
+                                                <Upload size={16} className="opacity-70" />
+                                            </label>
+                                        </div>
+                                    </div>
+                                </div>
+
+                                {/* Sync from Cloud */}
+                                <div className="bg-white dark:bg-slate-800 p-5 rounded-2xl shadow-sm border border-slate-200/80 dark:border-slate-700 flex flex-col justify-between space-y-4">
+                                    <div className="space-y-3">
+                                        <h3 className="font-bold text-base flex items-center gap-2 text-slate-800 dark:text-white">
+                                            <CloudDownload size={19} className="text-indigo-600" /> Cloud डेटा पुनर्संचयित (Sync)
+                                        </h3>
+                                        <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+                                            दुसऱ्या डिव्हाइसवर बदल केले असल्यास किंवा स्थानिक डेटा पुन्हा ताज्या Firebase Cloud प्रतीनुसार आणायचा असल्यास येथून थेट Cloud डेटा लोड करा.
+                                        </p>
+                                        <div className="p-3 rounded-xl bg-indigo-50 dark:bg-indigo-900/20 border border-indigo-200 dark:border-indigo-800 text-[11px] text-indigo-800 dark:text-indigo-300 flex items-start gap-2">
+                                            <AlertCircle size={15} className="shrink-0 mt-0.5" />
+                                            <span>सध्याचा स्थानिक डेटा Cloud वरील ताज्या डेटाने बदलला जाईल.</span>
+                                        </div>
+                                    </div>
+
+                                    <button
+                                        type="button"
+                                        onClick={handleCloudRestore}
+                                        disabled={isLoading}
+                                        className={`w-full py-3.5 px-4 rounded-xl font-bold text-sm shadow-md transition flex items-center justify-center gap-2.5 ${
+                                            isRestoringCloud
+                                                ? 'bg-indigo-400 cursor-not-allowed text-white'
+                                                : 'bg-indigo-600 hover:bg-indigo-700 text-white'
+                                        }`}
+                                    >
+                                        {isRestoringCloud ? <RefreshCw size={18} className="animate-spin" /> : <CloudDownload size={18} />}
+                                        {isRestoringCloud ? 'Cloud मधून लोड होत आहे...' : 'Cloud वरून रिस्टोअर करा (Restore from Cloud)'}
+                                    </button>
+                                </div>
+                            </div>
+                        </>
+                    )}
+
+                    {/* TAB 4: SECURITY & ACCESS */}
+                    {activeTab === 'security' && (
+                        <>
+                            {/* Security PIN Card */}
+                            <div className="bg-white dark:bg-slate-800 p-5 rounded-2xl shadow-sm border border-slate-200/80 dark:border-slate-700 space-y-3">
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <div>
+                                        <h3 className="font-bold text-base md:text-lg flex items-center gap-2 text-slate-800 dark:text-white">
+                                            <Lock size={19} className="text-rose-600" />
+                                            Security PIN (हटवण्यासाठी सुरक्षा पिन)
+                                        </h3>
+                                        <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                                            नोंदी Delete करताना विचारला जाणारा ४ अंकी पिन सेट करा
+                                        </p>
+                                    </div>
+                                    <span className={`px-2.5 py-1 rounded-full text-[11px] font-bold ${
+                                        settings.securityPin
+                                            ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800'
+                                            : 'bg-amber-50 text-amber-700 dark:bg-amber-900/30 dark:text-amber-300 border border-amber-200 dark:border-amber-800'
+                                    }`}>
+                                        {settings.securityPin ? 'कस्टम PIN सेट आहे' : 'डीफॉल्ट PIN: 1234'}
+                                    </span>
+                                </div>
+
+                                <div className="flex flex-col sm:flex-row gap-3 pt-1">
+                                    <div className="relative flex-1">
+                                        <input
+                                            type={showPinValue ? 'text' : 'password'}
+                                            inputMode="numeric"
+                                            maxLength={4}
+                                            value={newPin}
+                                            onChange={e => setNewPin(e.target.value.replace(/\D/g, '').slice(0, 4))}
+                                            placeholder="नवीन ४ अंकी PIN लिहा"
+                                            className="w-full p-2.5 pr-10 border dark:border-slate-600 rounded-xl bg-slate-50 dark:bg-slate-700 text-slate-900 dark:text-white font-mono text-sm tracking-widest"
+                                        />
+                                        <button
+                                            type="button"
+                                            onClick={() => setShowPinValue(v => !v)}
+                                            className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+                                            title={showPinValue ? 'लपवा' : 'दाखवा'}
+                                        >
+                                            {showPinValue ? <EyeOff size={16} /> : <Eye size={16} />}
+                                        </button>
+                                    </div>
+                                    <button
+                                        type="button"
+                                        onClick={handleUpdatePin}
+                                        className="px-5 py-2.5 bg-slate-900 dark:bg-blue-600 hover:bg-slate-800 dark:hover:bg-blue-700 text-white rounded-xl font-bold text-xs transition shrink-0"
+                                    >
+                                        PIN अद्ययावत करा (Update)
+                                    </button>
+                                </div>
+                            </div>
+
+                            {/* User Access & Google Login Manager */}
+                            {currentAccess?.isAdmin ? (
+                                <UserAccessManager />
+                            ) : (
+                                <div className="bg-white dark:bg-slate-800 p-5 rounded-2xl border border-slate-200 dark:border-slate-700 text-xs text-slate-500 text-center">
+                                    वापरकर्ता प्रवेश व Google Sign-In नियंत्रण फक्त मुख्य Admin साठी उपलब्ध आहे.
+                                </div>
+                            )}
+                        </>
+                    )}
+
+                    {/* TAB 5: SOCIETY MITRA AI & APP INFORMATION */}
+                    {activeTab === 'ai_about' && (
+                        <>
+                            {/* Unified Society Mitra AI Configuration */}
+                            <div className="bg-white dark:bg-slate-800 p-5 rounded-2xl shadow-sm border border-slate-200/80 dark:border-slate-700 space-y-5">
+                                <div className="flex items-center justify-between gap-3">
+                                    <div>
+                                        <h3 className="font-bold text-base md:text-lg flex items-center gap-2 text-slate-800 dark:text-white">
+                                            <Bot size={20} className="text-blue-600" />
+                                            Society Mitra AI सहाय्यक
+                                        </h3>
+                                        <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                                            डिव्हाइसवरील AI विंडो, पारदर्शकता व API Key व्यवस्था एकाच ठिकाणी
+                                        </p>
+                                    </div>
+                                    <span className="px-2.5 py-1 rounded-full bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300 text-[10px] font-bold">
+                                        Visual: Local | API: Cloud
+                                    </span>
+                                </div>
+
+                                {/* Enable AI Toggle */}
+                                <div className="p-4 bg-blue-50 dark:bg-blue-900/20 rounded-xl border border-blue-100 dark:border-blue-800 flex items-center justify-between gap-3">
+                                    <div className="flex items-center gap-3">
+                                        <div className={`p-2 rounded-xl ${localSettings.enableAI ? 'bg-blue-100 text-blue-600 dark:bg-blue-900/40 dark:text-blue-400' : 'bg-slate-200 text-slate-500 dark:bg-slate-700 dark:text-slate-400'}`}>
+                                            <Bot size={22} />
+                                        </div>
+                                        <div>
+                                            <h4 className="font-bold text-slate-800 dark:text-white text-sm">Society Mitra (AI) चालू / बंद</h4>
+                                            <p className="text-[11px] text-slate-500 dark:text-slate-400">या डिव्हाइसवर AI असिस्टंट बटण दाखवा किंवा लपवा</p>
+                                        </div>
+                                    </div>
+                                    <ToggleSwitch
+                                        checked={localSettings.enableAI}
+                                        onChange={toggleAI}
+                                        activeColor="blue"
+                                        ariaLabel="Enable Society Mitra AI"
+                                    />
+                                </div>
+
+                                {/* Transparency & Blur */}
+                                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                    <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-900/40 border border-slate-200 dark:border-slate-700">
+                                        <label className="block text-xs font-bold mb-2 text-slate-700 dark:text-slate-300 flex items-center justify-between">
+                                            <span className="flex items-center gap-1.5"><Sliders size={14} /> AI Window Transparency</span>
+                                            <span className="text-blue-600">{localSettings.aiTransparency}%</span>
+                                        </label>
+                                        <input
+                                            type="range"
+                                            min="10"
+                                            max="100"
+                                            step="5"
+                                            value={localSettings.aiTransparency}
+                                            onChange={e => updateLocalSettings({ aiTransparency: Number(e.target.value) })}
+                                            className="w-full h-2 bg-slate-200 dark:bg-slate-700 rounded-lg appearance-none cursor-pointer accent-blue-600"
+                                        />
+                                    </div>
+                                    <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-900/40 border border-slate-200 dark:border-slate-700">
+                                        <label className="block text-xs font-bold mb-2 text-slate-700 dark:text-slate-300">
+                                            Glass Blur Strength
+                                        </label>
+                                        <div className="flex flex-wrap gap-1.5">
+                                            {(['none', 'sm', 'md', 'xl', '2xl'] as const).map(lvl => (
+                                                <button
+                                                    key={lvl}
+                                                    type="button"
+                                                    onClick={() => updateLocalSettings({ aiBlurStrength: lvl })}
+                                                    className={`px-3 py-1 text-xs font-bold rounded-full border transition ${
+                                                        localSettings.aiBlurStrength === lvl
+                                                            ? 'bg-blue-600 text-white border-blue-600 shadow-sm'
+                                                            : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-600'
+                                                    }`}
+                                                >
+                                                    {lvl.toUpperCase()}
+                                                </button>
+                                            ))}
+                                        </div>
+                                    </div>
+                                </div>
+
+                                {/* AI Provider & Unified Key Form */}
+                                <div className="space-y-3 pt-1 border-t dark:border-slate-700">
+                                    <div>
+                                        <label className="block text-xs font-bold mb-1.5 text-slate-700 dark:text-slate-300">
+                                            AI Provider निवडा
+                                        </label>
+                                        <select
+                                            value={selectedProviderId}
+                                            onChange={e => updateSettings({ selectedAiProvider: e.target.value as AiProviderId })}
+                                            className="w-full p-2.5 border dark:border-slate-600 rounded-xl bg-slate-50 dark:bg-slate-700 text-slate-900 dark:text-white text-sm font-semibold"
+                                        >
+                                            {AI_PROVIDERS.map(p => (
+                                                <option key={p.id} value={p.id}>{p.selectLabel}</option>
+                                            ))}
+                                        </select>
+                                    </div>
+
+                                    {(() => {
+                                        const currentVal = settings[activeProviderMeta.field] || '';
+                                        const isLockedReadOnly = Boolean(currentVal) && editingProvider !== activeProviderMeta.id;
+                                        return (
+                                            <div className="p-4 bg-slate-50 dark:bg-slate-700/30 rounded-xl border dark:border-slate-600">
+                                                <div className="flex items-center justify-between mb-3">
+                                                    <div className="flex items-center gap-2">
+                                                        <div className={`w-2.5 h-2.5 rounded-full ${currentVal ? 'bg-green-500 animate-pulse' : 'bg-slate-300'}`}></div>
+                                                        <h4 className="font-bold text-slate-800 dark:text-white text-sm">{activeProviderMeta.title}</h4>
+                                                    </div>
+                                                    <a
+                                                        href={activeProviderMeta.keyUrl}
+                                                        target="_blank"
+                                                        rel="noopener noreferrer"
+                                                        className="text-xs text-blue-600 dark:text-blue-400 underline font-semibold"
+                                                    >
+                                                        Get Key
+                                                    </a>
+                                                </div>
+                                                <div className="flex items-center gap-2">
+                                                    <input
+                                                        type={isLockedReadOnly ? 'password' : 'text'}
+                                                        className={`flex-1 p-2.5 border dark:border-slate-600 rounded-xl text-sm font-mono ${
+                                                            isLockedReadOnly
+                                                                ? 'bg-green-50 dark:bg-green-900/20 border-green-500'
+                                                                : 'bg-white dark:bg-slate-700'
+                                                        } text-slate-900 dark:text-white`}
+                                                        value={currentVal}
+                                                        onChange={e => updateSettings({ [activeProviderMeta.field]: e.target.value })}
+                                                        placeholder={activeProviderMeta.placeholder}
+                                                        readOnly={isLockedReadOnly}
+                                                    />
+                                                    {isLockedReadOnly ? (
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => setEditingProvider(activeProviderMeta.id)}
+                                                            className="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2.5 rounded-xl font-bold transition text-xs shrink-0"
+                                                        >
+                                                            Edit
+                                                        </button>
+                                                    ) : (
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => {
+                                                                if (currentVal.trim()) {
+                                                                    setEditingProvider(null);
+                                                                    showToast(activeProviderMeta.successLabel, 'success');
+                                                                } else {
+                                                                    showToast('कृपया वैध API Key टाका.', 'warning');
+                                                                }
+                                                            }}
+                                                            className="bg-green-600 hover:bg-green-700 text-white px-4 py-2.5 rounded-xl font-bold transition text-xs shrink-0"
+                                                        >
+                                                            Save
+                                                        </button>
+                                                    )}
+                                                </div>
+                                                {isLockedReadOnly && (
+                                                    <div className="mt-2 flex items-center gap-1.5 text-green-600 dark:text-green-400 text-xs font-medium">
+                                                        <CheckCircle2 size={14} /> Configured • बदलण्यासाठी Edit दाबा
+                                                    </div>
+                                                )}
+                                            </div>
+                                        );
+                                    })()}
+
+                                    <p className="text-[11px] text-slate-500 dark:text-slate-400 italic">
+                                        💡 टीप: सध्या Society Mitra चॅटसाठी Google Gemini सक्रिय आहे.
+                                    </p>
+                                </div>
+                            </div>
+
+                            {/* App Information Card */}
+                            <div className="bg-white dark:bg-slate-800 p-5 rounded-2xl shadow-sm border border-slate-200/80 dark:border-slate-700 space-y-4">
+                                <h3 className="font-bold text-base md:text-lg flex items-center gap-2 text-slate-800 dark:text-white">
+                                    <Smartphone size={19} className="text-indigo-600" />
+                                    App माहिती (About)
+                                </h3>
+                                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                                    <div className="p-4 bg-gradient-to-r from-blue-50 to-indigo-50 dark:from-blue-900/20 dark:to-indigo-900/20 rounded-xl border border-blue-200 dark:border-blue-800">
+                                        <p className="text-xs text-slate-600 dark:text-slate-400 mb-1 font-semibold">Web Deployment</p>
+                                        <a
+                                            href="https://society-ilada1425.vercel.app/"
+                                            target="_blank"
+                                            rel="noopener noreferrer"
+                                            className="text-blue-600 dark:text-blue-400 font-mono text-sm font-bold hover:underline inline-flex items-center gap-1.5"
+                                        >
+                                            society-ilada1425.vercel.app
+                                            <ExternalLink size={14} />
+                                        </a>
+                                    </div>
+
+                                    <div className="p-4 bg-gradient-to-r from-sky-50 to-cyan-50 dark:from-sky-900/20 dark:to-cyan-900/20 rounded-xl border border-sky-200 dark:border-sky-800">
+                                        <div className="flex items-center justify-between gap-2 mb-1">
+                                            <p className="text-xs text-slate-600 dark:text-slate-400 flex items-center gap-1.5 font-semibold">
+                                                <Bot size={14} className="text-sky-600 dark:text-sky-400" />
+                                                Official Telegram Bot
+                                            </p>
+                                            <button
+                                                type="button"
+                                                onClick={() => {
+                                                    navigator.clipboard.writeText('@society_mitra_bot');
+                                                    showToast('@society_mitra_bot कॉपी केले!', 'success');
+                                                }}
+                                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-white/80 dark:bg-slate-800 border border-sky-200 dark:border-sky-700 text-[11px] font-bold text-sky-700 dark:text-sky-300 hover:bg-sky-100 transition"
+                                                title="Copy Bot Username"
+                                            >
+                                                <Copy size={12} /> Copy
+                                            </button>
+                                        </div>
+                                        <a
+                                            href="https://t.me/society_mitra_bot"
+                                            target="_blank"
+                                            rel="noopener noreferrer"
+                                            className="text-sky-700 dark:text-sky-300 font-mono font-bold text-sm hover:underline inline-flex items-center gap-1.5 numerals-en"
+                                        >
+                                            @society_mitra_bot
+                                            <ExternalLink size={14} />
+                                        </a>
+                                        <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
+                                            सभासद बचत, कर्ज, धान टोकन व Admin आढावा Telegram वर पाहण्यासाठी
+                                        </p>
+                                    </div>
+                                </div>
+
+                                <div className="grid grid-cols-2 gap-3">
+                                    <div className="p-3.5 bg-slate-50 dark:bg-slate-700/30 rounded-xl border dark:border-slate-700">
+                                        <p className="text-xs text-slate-500 dark:text-slate-400">Version</p>
+                                        <p className="font-bold text-slate-800 dark:text-white text-sm">1.0.0</p>
+                                    </div>
+                                    <div className="p-3.5 bg-slate-50 dark:bg-slate-700/30 rounded-xl border dark:border-slate-700">
+                                        <p className="text-xs text-slate-500 dark:text-slate-400">Platform</p>
+                                        <p className="font-bold text-slate-800 dark:text-white text-sm">Web + Android</p>
+                                    </div>
+                                </div>
+                            </div>
+                        </>
+                    )}
                 </div>
             </div>
         </div>
@@ -1043,4 +1495,3 @@ const Settings = () => {
 };
 
 export default Settings;
-
