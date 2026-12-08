@@ -1289,10 +1289,7 @@ const PaddyFarmers: React.FC = () => {
                     <th className="px-3 py-2.5 whitespace-nowrap">{colLabel('महामंडळ Farmer ID')}</th>
                     <th className="px-3 py-2.5 whitespace-nowrap">{colLabel('शेतकऱ्याचे नाव')}</th>
                     <th className="px-3 py-2.5 whitespace-nowrap">{colLabel('गांव')}</th>
-                    <th className="px-3 py-2.5 whitespace-nowrap">{colLabel('लिंग (Gender)')}</th>
-                    <th className="px-3 py-2.5 whitespace-nowrap">{colLabel('जन्मतारीख (DOB)')}</th>
                     <th className="px-3 py-2.5 whitespace-nowrap">{colLabel('मोबाईल क्र.')}</th>
-                    <th className="px-3 py-2.5 whitespace-nowrap">{colLabel('बँक खाते / IFSC')}</th>
                     <th className="px-3 py-2.5 whitespace-nowrap">{colLabel('सभासद प्रोफाईल')}</th>
                     <th className="px-3 py-2.5 text-center whitespace-nowrap">{colLabel('टोकन')}</th>
                     <th className="px-3 py-2.5 text-right whitespace-nowrap">{colLabel('एकूण पोती')}</th>
@@ -1337,26 +1334,8 @@ const PaddyFarmers: React.FC = () => {
                         <td className="px-3 py-2.5 text-slate-600 dark:text-slate-300 whitespace-nowrap">
                           {farmerDisplayVillage || '-'}
                         </td>
-                        <td className="px-3 py-2.5 text-slate-600 dark:text-slate-300 whitespace-nowrap">
-                          {formatFarmerGender(f.gender)}
-                        </td>
-                        <td className="px-3 py-2.5 font-mono text-xs text-slate-600 dark:text-slate-300 whitespace-nowrap">
-                          {f.dob ? fmtDate(f.dob) : '-'}
-                        </td>
                         <td className="px-3 py-2.5 font-mono text-xs text-slate-600 dark:text-slate-300 whitespace-nowrap">
                           {f.mobile || '-'}
-                        </td>
-                        <td className="px-3 py-2.5 font-mono text-xs text-slate-600 dark:text-slate-300 whitespace-nowrap">
-                          {f.bankAccountNo || f.ifscCode ? (
-                            <div>
-                              <div>{f.bankAccountNo || '-'}</div>
-                              {f.ifscCode && (
-                                <div className="text-[11px] font-bold text-indigo-600 dark:text-indigo-400">
-                                  IFSC: {f.ifscCode}
-                                </div>
-                              )}
-                            </div>
-                          ) : '-'}
                         </td>
                         <td className="px-3 py-2.5 whitespace-nowrap">
                           {f.memberId ? (
@@ -1438,7 +1417,7 @@ const PaddyFarmers: React.FC = () => {
                   })}
                   {farmerAggregates.length === 0 && (
                     <tr>
-                      <td colSpan={15} className="p-8 text-center text-slate-400">
+                      <td colSpan={12} className="p-8 text-center text-slate-400">
                         शेतकरी माहिती आढळली नाही.
                       </td>
                     </tr>
