@@ -31,6 +31,18 @@ import { Share } from '@capacitor/share';
 import { calculateLoanInterest } from '../utils/loanCalculator';
 import { computePaddyStockSummary } from '../utils/paddyStockUtils';
 import {
+  FY_ALL_END,
+  FY_ALL_START,
+  buildDaybookRows,
+  computeFinancialBalanceSheet,
+  computeFinancialProfitAndLoss,
+  computeGeneralLedgerData,
+  computeReceiptAndPaymentSummary,
+  getFinancialPeriodBounds,
+  type DaybookRow,
+  type GeneralLedgerRow
+} from '../utils/financialReportUtils';
+import {
   saveWorkbookBlob,
   buildGenericStyledSheet,
   computeDemandRegisterData,
@@ -121,7 +133,7 @@ const REPORT_CATEGORIES: ReportCategory[] = [
 const Reports = () => {
   const {
     members, transactions, deleteTransaction, settings, updateMembers, setTransactions,
-    societyBanks, setSocietyBanks, paddyPurchases, dispatches, inventoryAdjustments,
+    societyBanks, setSocietyBanks, staffSalaries, paddySocietyBills, paddyPurchases, dispatches, inventoryAdjustments,
     paddySeasons, updatePaddySeason
   } = useApp();
   const { showConfirm } = useDialog();
@@ -158,6 +170,7 @@ const Reports = () => {
   const [demandFilter, setDemandFilter] = useState<'all' | 'current' | 'overdue'>('all');
   const [paddyReportSeasonFilter, setPaddyReportSeasonFilter] = useState<string>('All');
   const [actualStockDrafts, setActualStockDrafts] = useState<Record<string, { bags?: string; weight?: string }>>({});
+  const [includeBalanceSheetInterest, setIncludeBalanceSheetInterest] = useState(false);
   const [dividendRate, setDividendRate] = useState<number>(10);
 
   const activeStart = selectedFYRange
@@ -182,9 +195,13 @@ const Reports = () => {
   const [sharesQuickFilter, setSharesQuickFilter] = useState<string>('all');
   const [sharesPeriod, setSharesPeriod] = useState<'today' | 'current_fy' | 'previous_fy'>('today');
 
-  // Reset selected financial year range when category or sub-tab changes
+  // Reset selected FY only when switching major report category so chosen FY carries across sibling tabs
   useEffect(() => {
     setSelectedFYRange(null);
+  }, [categoryId]);
+
+  // Reset sub-tab local filters when category or sub-tab changes
+  useEffect(() => {
     setRepaidFilter('repaid');
     setDeshmukhCategory('ALL');
     setNpaCategoryFilter('ALL');
@@ -444,11 +461,8 @@ const Reports = () => {
 
   // --- Derived Data ---
 
-  // Financial
-  const financialData = transactions.map(t => ({
-    ...t,
-    account: t.accountType === 'BankTransfer' ? 'Bank' : t.accountType
-  })).sort((a, b) => b.timestamp - a.timestamp);
+  // Financial period bounds (shared by Daybook, Receipt & Payment, P&L, General Ledger, Balance Sheet, and Combined Excel)
+  const financialBounds = getFinancialPeriodBounds(settings, selectedFYRange);
 
   // Loans - Calculate LIVE interest for reports
   const loanData = members
@@ -561,146 +575,311 @@ const Reports = () => {
   // --- Renderers for Specific Reports ---
 
   const renderFinancial = () => {
+    const formatRs = (val: number) => {
+      const n = Number(val || 0);
+      const absStr = Math.abs(n).toLocaleString('en-IN', { maximumFractionDigits: 2 });
+      return n < -0.004 ? `-₹${absStr}` : `₹${absStr}`;
+    };
+
     if (activeSubTab === 'Daybook') {
-      const columns: Column<typeof financialData[0]>[] = [
+      const daybookRows = buildDaybookRows({
+        transactions,
+        members,
+        startDate: financialBounds.start,
+        endDate: financialBounds.end,
+        isAllTime: financialBounds.isAllTime,
+      });
+      const totalReceipts = daybookRows.filter(r => r.type === 'Credit').reduce((s, r) => s + r.amount, 0);
+      const totalPayments = daybookRows.filter(r => r.type === 'Debit').reduce((s, r) => s + r.amount, 0);
+
+      const columns: Column<DaybookRow>[] = [
+        { header: 'दिनांक (Date)', accessorKey: 'date' },
         {
-          header: 'Type', accessorKey: 'type',
-          render: (item) => <span className={`px-2 py-1 rounded text-xs font-bold ${item.type === 'Credit' ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700'}`}>{item.type === 'Credit' ? 'Receipt' : 'Payment'}</span>
+          header: 'प्रकार (Type)', accessorKey: 'type',
+          render: (item) => (
+            <span className={`px-2 py-1 rounded text-xs font-bold ${item.type === 'Credit' ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700'}`}>
+              {item.type === 'Credit' ? 'जमा (Receipt)' : 'खर्च (Payment)'}
+            </span>
+          )
         },
-        { header: 'Account', accessorKey: 'accountType' },
-        { header: 'Details', accessorKey: 'details' },
-        { header: 'Date', accessorKey: 'date' },
-        { header: 'Amount', accessorKey: 'amount', render: (item) => `₹${item.amount}` },
+        { header: 'खाते (Account)', accessorKey: 'categoryLabel' },
+        { header: 'सभासद / संबंधित', accessorKey: 'memberDisplayName' },
+        {
+          header: 'माध्यम', accessorKey: 'modeLabel',
+          render: (item) => (
+            <span className={`px-2 py-0.5 rounded text-[11px] font-bold ${
+              item.modeLabel === 'Bank'
+                ? 'bg-indigo-100 text-indigo-700'
+                : item.modeLabel === 'Waiver'
+                ? 'bg-amber-100 text-amber-700'
+                : 'bg-slate-100 text-slate-700'
+            }`}>
+              {item.modeLabel === 'Bank' ? 'बँक' : item.modeLabel === 'Waiver' ? 'कर्जमाफी' : 'रोख'}
+            </span>
+          )
+        },
+        { header: 'तपशील (Details)', accessorKey: 'details' },
+        { header: 'रक्कम (₹)', accessorKey: 'amount', render: (item) => `₹${item.amount.toLocaleString('en-IN')}` },
       ];
-      return <ReportTable title="Daybook" columns={columns} data={financialData} onDelete={verifyDelete} />;
+
+      return (
+        <div className="space-y-3 flex flex-col h-full">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            {renderFYSelector(true)}
+            <div className="flex flex-wrap gap-2 text-xs font-bold">
+              <span className="px-3 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border dark:border-slate-700">
+                नोंदी: {daybookRows.length}
+              </span>
+              <span className="px-3 py-1.5 rounded-lg bg-emerald-50 dark:bg-emerald-900/20 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
+                एकूण जमा: {formatRs(totalReceipts)}
+              </span>
+              <span className="px-3 py-1.5 rounded-lg bg-red-50 dark:bg-red-900/20 text-red-700 dark:text-red-300 border border-red-200 dark:border-red-800">
+                एकूण नावे: {formatRs(totalPayments)}
+              </span>
+            </div>
+          </div>
+          <ReportTable title={`रोजकीर्द (Daybook) - ${financialBounds.label}`} columns={columns} data={daybookRows} onDelete={verifyDelete} />
+        </div>
+      );
     }
 
     if (activeSubTab === 'Receipt & Payment') {
-      const receipts = transactions.filter(t => t.type === 'Credit');
-      const payments = transactions.filter(t => t.type === 'Debit');
-
-      const groupByCategory = (data: typeof transactions) => {
-        return data.reduce((acc: Record<string, number>, curr) => {
-          const cat = curr.accountType === 'Expense' ? (curr.expenseCategory || 'General Expense') : curr.accountType;
-          acc[cat] = (Number(acc[cat]) || 0) + Number(curr.amount);
-          return acc;
-        }, {} as Record<string, number>);
-      };
-
-      const receiptGroups = groupByCategory(receipts);
-      const paymentGroups = groupByCategory(payments);
-
-      const totalReceipts = (Object.values(receiptGroups) as number[]).reduce((a, b) => a + b, 0);
-      const totalPayments = (Object.values(paymentGroups) as number[]).reduce((a, b) => a + b, 0);
+      const rp = computeReceiptAndPaymentSummary({
+        transactions,
+        societyBanks,
+        startDate: financialBounds.start,
+        endDate: financialBounds.end,
+        isAllTime: financialBounds.isAllTime,
+      });
+      const grandReceiptSide = rp.openingTotal + rp.totalReceipts;
+      const grandPaymentSide = rp.totalPayments + rp.closingTotal;
 
       return (
-        <div className="bg-white dark:bg-slate-800 rounded-2xl shadow-lg border border-slate-100 dark:border-slate-700 overflow-hidden flex flex-col h-full">
-          <div className="bg-slate-900 text-white p-4 flex justify-between items-center">
-            <h2 className="text-xl font-bold">Receipt & Payment Account (जमा-खर्च पत्रक)</h2>
-            <div className="text-sm opacity-80">FY 2025-26</div>
-          </div>
-
-          <div className="flex-1 overflow-auto flex flex-col md:flex-row divide-y md:divide-y-0 md:divide-x dark:divide-slate-700">
-            {/* Receipts Side */}
-            <div className="flex-1 flex flex-col">
-              <div className="bg-emerald-50 dark:bg-emerald-950/30 p-3 border-b dark:border-slate-700 font-bold text-emerald-700 dark:text-emerald-400 flex justify-between">
-                <span>RECEIPTS (जमा)</span>
-                <span>Amount (₹)</span>
-              </div>
-              <div className="flex-1 p-4 space-y-3">
-                {Object.entries(receiptGroups).map(([cat, amount]) => (
-                  <div key={cat} className="flex justify-between text-slate-700 dark:text-slate-300">
-                    <span>{cat}</span>
-                    <span className="font-mono">₹{amount.toLocaleString()}</span>
-                  </div>
-                ))}
-              </div>
-              <div className="mt-auto bg-slate-50 dark:bg-slate-900/50 p-4 border-t dark:border-slate-700 font-bold flex justify-between text-lg text-emerald-600">
-                <span>Total Receipts</span>
-                <span>₹{totalReceipts.toLocaleString()}</span>
+        <div className="space-y-3 flex flex-col h-full">
+          {renderFYSelector(true)}
+          <div className="bg-white dark:bg-slate-800 rounded-2xl shadow-lg border border-slate-100 dark:border-slate-700 overflow-hidden flex flex-col flex-1">
+            <div className="bg-slate-900 text-white p-4 flex flex-wrap justify-between items-center gap-2">
+              <h2 className="text-xl font-bold">Receipt &amp; Payment Account (जमा-खर्च पत्रक)</h2>
+              <div className="text-xs md:text-sm font-bold px-3 py-1 rounded-lg bg-slate-800 border border-slate-700">
+                {financialBounds.label}
               </div>
             </div>
 
-            {/* Payments Side */}
-            <div className="flex-1 flex flex-col">
-              <div className="bg-red-50 dark:bg-red-950/30 p-3 border-b dark:border-slate-700 font-bold text-red-700 dark:text-red-400 flex justify-between">
-                <span>PAYMENTS (खर्च)</span>
-                <span>Amount (₹)</span>
-              </div>
-              <div className="flex-1 p-4 space-y-3">
-                {Object.entries(paymentGroups).map(([cat, amount]) => (
-                  <div key={cat} className="flex justify-between text-slate-700 dark:text-slate-300">
-                    <span>{cat}</span>
-                    <span className="font-mono">₹{amount.toLocaleString()}</span>
+            <div className="flex-1 overflow-auto flex flex-col md:flex-row divide-y md:divide-y-0 md:divide-x dark:divide-slate-700">
+              {/* Receipts Side */}
+              <div className="flex-1 flex flex-col">
+                <div className="bg-emerald-50 dark:bg-emerald-950/30 p-3 border-b dark:border-slate-700 font-bold text-emerald-700 dark:text-emerald-400 flex justify-between">
+                  <span>RECEIPTS (जमा)</span>
+                  <span>Amount (₹)</span>
+                </div>
+                <div className="flex-1 p-4 space-y-3">
+                  <div className="p-2.5 rounded-lg bg-emerald-50/70 dark:bg-emerald-900/15 border border-emerald-200/70 dark:border-emerald-800/40 text-xs space-y-1">
+                    <div className="flex justify-between font-bold text-emerald-800 dark:text-emerald-300">
+                      <span>आरंभीची शिल्लक (Opening Balance)</span>
+                      <span className="font-mono">{formatRs(rp.openingTotal)}</span>
+                    </div>
+                    <div className="flex justify-between text-[11px] text-slate-500 dark:text-slate-400">
+                      <span>रोख: {formatRs(rp.openingCash)}</span>
+                      <span>बँक: {formatRs(rp.openingBank)}</span>
+                    </div>
                   </div>
-                ))}
+                  {rp.receiptGroups.length === 0 ? (
+                    <div className="text-xs text-slate-400 italic py-4 text-center">या कालावधीत जमा नोंदी नाहीत.</div>
+                  ) : (
+                    rp.receiptGroups.map(([cat, amount]) => (
+                      <div key={cat} className="flex justify-between text-slate-700 dark:text-slate-300 text-sm">
+                        <span>{cat}</span>
+                        <span className="font-mono">{formatRs(amount)}</span>
+                      </div>
+                    ))
+                  )}
+                </div>
+                <div className="mt-auto bg-slate-50 dark:bg-slate-900/50 p-4 border-t dark:border-slate-700 space-y-1">
+                  <div className="flex justify-between text-xs font-bold text-slate-500">
+                    <span>कालावधी जमा (Period Receipts)</span>
+                    <span>{formatRs(rp.totalReceipts)}</span>
+                  </div>
+                  <div className="flex justify-between font-bold text-lg text-emerald-600">
+                    <span>एकूण जमा बाजू (Total)</span>
+                    <span>{formatRs(grandReceiptSide)}</span>
+                  </div>
+                </div>
               </div>
-              <div className="mt-auto bg-slate-50 dark:bg-slate-900/50 p-4 border-t dark:border-slate-700 font-bold flex justify-between text-lg text-red-600">
-                <span>Total Payments</span>
-                <span>₹{totalPayments.toLocaleString()}</span>
+
+              {/* Payments Side */}
+              <div className="flex-1 flex flex-col">
+                <div className="bg-red-50 dark:bg-red-950/30 p-3 border-b dark:border-slate-700 font-bold text-red-700 dark:text-red-400 flex justify-between">
+                  <span>PAYMENTS (खर्च)</span>
+                  <span>Amount (₹)</span>
+                </div>
+                <div className="flex-1 p-4 space-y-3">
+                  {rp.paymentGroups.length === 0 ? (
+                    <div className="text-xs text-slate-400 italic py-4 text-center">या कालावधीत खर्च नोंदी नाहीत.</div>
+                  ) : (
+                    rp.paymentGroups.map(([cat, amount]) => (
+                      <div key={cat} className="flex justify-between text-slate-700 dark:text-slate-300 text-sm">
+                        <span>{cat}</span>
+                        <span className="font-mono">{formatRs(amount)}</span>
+                      </div>
+                    ))
+                  )}
+                  <div className="p-2.5 rounded-lg bg-blue-50/70 dark:bg-blue-900/15 border border-blue-200/70 dark:border-blue-800/40 text-xs space-y-1 mt-3">
+                    <div className="flex justify-between font-bold text-blue-800 dark:text-blue-300">
+                      <span>अखेरची शिल्लक (Closing Balance)</span>
+                      <span className="font-mono">{formatRs(rp.closingTotal)}</span>
+                    </div>
+                    <div className="flex justify-between text-[11px] text-slate-500 dark:text-slate-400">
+                      <span>रोख: {formatRs(rp.closingCash)}</span>
+                      <span>बँक: {formatRs(rp.closingBank)}</span>
+                    </div>
+                  </div>
+                </div>
+                <div className="mt-auto bg-slate-50 dark:bg-slate-900/50 p-4 border-t dark:border-slate-700 space-y-1">
+                  <div className="flex justify-between text-xs font-bold text-slate-500">
+                    <span>कालावधी खर्च (Period Payments)</span>
+                    <span>{formatRs(rp.totalPayments)}</span>
+                  </div>
+                  <div className="flex justify-between font-bold text-lg text-red-600">
+                    <span>एकूण खर्च + अखेर शिल्लक</span>
+                    <span>{formatRs(grandPaymentSide)}</span>
+                  </div>
+                </div>
               </div>
             </div>
-          </div>
 
-          <div className="bg-blue-600 text-white p-3 text-center font-bold text-lg">
-            Closing Balance: ₹{(Number(totalReceipts) - Number(totalPayments)).toLocaleString()}
+            <div className="bg-blue-600 text-white p-3 text-center font-bold text-sm md:text-base flex flex-wrap items-center justify-center gap-x-6 gap-y-1">
+              <span>अखेर रोख + बँक शिल्लक (Closing Balance): {formatRs(rp.closingTotal)}</span>
+              <span className="text-xs font-normal opacity-90">
+                (रोख: {formatRs(rp.closingCash)} | बँक: {formatRs(rp.closingBank)})
+              </span>
+            </div>
+            {(rp.contraTransfersTotal > 0 || rp.internalBankTransfersTotal > 0 || rp.govtWaiverTotal > 0) && (
+              <div className="bg-slate-50 dark:bg-slate-900 p-2.5 border-t dark:border-slate-700 text-[11px] text-slate-500 text-center">
+                समायोजन संदर्भ (निव्वळ शिलकेवर परिणाम नाही): रोख ⇄ बँक: {formatRs(rp.contraTransfersTotal)} | बँक अंतर्गत ट्रान्सफर: {formatRs(rp.internalBankTransfersTotal)} | सरकारी कर्जमाफी: {formatRs(rp.govtWaiverTotal)}
+              </div>
+            )}
           </div>
         </div>
       );
     }
 
     if (activeSubTab === 'Profit & Loss') {
-      const realizedInterest = transactions
-        .filter(t => t.type === 'Credit' && (t.accountType === 'Loan' || t.details.toLowerCase().includes('interest')))
-        .reduce((acc, curr) => acc + (curr.interestPaid || 0), 0);
+      const pl = computeFinancialProfitAndLoss({
+        members,
+        societyBanks,
+        transactions,
+        staffSalaries,
+        paddySocietyBills,
+        startDate: financialBounds.start,
+        endDate: financialBounds.end,
+        isAllTime: financialBounds.isAllTime,
+      });
 
-      const accruedInterest = members.reduce((acc, curr) => acc + (curr.loanInterestDue || 0), 0);
-
-      const expenses = transactions
-        .filter(t => t.type === 'Debit' && t.accountType === 'Expense')
-        .reduce((acc, curr) => acc + curr.amount, 0);
-
-      const netProfit = (realizedInterest + accruedInterest) - expenses;
+      const barScale = Math.max(1, pl.totalIncome + pl.totalExpenditure);
 
       return (
-        <div className="space-y-6">
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-            <div className="bg-white dark:bg-slate-800 p-6 rounded-2xl shadow-md border-l-4 border-green-500">
-              <h4 className="text-sm font-medium text-slate-500 dark:text-slate-400 uppercase">Total Income (Interest)</h4>
-              <p className="text-2xl font-bold text-slate-800 dark:text-white mt-1">₹{(realizedInterest + accruedInterest).toLocaleString()}</p>
-              <div className="text-xs text-slate-400 mt-2">Realized: ₹{realizedInterest.toLocaleString()} | Accrued: ₹{accruedInterest.toLocaleString()}</div>
+        <div className="space-y-5">
+          {renderFYSelector(true)}
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <div className="bg-white dark:bg-slate-800 p-5 rounded-2xl shadow-md border-l-4 border-green-500">
+              <h4 className="text-xs font-bold text-slate-500 dark:text-slate-400 uppercase">एकूण जमा उत्पन्न (Realized Income)</h4>
+              <p className="text-2xl font-black text-slate-800 dark:text-white mt-1">{formatRs(pl.totalIncome)}</p>
+              <div className="text-xs text-slate-500 mt-2">
+                व्याज वसुली: {formatRs(pl.interestCollected)} | धान बिले: {formatRs(pl.paddyBillsReceived)}
+              </div>
             </div>
-            <div className="bg-white dark:bg-slate-800 p-6 rounded-2xl shadow-md border-l-4 border-red-500">
-              <h4 className="text-sm font-medium text-slate-500 dark:text-slate-400 uppercase">Total Expenses</h4>
-              <p className="text-2xl font-bold text-slate-800 dark:text-white mt-1">₹{expenses.toLocaleString()}</p>
+            <div className="bg-white dark:bg-slate-800 p-5 rounded-2xl shadow-md border-l-4 border-red-500">
+              <h4 className="text-xs font-bold text-slate-500 dark:text-slate-400 uppercase">एकूण खर्च (Expenses + Salaries)</h4>
+              <p className="text-2xl font-black text-slate-800 dark:text-white mt-1">{formatRs(pl.totalExpenditure)}</p>
+              <div className="text-xs text-slate-500 mt-2">
+                रोख/बँक खर्च: {formatRs(pl.expensesPaid)} | पगार अदा: {formatRs(pl.salariesPaid)}
+              </div>
             </div>
-            <div className={`bg-white dark:bg-slate-800 p-6 rounded-2xl shadow-md border-l-4 ${netProfit >= 0 ? 'border-blue-500' : 'border-amber-500'}`}>
-              <h4 className="text-sm font-medium text-slate-500 dark:text-slate-400 uppercase">Estimated Net Profit</h4>
-              <p className={`text-2xl font-bold mt-1 ${netProfit >= 0 ? 'text-blue-600' : 'text-amber-600'}`}>₹{netProfit.toLocaleString()}</p>
+            <div className={`bg-white dark:bg-slate-800 p-5 rounded-2xl shadow-md border-l-4 ${pl.netSurplus >= 0 ? 'border-blue-500' : 'border-amber-500'}`}>
+              <h4 className="text-xs font-bold text-slate-500 dark:text-slate-400 uppercase">
+                {pl.netSurplus >= 0 ? 'निव्वळ नफा (Net Surplus)' : 'निव्वळ तोटा (Net Deficit)'}
+              </h4>
+              <p className={`text-2xl font-black mt-1 ${pl.netSurplus >= 0 ? 'text-blue-600' : 'text-amber-600'}`}>{formatRs(pl.netSurplus)}</p>
+              <div className="text-[11px] text-slate-400 mt-2">{financialBounds.label}</div>
             </div>
           </div>
 
-          <div className="bg-white dark:bg-slate-800 p-8 rounded-2xl shadow-lg border border-slate-100 dark:border-slate-700">
-            <h3 className="text-lg font-bold mb-6">Profit & Loss Chart (नफा-तोटा चार्ट)</h3>
-            <div className="flex flex-col gap-6">
-              <div className="space-y-2">
-                <div className="flex justify-between items-end">
-                  <span className="text-sm font-bold text-green-600">Income (Interest Received/Due)</span>
-                  <span className="text-lg font-mono">₹{(Number(realizedInterest) + Number(accruedInterest)).toLocaleString()}</span>
+          {/* Two-Column P&L Statement (syncs 100% with Bank & Audit Trial Balance) */}
+          <div className="bg-white dark:bg-slate-800 rounded-2xl shadow-lg border border-slate-100 dark:border-slate-700 overflow-hidden">
+            <div className="p-4 bg-slate-900 text-white font-bold flex flex-wrap justify-between items-center gap-2">
+              <span>Profit &amp; Loss Account (नफा-तोटा पत्रक)</span>
+              <span className="text-xs opacity-80">{financialBounds.label}</span>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:divide-x dark:divide-slate-700 text-sm">
+              <div className="p-4 space-y-2.5">
+                <div className="font-bold text-red-600 dark:text-red-400 border-b pb-2 dark:border-slate-700 flex justify-between">
+                  <span>EXPENDITURE (खर्च बाजू)</span>
+                  <span>रक्कम (₹)</span>
                 </div>
-                <div className="w-full bg-slate-100 dark:bg-slate-700 h-8 rounded-full overflow-hidden flex">
-                  <div className="bg-green-500 h-full" style={{ width: `${Math.min(100, (Number(realizedInterest) / (Number(realizedInterest) + Number(accruedInterest) + Number(expenses) || 1)) * 100)}%` }}></div>
-                  <div className="bg-green-300 h-full" style={{ width: `${Math.min(100, (Number(accruedInterest) / (Number(realizedInterest) + Number(accruedInterest) + Number(expenses) || 1)) * 100)}%` }}></div>
+                {pl.expenseBreakdown.map(([cat, amt]) => (
+                  <div key={cat} className="flex justify-between text-slate-700 dark:text-slate-300">
+                    <span>{cat}</span>
+                    <span className="font-mono">{formatRs(amt)}</span>
+                  </div>
+                ))}
+                <div className="flex justify-between text-slate-700 dark:text-slate-300">
+                  <span>कर्मचारी पगार अदा (Staff Salaries Paid)</span>
+                  <span className="font-mono">{formatRs(pl.salariesPaid)}</span>
+                </div>
+                <div className="border-t pt-2 dark:border-slate-700 font-bold flex justify-between text-red-600">
+                  <span>एकूण खर्च (Total Expenditure)</span>
+                  <span className="font-mono">{formatRs(pl.totalExpenditure)}</span>
                 </div>
               </div>
 
-              <div className="space-y-2">
-                <div className="flex justify-between items-end">
-                  <span className="text-sm font-bold text-red-600">Expenses (खर्च)</span>
-                  <span className="text-lg font-mono">₹{Number(expenses).toLocaleString()}</span>
+              <div className="p-4 space-y-2.5">
+                <div className="font-bold text-emerald-600 dark:text-emerald-400 border-b pb-2 dark:border-slate-700 flex justify-between">
+                  <span>INCOME (उत्पन्न बाजू)</span>
+                  <span>रक्कम (₹)</span>
                 </div>
-                <div className="w-full bg-slate-100 dark:bg-slate-700 h-8 rounded-full overflow-hidden">
-                  <div className="bg-red-500 h-full" style={{ width: `${Math.min(100, (Number(expenses) / (Number(realizedInterest) + Number(accruedInterest) + Number(expenses) || 1)) * 100)}%` }}></div>
+                <div className="flex justify-between text-slate-700 dark:text-slate-300">
+                  <span>कर्ज व्याज वसुली (Interest Collected)</span>
+                  <span className="font-mono">{formatRs(pl.interestCollected)}</span>
+                </div>
+                <div className="flex justify-between text-slate-700 dark:text-slate-300">
+                  <span>धान कमिशन व भाडे बिले जमा (Paddy Bills)</span>
+                  <span className="font-mono">{formatRs(pl.paddyBillsReceived)}</span>
+                </div>
+                <div className="border-t pt-2 dark:border-slate-700 font-bold flex justify-between text-emerald-600">
+                  <span>एकूण उत्पन्न (Total Income)</span>
+                  <span className="font-mono">{formatRs(pl.totalIncome)}</span>
+                </div>
+              </div>
+            </div>
+            <div className="bg-slate-50 dark:bg-slate-900/60 p-3 border-t dark:border-slate-700 text-xs text-slate-500 flex flex-wrap justify-between gap-2">
+              <span>सभासदांकडील येणे बाकी व्याज (Unrealized Booked Interest): <strong className="text-slate-700 dark:text-slate-300">{formatRs(pl.bookedInterestDue)}</strong></span>
+              <span>प्रलंबित देणे पगार (Pending Salaries): <strong className="text-slate-700 dark:text-slate-300">{formatRs(pl.pendingSalaries)}</strong></span>
+            </div>
+          </div>
+
+          <div className="bg-white dark:bg-slate-800 p-6 rounded-2xl shadow-lg border border-slate-100 dark:border-slate-700">
+            <h3 className="text-base font-bold mb-4">उत्पन्न विरुद्ध खर्च तुलना (Income vs Expenditure)</h3>
+            <div className="flex flex-col gap-4">
+              <div className="space-y-1.5">
+                <div className="flex justify-between items-end">
+                  <span className="text-sm font-bold text-green-600">उत्पन्न (Realized Income)</span>
+                  <span className="text-base font-mono font-bold">{formatRs(pl.totalIncome)}</span>
+                </div>
+                <div className="w-full bg-slate-100 dark:bg-slate-700 h-6 rounded-full overflow-hidden flex">
+                  <div className="bg-green-500 h-full" style={{ width: `${Math.min(100, (pl.interestCollected / barScale) * 100)}%` }} title="Interest Collected"></div>
+                  <div className="bg-emerald-300 h-full" style={{ width: `${Math.min(100, (pl.paddyBillsReceived / barScale) * 100)}%` }} title="Paddy Commission Bills"></div>
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <div className="flex justify-between items-end">
+                  <span className="text-sm font-bold text-red-600">खर्च व पगार (Expenses + Salaries)</span>
+                  <span className="text-base font-mono font-bold">{formatRs(pl.totalExpenditure)}</span>
+                </div>
+                <div className="w-full bg-slate-100 dark:bg-slate-700 h-6 rounded-full overflow-hidden flex">
+                  <div className="bg-red-500 h-full" style={{ width: `${Math.min(100, (pl.expensesPaid / barScale) * 100)}%` }} title="Society Expenses"></div>
+                  <div className="bg-amber-400 h-full" style={{ width: `${Math.min(100, (pl.salariesPaid / barScale) * 100)}%` }} title="Staff Salaries"></div>
                 </div>
               </div>
             </div>
@@ -710,97 +889,155 @@ const Reports = () => {
     }
 
     if (activeSubTab === 'General Ledger') {
-      const accounts = ['All', ...Array.from(new Set(transactions.map(t => t.accountType === 'Expense' ? (t.expenseCategory || 'General Expense') : t.accountType)))];
+      const ledger = computeGeneralLedgerData({
+        transactions,
+        members,
+        selectedAccount: filterLedgerAccount,
+        startDate: financialBounds.start,
+        endDate: financialBounds.end,
+        isAllTime: financialBounds.isAllTime,
+      });
 
-      const filteredRecords = filterLedgerAccount === 'All'
-        ? financialData
-        : financialData.filter(t => {
-          const cat = t.accountType === 'Expense' ? (t.expenseCategory || 'General Expense') : t.accountType;
-          return cat === filterLedgerAccount;
-        });
-
-      const columns: Column<typeof financialData[0]>[] = [
-        { header: 'Date', accessorKey: 'date' },
+      const columns: Column<GeneralLedgerRow>[] = [
+        { header: 'दिनांक', accessorKey: 'date' },
         {
-          header: 'Type', accessorKey: 'type',
-          render: (item) => <span className={`px-2 py-1 rounded text-xs font-bold ${item.type === 'Credit' ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700'}`}>{item.type === 'Credit' ? 'Jama' : 'Nave'}</span>
+          header: 'प्रकार', accessorKey: 'type',
+          render: (item) => <span className={`px-2 py-1 rounded text-xs font-bold ${item.type === 'Credit' ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700'}`}>{item.type === 'Credit' ? 'जमा' : 'नावे'}</span>
         },
-        { header: 'Details', accessorKey: 'details' },
-        { header: 'Amount', accessorKey: 'amount', render: (item) => `₹${item.amount.toLocaleString()}` },
+        { header: 'खाते', accessorKey: 'categoryLabel' },
+        { header: 'सभासद / संबंधित', accessorKey: 'memberDisplayName' },
+        { header: 'तपशील', accessorKey: 'details' },
+        { header: 'जमा (₹)', accessorKey: 'creditAmount', render: (item) => item.creditAmount > 0 ? `₹${item.creditAmount.toLocaleString('en-IN')}` : '-' },
+        { header: 'नावे (₹)', accessorKey: 'debitAmount', render: (item) => item.debitAmount > 0 ? `₹${item.debitAmount.toLocaleString('en-IN')}` : '-' },
+        { header: 'शिल्लक (Balance)', accessorKey: 'runningBalance', render: (item) => <span className="font-bold font-mono">{formatRs(item.runningBalance)}</span> },
       ];
 
       return (
-        <div className="flex flex-col gap-4 h-full">
-          <div className="flex items-center gap-4 bg-white dark:bg-slate-800 p-4 rounded-xl shadow-sm border border-slate-100 dark:border-slate-700">
-            <span className="text-sm font-bold text-slate-500">Filter Account:</span>
-            <select
-              value={filterLedgerAccount}
-              onChange={(e) => setFilterLedgerAccount(e.target.value)}
-              className="bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg p-2 outline-none focus:ring-2 focus:ring-blue-500"
-            >
-              {accounts.map(acc => <option key={acc} value={acc}>{acc}</option>)}
-            </select>
+        <div className="flex flex-col gap-3 h-full">
+          <div className="flex flex-wrap items-center justify-between gap-3 bg-white dark:bg-slate-800 p-4 rounded-xl shadow-sm border border-slate-100 dark:border-slate-700">
+            {renderFYSelector(true)}
+            <div className="flex items-center gap-2">
+              <span className="text-xs font-bold text-slate-500">खाते निवडा (Account):</span>
+              <select
+                value={ledger.accounts.includes(filterLedgerAccount) ? filterLedgerAccount : 'All'}
+                onChange={(e) => setFilterLedgerAccount(e.target.value)}
+                className="bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg p-2 text-xs font-bold outline-none focus:ring-2 focus:ring-blue-500"
+              >
+                {ledger.accounts.map(acc => <option key={acc} value={acc}>{acc}</option>)}
+              </select>
+            </div>
           </div>
-          <ReportTable title={`General Ledger - ${filterLedgerAccount}`} columns={columns} data={filteredRecords} />
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-2 text-xs font-bold">
+            <div className="p-2.5 rounded-lg bg-white dark:bg-slate-800 border dark:border-slate-700">
+              <span className="text-slate-400 block text-[10px]">आरंभीची शिल्लक (Opening)</span>
+              <span className="text-slate-800 dark:text-white">{formatRs(ledger.openingBalance)}</span>
+            </div>
+            <div className="p-2.5 rounded-lg bg-emerald-50 dark:bg-emerald-900/20 border border-emerald-200 dark:border-emerald-800">
+              <span className="text-emerald-600 block text-[10px]">एकूण जमा (Credit)</span>
+              <span className="text-emerald-700 dark:text-emerald-300">{formatRs(ledger.totalCredit)}</span>
+            </div>
+            <div className="p-2.5 rounded-lg bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800">
+              <span className="text-red-600 block text-[10px]">एकूण नावे (Debit)</span>
+              <span className="text-red-700 dark:text-red-300">{formatRs(ledger.totalDebit)}</span>
+            </div>
+            <div className="p-2.5 rounded-lg bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800">
+              <span className="text-blue-600 block text-[10px]">अखेरची शिल्लक (Closing)</span>
+              <span className="text-blue-700 dark:text-blue-300">{formatRs(ledger.closingBalance)}</span>
+            </div>
+          </div>
+          <ReportTable title={`खातेवही (General Ledger) - ${filterLedgerAccount} (${financialBounds.label})`} columns={columns} data={ledger.rowsDesc} />
         </div>
       );
     }
 
     if (activeSubTab === 'Balance Sheet') {
-      const totalSavings = members.reduce((acc, curr) => acc + Number(curr.savingsBalance), 0);
-      const totalShares = members.reduce((acc, curr) => acc + Number(curr.shareBalance), 0);
-      const totalLoanPrincipal = members.reduce((acc, curr) => acc + Number(curr.loanPrincipal), 0);
+      const trial = computeFinancialBalanceSheet({
+        members,
+        societyBanks,
+        transactions,
+        staffSalaries,
+        paddySocietyBills,
+        startDate: financialBounds.start,
+        endDate: financialBounds.end,
+        isAllTime: financialBounds.isAllTime,
+        includeBookedInterestInAssets: includeBalanceSheetInterest,
+      });
+
+      const asOfLabel = financialBounds.isAllTime
+        ? new Date().toLocaleDateString()
+        : fmtDateDMY(financialBounds.end);
 
       return (
-        <div className="bg-white dark:bg-slate-800 rounded-2xl shadow-lg border border-slate-100 dark:border-slate-700 overflow-hidden flex flex-col h-full">
-          <div className="bg-blue-900 text-white p-4 flex justify-between items-center">
-            <h2 className="text-xl font-bold">Balance Sheet (ताळेबंद)</h2>
-            <div className="text-sm opacity-80">As of {new Date().toLocaleDateString()}</div>
+        <div className="space-y-3 flex flex-col h-full">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            {renderFYSelector(true)}
+            <label className="flex items-center gap-2 text-xs font-bold text-slate-600 dark:text-slate-300 bg-white dark:bg-slate-800 px-3 py-2 rounded-xl border dark:border-slate-700 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={includeBalanceSheetInterest}
+                onChange={e => setIncludeBalanceSheetInterest(e.target.checked)}
+                className="accent-blue-600"
+              />
+              येणे बाकी व्याज (Booked Interest) मालमत्तेत दाखवा
+            </label>
           </div>
 
-          <div className="flex-1 overflow-auto flex flex-col md:flex-row divide-y md:divide-y-0 md:divide-x dark:divide-slate-700">
-            {/* Liabilities Side */}
-            <div className="flex-1 flex flex-col">
-              <div className="bg-slate-50 dark:bg-slate-900/50 p-3 border-b dark:border-slate-700 font-bold flex justify-between">
-                <span>LIABILITIES (देणी)</span>
-                <span>Amount (₹)</span>
+          <div className="bg-white dark:bg-slate-800 rounded-2xl shadow-lg border border-slate-100 dark:border-slate-700 overflow-hidden flex flex-col flex-1">
+            <div className="bg-blue-900 text-white p-4 flex flex-wrap justify-between items-center gap-2">
+              <h2 className="text-xl font-bold">Balance Sheet (ताळेबंद)</h2>
+              <div className="text-sm opacity-90 font-semibold">As of {asOfLabel}</div>
+            </div>
+
+            <div className="flex-1 overflow-auto flex flex-col md:flex-row divide-y md:divide-y-0 md:divide-x dark:divide-slate-700">
+              {/* Liabilities Side */}
+              <div className="flex-1 flex flex-col">
+                <div className="bg-slate-50 dark:bg-slate-900/50 p-3 border-b dark:border-slate-700 font-bold flex justify-between">
+                  <span>LIABILITIES (देणी)</span>
+                  <span>Amount (₹)</span>
+                </div>
+                <div className="flex-1 p-4 space-y-3">
+                  {trial.liabilities.map(item => (
+                    <div key={item.name} className="flex justify-between border-b pb-2 dark:border-slate-700 text-sm">
+                      <span>{item.name}</span>
+                      <span className="font-mono font-semibold">{formatRs(item.amount)}</span>
+                    </div>
+                  ))}
+                </div>
+                <div className="mt-auto bg-slate-50 dark:bg-slate-900/50 p-4 border-t dark:border-slate-700 font-bold flex justify-between text-base text-rose-600">
+                  <span>एकूण देणी (Total Liabilities)</span>
+                  <span className="font-mono">{formatRs(trial.totalLiab)}</span>
+                </div>
               </div>
-              <div className="flex-1 p-4 space-y-4">
-                <div className="flex justify-between border-b pb-2 dark:border-slate-700">
-                  <span>Share Capital (वसूल भागभांडवल)</span>
-                  <span className="font-mono">₹{totalShares.toLocaleString()}</span>
+
+              {/* Assets Side */}
+              <div className="flex-1 flex flex-col">
+                <div className="bg-slate-50 dark:bg-slate-900/50 p-3 border-b dark:border-slate-700 font-bold flex justify-between">
+                  <span>ASSETS (मालमत्ता)</span>
+                  <span>Amount (₹)</span>
                 </div>
-                <div className="flex justify-between border-b pb-2 dark:border-slate-700">
-                  <span>Members Savings (ठेवी)</span>
-                  <span className="font-mono">₹{totalSavings.toLocaleString()}</span>
+                <div className="flex-1 p-4 space-y-3">
+                  {trial.assets.map(item => (
+                    <div key={item.name} className="flex justify-between border-b pb-2 dark:border-slate-700 text-sm">
+                      <span>{item.name}</span>
+                      <span className="font-mono font-semibold">{formatRs(item.amount)}</span>
+                    </div>
+                  ))}
                 </div>
-                <div className="flex justify-between border-b pb-2 dark:border-slate-700 italic text-slate-500">
-                  <span>Reserve & Other Funds</span>
-                  <span className="font-mono">₹0</span>
+                <div className="mt-auto bg-slate-50 dark:bg-slate-900/50 p-4 border-t dark:border-slate-700 font-bold flex justify-between text-base text-emerald-600">
+                  <span>एकूण मालमत्ता (Total Assets)</span>
+                  <span className="font-mono">{formatRs(trial.totalAssets)}</span>
                 </div>
               </div>
             </div>
 
-            {/* Assets Side */}
-            <div className="flex-1 flex flex-col">
-              <div className="bg-slate-50 dark:bg-slate-900/50 p-3 border-b dark:border-slate-700 font-bold flex justify-between">
-                <span>ASSETS (मालमत्ता)</span>
-                <span>Amount (₹)</span>
-              </div>
-              <div className="flex-1 p-4 space-y-4">
-                <div className="flex justify-between border-b pb-2 dark:border-slate-700">
-                  <span>Loans Outstanding (कर्ज येणे बाकी)</span>
-                  <span className="font-mono">₹{totalLoanPrincipal.toLocaleString()}</span>
-                </div>
-                <div className="flex justify-between border-b pb-2 dark:border-slate-700 italic text-slate-500">
-                  <span>Cash & Bank Balances</span>
-                  <span className="font-mono">-</span>
-                </div>
-                <div className="flex justify-between border-b pb-2 dark:border-slate-700 italic text-slate-500">
-                  <span>Other Assets</span>
-                  <span className="font-mono">-</span>
-                </div>
-              </div>
+            <div className={`p-3 border-t dark:border-slate-700 text-center text-xs md:text-sm font-bold ${
+              trial.isBalanced
+                ? 'bg-emerald-50 text-emerald-800 dark:bg-emerald-900/20 dark:text-emerald-300'
+                : 'bg-amber-50 text-amber-800 dark:bg-amber-900/20 dark:text-amber-300'
+            }`}>
+              {trial.isBalanced
+                ? 'ताळेबंद जुळलेला आहे (Assets & Liabilities Balanced)'
+                : `ताळेबंद फरक / संचय शिल्लक (Difference: Assets - Liabilities = ${formatRs(trial.totalAssets - trial.totalLiab)})`}
             </div>
           </div>
         </div>
@@ -1774,28 +2011,39 @@ const Reports = () => {
     } catch { return dateStr; }
   };
 
-  const renderFYSelector = () => {
+  const renderFYSelector = (allowAllTime = false) => {
     const currentStartYear = new Date(settings.financialYearStart || '2026-04-01').getFullYear();
-    
-    const options = [
-      {
-        label: `चालू आर्थिक वर्ष ${currentStartYear}-${(currentStartYear + 1).toString().slice(-2)}`,
-        start: `${currentStartYear}-04-01`,
-        end: `${currentStartYear + 1}-03-31`
-      },
-      {
-        label: `मागील आर्थिक वर्ष ${currentStartYear - 1}-${currentStartYear.toString().slice(-2)}`,
-        start: `${currentStartYear - 1}-04-01`,
-        end: `${currentStartYear}-03-31`
-      },
-      {
-        label: `आर्थिक वर्ष ${currentStartYear - 2}-${(currentStartYear - 1).toString().slice(-2)}`,
-        start: `${currentStartYear - 2}-04-01`,
-        end: `${currentStartYear - 1}-03-31`
-      }
-    ];
+    const yearSet = new Set<number>([currentStartYear, currentStartYear - 1, currentStartYear - 2]);
+    if (allowAllTime) {
+      transactions.forEach(t => {
+        const y = parseInt((t.date || '').slice(0, 4), 10);
+        const m = parseInt((t.date || '').slice(5, 7), 10);
+        if (Number.isFinite(y) && Number.isFinite(m)) {
+          yearSet.add(m >= 4 ? y : y - 1);
+        }
+      });
+    }
 
-    const currentRange = selectedFYRange || { start: settings.financialYearStart, end: settings.financialYearEnd };
+    const options = Array.from(yearSet)
+      .sort((a, b) => b - a)
+      .map(yr => {
+        const tag =
+          yr === currentStartYear
+            ? `चालू आर्थिक वर्ष ${yr}-${(yr + 1).toString().slice(-2)}`
+            : yr === currentStartYear - 1
+            ? `मागील आर्थिक वर्ष ${yr}-${(yr + 1).toString().slice(-2)}`
+            : `आर्थिक वर्ष ${yr}-${(yr + 1).toString().slice(-2)}`;
+        return {
+          label: tag,
+          start: `${yr}-04-01`,
+          end: `${yr + 1}-03-31`,
+        };
+      });
+
+    const currentRange = selectedFYRange || {
+      start: settings.financialYearStart || `${currentStartYear}-04-01`,
+      end: settings.financialYearEnd || `${currentStartYear + 1}-03-31`,
+    };
     const currentVal = `${currentRange.start}_${currentRange.end}`;
 
     return (
@@ -1814,6 +2062,11 @@ const Reports = () => {
               {opt.label} ({opt.start.split('-').reverse().join('.')} ते {opt.end.split('-').reverse().join('.')})
             </option>
           ))}
+          {allowAllTime && (
+            <option value={`${FY_ALL_START}_${FY_ALL_END}`}>
+              सर्व आर्थिक वर्षे (All Time)
+            </option>
+          )}
         </select>
       </div>
     );
@@ -5608,94 +5861,156 @@ const Reports = () => {
     }
 
     if (selectedCategory === 'financial') {
+      const daybookExport = buildDaybookRows({
+        transactions,
+        members,
+        startDate: financialBounds.start,
+        endDate: financialBounds.end,
+        isAllTime: financialBounds.isAllTime,
+      });
+
       XLSXStyle.utils.book_append_sheet(
         wb,
         buildGenericStyledSheet({
           title: 'Daybook (रोजकीर्द)',
-          subtitle: `तारीख: ${fmtDateDMY(todayStr)}`,
-          headers: ['तारीख', 'प्रकार', 'खाते', 'तपशील', 'रक्कम (₹)'],
-          rows: financialData.map(t => [
+          subtitle: `${financialBounds.label} | तारीख: ${fmtDateDMY(todayStr)}`,
+          headers: ['तारीख', 'प्रकार', 'खाते', 'सभासद / संबंधित', 'माध्यम', 'तपशील', 'रक्कम (₹)'],
+          rows: daybookExport.map(t => [
             fmtDateDMY(t.date),
             t.type === 'Credit' ? 'Receipt (जमा)' : 'Payment (खर्च)',
-            t.accountType,
+            t.categoryLabel,
+            t.memberDisplayName,
+            t.modeLabel === 'Bank' ? 'बँक' : t.modeLabel === 'Waiver' ? 'कर्जमाफी' : 'रोख',
             t.details || '',
-            Number(t.amount || 0)
+            t.amount
           ]),
-          alignments: ['center', 'center', 'center', 'left', 'right'],
-          colWidths: [14, 18, 16, 36, 16]
+          alignments: ['center', 'center', 'left', 'left', 'center', 'left', 'right'],
+          colWidths: [14, 16, 24, 24, 12, 34, 16]
         }),
         'Daybook'
       );
 
-      const groupByCat = (txns: typeof transactions): Record<string, number> =>
-        txns.reduce<Record<string, number>>((acc, curr) => {
-          const cat = curr.accountType === 'Expense' ? (curr.expenseCategory || 'General Expense') : curr.accountType;
-          acc[cat] = (Number(acc[cat]) || 0) + Number(curr.amount);
-          return acc;
-        }, {});
-      const receiptGroups = groupByCat(transactions.filter(t => t.type === 'Credit'));
-      const paymentGroups = groupByCat(transactions.filter(t => t.type === 'Debit'));
-      const totalReceipts = Object.values(receiptGroups).reduce((a, b) => a + b, 0);
-      const totalPayments = Object.values(paymentGroups).reduce((a, b) => a + b, 0);
+      const rpExport = computeReceiptAndPaymentSummary({
+        transactions,
+        societyBanks,
+        startDate: financialBounds.start,
+        endDate: financialBounds.end,
+        isAllTime: financialBounds.isAllTime,
+      });
       const rpRows: Array<Array<string | number>> = [
-        ...Object.entries(receiptGroups).map(([cat, amt]) => [cat, 'RECEIPT (जमा)', amt]),
-        ...Object.entries(paymentGroups).map(([cat, amt]) => [cat, 'PAYMENT (खर्च)', amt]),
-        ['एकूण जमा (Total Receipts)', 'Summary', totalReceipts],
-        ['एकूण खर्च (Total Payments)', 'Summary', totalPayments]
+        ['आरंभीची रोख शिल्लक (Opening Cash)', 'OPENING', rpExport.openingCash],
+        ['आरंभीची बँक शिल्लक (Opening Bank)', 'OPENING', rpExport.openingBank],
+        ...rpExport.receiptGroups.map(([cat, amt]) => [cat, 'RECEIPT (जमा)', amt]),
+        ...rpExport.paymentGroups.map(([cat, amt]) => [cat, 'PAYMENT (खर्च)', amt]),
+        ['कालावधी एकूण जमा (Period Receipts)', 'Summary', rpExport.totalReceipts],
+        ['कालावधी एकूण खर्च (Period Payments)', 'Summary', rpExport.totalPayments],
+        ['अखेरची रोख शिल्लक (Closing Cash)', 'CLOSING', rpExport.closingCash],
+        ['अखेरची बँक शिल्लक (Closing Bank)', 'CLOSING', rpExport.closingBank],
       ];
       XLSXStyle.utils.book_append_sheet(
         wb,
         buildGenericStyledSheet({
           title: 'Receipt & Payment Account (जमा-खर्च पत्रक)',
+          subtitle: financialBounds.label,
           headers: ['तपशील / खाते (Category)', 'प्रकार (Type)', 'रक्कम (₹)'],
           rows: rpRows,
-          totalsRow: ['Closing Balance (अखेर शिल्लक)', '', totalReceipts - totalPayments],
+          totalsRow: ['अखेर रोख + बँक शिल्लक (Closing Total)', '', rpExport.closingTotal],
           alignments: ['left', 'center', 'right'],
-          colWidths: [34, 18, 18]
+          colWidths: [38, 18, 18]
         }),
         'Receipt_and_Payment'
       );
 
-      const realizedInterest = transactions
-        .filter(t => t.type === 'Credit' && (t.accountType === 'Loan' || t.details.toLowerCase().includes('interest')))
-        .reduce((acc, curr) => acc + (curr.interestPaid || 0), 0);
-      const accruedInterest = members.reduce((acc, curr) => acc + (curr.loanInterestDue || 0), 0);
-      const expenses = transactions.filter(t => t.type === 'Debit' && t.accountType === 'Expense').reduce((acc, curr) => acc + curr.amount, 0);
-      const netProfit = (realizedInterest + accruedInterest) - expenses;
+      const plExport = computeFinancialProfitAndLoss({
+        members,
+        societyBanks,
+        transactions,
+        staffSalaries,
+        paddySocietyBills,
+        startDate: financialBounds.start,
+        endDate: financialBounds.end,
+        isAllTime: financialBounds.isAllTime,
+      });
       XLSXStyle.utils.book_append_sheet(
         wb,
         buildGenericStyledSheet({
           title: 'Profit & Loss Statement (नफा-तोटा पत्रक)',
+          subtitle: financialBounds.label,
           headers: ['तपशील (Item)', 'रक्कम (₹)'],
           rows: [
-            ['Realized Interest Income (वसूल व्याज उत्पन्न)', realizedInterest],
-            ['Accrued Interest Due (येणे बाकी व्याज)', accruedInterest],
-            ['Total Interest Income (एकूण व्याज उत्पन्न)', realizedInterest + accruedInterest],
-            ['Total Expenses (एकूण खर्च)', expenses]
+            ['वसूल कर्ज व्याज उत्पन्न (Interest Collected)', plExport.interestCollected],
+            ['धान कमिशन व भाडे बिले जमा (Paddy Bills)', plExport.paddyBillsReceived],
+            ['एकूण उत्पन्न (Total Realized Income)', plExport.totalIncome],
+            ...plExport.expenseBreakdown.map(([cat, amt]) => [`खर्च: ${cat}`, amt]),
+            ['कर्मचारी पगार अदा (Staff Salaries Paid)', plExport.salariesPaid],
+            ['एकूण खर्च (Total Expenditure)', plExport.totalExpenditure],
+            ['सदस्यांकडील येणे बाकी व्याज (Booked Interest Info)', plExport.bookedInterestDue],
           ],
-          totalsRow: ['Estimated Net Profit (अंदाजित निव्वळ नफा)', netProfit],
+          totalsRow: ['निव्वळ नफा / तोटा (Net Surplus / Deficit)', plExport.netSurplus],
           alignments: ['left', 'right'],
-          colWidths: [42, 20]
+          colWidths: [44, 20]
         }),
         'Profit_and_Loss'
       );
 
-      const totalShares = members.reduce((acc, curr) => acc + Number(curr.shareBalance), 0);
-      const totalSavings = members.reduce((acc, curr) => acc + Number(curr.savingsBalance), 0);
-      const totalLoanPrincipal = members.reduce((acc, curr) => acc + Number(curr.loanPrincipal), 0);
+      const ledgerExport = computeGeneralLedgerData({
+        transactions,
+        members,
+        selectedAccount: filterLedgerAccount,
+        startDate: financialBounds.start,
+        endDate: financialBounds.end,
+        isAllTime: financialBounds.isAllTime,
+      });
+      XLSXStyle.utils.book_append_sheet(
+        wb,
+        buildGenericStyledSheet({
+          title: `General Ledger (खातेवही) - ${filterLedgerAccount}`,
+          subtitle: `${financialBounds.label} | आरंभीची शिल्लक: ₹${ledgerExport.openingBalance.toLocaleString('en-IN')}`,
+          headers: ['दिनांक', 'प्रकार', 'खाते', 'सभासद / संबंधित', 'तपशील', 'जमा (₹)', 'नावे (₹)', 'शिल्लक (₹)'],
+          rows: ledgerExport.rowsAsc.map(r => [
+            fmtDateDMY(r.date),
+            r.type === 'Credit' ? 'जमा' : 'नावे',
+            r.categoryLabel,
+            r.memberDisplayName,
+            r.details || '-',
+            r.creditAmount > 0 ? r.creditAmount : '',
+            r.debitAmount > 0 ? r.debitAmount : '',
+            r.runningBalance
+          ]),
+          totalsRow: ['', '', 'एकूण', '', '', ledgerExport.totalCredit, ledgerExport.totalDebit, ledgerExport.closingBalance],
+          alignments: ['center', 'center', 'left', 'left', 'left', 'right', 'right', 'right'],
+          colWidths: [13, 10, 22, 22, 30, 14, 14, 16]
+        }),
+        'General_Ledger'
+      );
+
+      const bsExport = computeFinancialBalanceSheet({
+        members,
+        societyBanks,
+        transactions,
+        staffSalaries,
+        paddySocietyBills,
+        startDate: financialBounds.start,
+        endDate: financialBounds.end,
+        isAllTime: financialBounds.isAllTime,
+        includeBookedInterestInAssets: includeBalanceSheetInterest,
+      });
+      const bsRows: Array<Array<string | number>> = [
+        ...bsExport.liabilities.map(item => ['LIABILITIES (देणी)', item.name, item.amount]),
+        ['LIABILITIES (देणी)', 'एकूण देणी (Total Liabilities)', bsExport.totalLiab],
+        ...bsExport.assets.map(item => ['ASSETS (मालमत्ता)', item.name, item.amount]),
+        ['ASSETS (मालमत्ता)', 'एकूण मालमत्ता (Total Assets)', bsExport.totalAssets],
+      ];
       XLSXStyle.utils.book_append_sheet(
         wb,
         buildGenericStyledSheet({
           title: 'Balance Sheet (ताळेबंद)',
-          subtitle: `As of ${fmtDateDMY(todayStr)}`,
+          subtitle: `As of ${financialBounds.isAllTime ? fmtDateDMY(todayStr) : fmtDateDMY(financialBounds.end)}`,
           headers: ['बाजू (Side)', 'तपशील (Particulars)', 'रक्कम (₹)'],
-          rows: [
-            ['LIABILITIES (देणी)', 'Share Capital (वसूल भागभांडवल)', totalShares],
-            ['LIABILITIES (देणी)', 'Members Savings (ठेवी)', totalSavings],
-            ['ASSETS (मालमत्ता)', 'Loans Outstanding (कर्ज येणे बाकी)', totalLoanPrincipal]
-          ],
+          rows: bsRows,
+          totalsRow: ['Summary', 'फरक (Assets - Liabilities)', bsExport.totalAssets - bsExport.totalLiab],
           alignments: ['center', 'left', 'right'],
-          colWidths: [22, 36, 20]
+          colWidths: [22, 40, 20]
         }),
         'Balance_Sheet'
       );
@@ -6082,6 +6397,11 @@ const Reports = () => {
               >
                 {settings.memberNameLanguage === 'en' ? tab : (() => {
                   switch (tab) {
+                    case 'Daybook': return 'रोजकीर्द (Daybook)';
+                    case 'Receipt & Payment': return 'जमा-खर्च पत्रक';
+                    case 'Profit & Loss': return 'नफा-तोटा पत्रक';
+                    case 'General Ledger': return 'खातेवही (Ledger)';
+                    case 'Balance Sheet': return 'ताळेबंद (Balance Sheet)';
                     case 'All Outstanding': return 'सर्व थकबाकी';
                     case 'Regular (FY)': return 'नियमित कर्ज (चालू वर्ष)';
                     case 'Recovery Report': return 'वसुली अहवाल';

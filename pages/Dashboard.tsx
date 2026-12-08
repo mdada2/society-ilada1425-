@@ -10,6 +10,8 @@ import {
 import { format } from 'date-fns';
 import { TransactionType } from '../types';
 import { computePaddyStockSummary } from '../utils/paddyStockUtils';
+import { computeCashInHand } from '../utils/bankAuditUtils';
+import { isExpenseTransaction } from '../utils/expenseStatementUtils';
 
 const Dashboard = () => {
     const { members, transactions, societyBanks, paddyPurchases, paddySeasons, getActiveSeason, dispatches, inventoryAdjustments, settings } = useApp();
@@ -45,8 +47,8 @@ const Dashboard = () => {
         const todaysTrans = transactions.filter(t => t.date === today);
         const todayCollection = todaysTrans
             .filter(t => {
-                if (t.isGovtWaiver) return false;
-                if (t.accountType === 'BankTransfer') {
+                if (t.isGovtWaiver || t.isInternalBankTransfer) return false;
+                if (t.accountType === 'BankTransfer' && !isExpenseTransaction(t)) {
                     return t.type === TransactionType.DEBIT; // Withdrawal increases cash
                 }
                 return t.type === TransactionType.CREDIT && !t.bankId;
@@ -54,28 +56,15 @@ const Dashboard = () => {
             .reduce((sum, t) => sum + t.amount, 0);
         const todayExpense = todaysTrans
             .filter(t => {
-                if (t.accountType === 'BankTransfer') {
+                if (t.isGovtWaiver || t.isInternalBankTransfer) return false;
+                if (t.accountType === 'BankTransfer' && !isExpenseTransaction(t)) {
                     return t.type === TransactionType.CREDIT; // Deposit reduces cash
                 }
                 return t.type === TransactionType.DEBIT && !t.bankId;
             })
             .reduce((sum, t) => sum + t.amount, 0);
 
-        const totalCredit = transactions.filter(t => {
-            if (t.isGovtWaiver) return false;
-            if (t.accountType === 'BankTransfer') {
-                return t.type === TransactionType.DEBIT;
-            }
-            return t.type === TransactionType.CREDIT && !t.bankId;
-        }).reduce((sum, t) => sum + t.amount, 0);
-
-        const totalDebit = transactions.filter(t => {
-            if (t.accountType === 'BankTransfer') {
-                return t.type === TransactionType.CREDIT;
-            }
-            return t.type === TransactionType.DEBIT && !t.bankId;
-        }).reduce((sum, t) => sum + t.amount, 0);
-        const cashInHand = totalCredit - totalDebit;
+        const cashInHand = computeCashInHand(transactions);
 
         // Bank Stats
         const totalBankBalance = societyBanks.reduce((sum, b) => sum + b.balance, 0);

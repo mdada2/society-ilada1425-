@@ -53,7 +53,7 @@ export const computeCashInHand = (
     if (upToDate && (t.date || '').slice(0, 10) > upToDate) return;
     if (t.isGovtWaiver || t.isInternalBankTransfer) return;
 
-    if (t.accountType === 'BankTransfer') {
+    if (t.accountType === 'BankTransfer' && !isExpenseTransaction(t)) {
       if (t.type === TransactionType.DEBIT) totalCredit += Number(t.amount || 0);
       else if (t.type === TransactionType.CREDIT) totalDebit += Number(t.amount || 0);
       return;
