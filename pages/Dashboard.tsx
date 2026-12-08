@@ -9,9 +9,10 @@ import {
 } from 'recharts';
 import { format } from 'date-fns';
 import { TransactionType } from '../types';
+import { computePaddyStockSummary } from '../utils/paddyStockUtils';
 
 const Dashboard = () => {
-    const { members, transactions, societyBanks, paddyPurchases, paddySeasons, getActiveSeason, dispatches, settings } = useApp();
+    const { members, transactions, societyBanks, paddyPurchases, paddySeasons, getActiveSeason, dispatches, inventoryAdjustments, settings } = useApp();
     const navigate = useNavigate();
     const [paddySeasonFilter, setPaddySeasonFilter] = useState<string>('active');
 
@@ -109,15 +110,23 @@ const Dashboard = () => {
         const dispatchWeight = filteredDispatches.reduce((sum, d) => sum + (d.weight || 0), 0);
         const dispatchBags = filteredDispatches.reduce((sum, d) => sum + (d.bags || 0), 0);
 
+        const stockSummary = computePaddyStockSummary({
+            paddyPurchases,
+            dispatches,
+            inventoryAdjustments,
+            paddySeasons,
+            seasonCode: targetSeasonCode || 'all',
+        });
+
         return {
             weight,
             bags,
             dispatchWeight,
             dispatchBags,
-            stockBags: Math.max(0, bags - dispatchBags),
-            stockWeight: Math.max(0, weight - dispatchWeight)
+            stockBags: Math.max(0, bags + stockSummary.adjustmentTotal.bags - dispatchBags),
+            stockWeight: Math.max(0, weight + stockSummary.adjustmentTotal.weight - dispatchWeight)
         };
-    }, [paddyPurchases, dispatches, paddySeasonFilter, activeSeasonCode]);
+    }, [paddyPurchases, dispatches, inventoryAdjustments, paddySeasons, paddySeasonFilter, activeSeasonCode]);
 
     // Enhanced Chart Data
     const chartData = [

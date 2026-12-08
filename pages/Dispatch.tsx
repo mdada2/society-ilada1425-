@@ -5,6 +5,7 @@ import { format } from 'date-fns';
 import { Truck, Save, Trash2, Edit, X, Archive, AlertCircle, MapPin, ClipboardList, Package, Share2, Download, Send, ShieldCheck, Calendar, Filter, Plus, FileSpreadsheet } from 'lucide-react';
 import { DispatchRecord, PaddyDO } from '../types';
 import { downloadBlob } from '../utils/downloadUtils';
+import { computeDOStatsMap, lookupDOStats } from '../utils/paddyStockUtils';
 import { exportDispatchesToExcel, exportPaddyDOsToExcel } from '../services/excelExport';
 import * as XLSX from 'xlsx';
 
@@ -46,6 +47,7 @@ const Dispatch = () => {
     const [date, setDate] = useState(format(new Date(), 'yyyy-MM-dd'));
     const [millName, setMillName] = useState('');
     const [doNumber, setDoNumber] = useState('');
+    const [isManualDO, setIsManualDO] = useState(false);
     const [tpNumber, setTpNumber] = useState('');
     const [truckNumber, setTruckNumber] = useState('');
     const [driverName, setDriverName] = useState('');
@@ -56,24 +58,14 @@ const Dispatch = () => {
     const [oldBagsUsed, setOldBagsUsed] = useState<number>(0);
     const [usedOnceBagsUsed, setUsedOnceBagsUsed] = useState<number>(0);
 
-    // Helper calculations: Group dispatches by D.O. number to track balance
+    // Helper calculations: Group dispatches by (season + D.O. number) to track balance accurately across seasons
     const doStatsMap = useMemo(() => {
-        const stats: Record<string, { bags: number; weight: number }> = {};
-        
-        // Filter dispatches for the current season
-        const seasonDispatches = dispatches.filter(d => d.season === currentSeasonCode);
-        
-        seasonDispatches.forEach(d => {
-            if (!d.doNumber) return;
-            const upperDO = d.doNumber.toUpperCase().trim();
-            if (!stats[upperDO]) {
-                stats[upperDO] = { bags: 0, weight: 0 };
-            }
-            stats[upperDO].bags += d.bags || 0;
-            stats[upperDO].weight += d.weight || 0;
-        });
-        return stats;
-    }, [dispatches, currentSeasonCode]);
+        return computeDOStatsMap(dispatches, paddySeasons);
+    }, [dispatches, paddySeasons]);
+
+    const doStatsForEditingForm = useMemo(() => {
+        return computeDOStatsMap(dispatches, paddySeasons, editingId);
+    }, [dispatches, paddySeasons, editingId]);
 
     // Active season DO list
     const currentSeasonDOs = useMemo(() => {
@@ -88,21 +80,21 @@ const Dispatch = () => {
 
     // Selected D.O. record in form
     const selectedDO = useMemo(() => {
-        if (!doNumber || doNumber === 'MANUAL') return null;
+        if (isManualDO || !doNumber) return null;
         return currentSeasonDOs.find(d => d.doNumber.toUpperCase().trim() === doNumber.toUpperCase().trim());
-    }, [doNumber, currentSeasonDOs]);
+    }, [isManualDO, doNumber, currentSeasonDOs]);
 
     const selectedDOStats = useMemo(() => {
         if (!selectedDO) return null;
-        const upperDO = selectedDO.doNumber.toUpperCase().trim();
-        return doStatsMap[upperDO] || { bags: 0, weight: 0 };
-    }, [selectedDO, doStatsMap]);
+        return lookupDOStats(doStatsForEditingForm, selectedDO.season, selectedDO.doNumber);
+    }, [selectedDO, doStatsForEditingForm]);
 
     const resetForm = () => {
         setEditingId(null);
         setDate(format(new Date(), 'yyyy-MM-dd'));
         setMillName('');
         setDoNumber('');
+        setIsManualDO(false);
         setTpNumber('');
         setTruckNumber('');
         setDriverName('');
@@ -115,11 +107,14 @@ const Dispatch = () => {
     };
 
     const handleDOChange = (val: string) => {
-        setDoNumber(val);
         if (val === 'MANUAL') {
+            setIsManualDO(true);
+            setDoNumber('');
             setMillName('');
             return;
         }
+        setIsManualDO(false);
+        setDoNumber(val);
         const matchedDO = currentSeasonDOs.find(d => d.doNumber.toUpperCase().trim() === val.toUpperCase().trim());
         if (matchedDO) {
             setMillName(matchedDO.millName);
@@ -128,6 +123,13 @@ const Dispatch = () => {
 
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
+
+        const existingRecord = editingId ? dispatches.find(d => d.id === editingId) : undefined;
+        const effectiveSeason = existingRecord?.season || currentSeasonCode;
+        if (!effectiveSeason) {
+            alert("कृपया प्रथम हंगाम सुरू करा! (Please create or activate a season first!)");
+            return;
+        }
 
         // Total bags check
         const totalBagsAllocated = Number(newBagsUsed) + Number(oldBagsUsed) + Number(usedOnceBagsUsed);
@@ -150,19 +152,19 @@ const Dispatch = () => {
         const record: DispatchRecord = {
             id: editingId || Date.now().toString(),
             date,
-            season: currentSeasonCode,
+            season: effectiveSeason,
             millName,
-            doNumber: doNumber === 'MANUAL' ? '' : doNumber.toUpperCase().trim(),
+            doNumber: doNumber.toUpperCase().trim(),
             tpNumber,
             truckNumber,
-            driverName,
+            driverName: driverName.trim() || undefined,
             storageSource,
             bags: Number(bags) || 0,
             weight: Number(weight) || 0,
             newBagsUsed: Number(newBagsUsed) || 0,
             oldBagsUsed: Number(oldBagsUsed) || 0,
             usedOnceBagsUsed: Number(usedOnceBagsUsed) || 0,
-            timestamp: editingId ? (dispatches.find(d => d.id === editingId)?.timestamp || Date.now()) : Date.now()
+            timestamp: existingRecord?.timestamp || Date.now()
         };
 
         if (editingId) updateDispatch(record);
@@ -380,12 +382,14 @@ const Dispatch = () => {
         setDate(record.date);
         setMillName(record.millName);
         
-        // If the DO number is present in current season DOs, set it, else manual
+        // If the DO number is present in current season DOs, select it, else keep editable in manual mode
         const hasDO = currentSeasonDOs.some(d => d.doNumber.toUpperCase().trim() === (record.doNumber || '').toUpperCase().trim());
-        if (record.doNumber && hasDO) {
+        if (record.doNumber && !hasDO) {
+            setIsManualDO(true);
             setDoNumber(record.doNumber);
         } else {
-            setDoNumber(record.doNumber ? 'MANUAL' : '');
+            setIsManualDO(false);
+            setDoNumber(record.doNumber || '');
         }
 
         setTpNumber(record.tpNumber || '');
@@ -418,7 +422,7 @@ const Dispatch = () => {
     };
 
     const confirmDelete = () => {
-        if (deletePin === settings.securityPin && recordToDelete) {
+        if (deletePin === (settings.securityPin || '1234') && recordToDelete) {
             deleteDispatch(recordToDelete);
             setShowDeleteModal(false);
             setRecordToDelete(null);
@@ -435,7 +439,7 @@ const Dispatch = () => {
     };
 
     const confirmDoDelete = () => {
-        if (doDeletePin === settings.securityPin && doToDelete) {
+        if (doDeletePin === (settings.securityPin || '1234') && doToDelete) {
             deletePaddyDO(doToDelete);
             setShowDoDeleteModal(false);
             setDoToDelete(null);
@@ -468,6 +472,7 @@ const Dispatch = () => {
     };
 
     const handleExportExcel = async () => {
+        if (filteredDispatches.length === 0) return;
         exportDispatchesToExcel(filteredDispatches);
         await showConfirm({
             title: 'Export Successful!',
@@ -482,6 +487,7 @@ const Dispatch = () => {
     };
 
     const handleExportDOs = async () => {
+        if (filteredDOs.length === 0) return;
         exportPaddyDOsToExcel(filteredDOs, dispatches);
         await showConfirm({
             title: 'Export Successful!',
@@ -557,7 +563,7 @@ const Dispatch = () => {
                         </div>
 
                         <form onSubmit={handleSubmit} className="space-y-6">
-                            <div className="grid grid-cols-1 md:grid-cols-5 gap-4">
+                            <div className="grid grid-cols-1 md:grid-cols-3 lg:grid-cols-6 gap-4">
                                 <div>
                                     <label className="block text-sm font-medium mb-1 text-slate-700 dark:text-slate-300">दिनांक (Date)</label>
                                     <input type="date" required value={date} onChange={e => setDate(e.target.value)} className="w-full p-2 border dark:border-slate-600 rounded bg-white dark:bg-slate-700 text-slate-900 dark:text-white text-sm" />
@@ -568,7 +574,7 @@ const Dispatch = () => {
                                     <label className="block text-sm font-medium mb-1 text-slate-700 dark:text-slate-300">D.O. नंबर (D.O. Dropdown)</label>
                                     {currentSeasonDOs.length > 0 ? (
                                         <select
-                                            value={doNumber}
+                                            value={isManualDO ? 'MANUAL' : doNumber}
                                             onChange={e => handleDOChange(e.target.value)}
                                             className="w-full p-2 border dark:border-slate-600 rounded bg-white dark:bg-slate-700 text-slate-900 dark:text-white font-bold text-sm"
                                         >
@@ -586,7 +592,7 @@ const Dispatch = () => {
                                                 type="text"
                                                 required
                                                 placeholder="D.O. No"
-                                                value={doNumber === 'MANUAL' ? '' : doNumber}
+                                                value={doNumber}
                                                 onChange={e => setDoNumber(e.target.value.toUpperCase())}
                                                 className="w-full p-2 border dark:border-slate-600 rounded bg-white dark:bg-slate-700 text-slate-900 dark:text-white uppercase text-sm"
                                             />
@@ -599,12 +605,13 @@ const Dispatch = () => {
                                             </button>
                                         </div>
                                     )}
-                                    {doNumber === 'MANUAL' && (
+                                    {currentSeasonDOs.length > 0 && isManualDO && (
                                         <div className="mt-2">
                                             <input
                                                 type="text"
                                                 required
                                                 placeholder="D.O. नंबर लिहा"
+                                                value={doNumber}
                                                 onChange={e => setDoNumber(e.target.value.toUpperCase())}
                                                 className="w-full p-2 border border-blue-500 rounded bg-white dark:bg-slate-700 text-slate-900 dark:text-white uppercase font-bold text-xs"
                                             />
@@ -632,6 +639,10 @@ const Dispatch = () => {
                                 <div>
                                     <label className="block text-sm font-medium mb-1 text-slate-700 dark:text-slate-300">ट्रक नंबर (Truck No.)</label>
                                     <input type="text" required placeholder="MH-35-..." value={truckNumber} onChange={e => setTruckNumber(e.target.value)} className="w-full p-2 border dark:border-slate-600 rounded bg-white dark:bg-slate-700 text-slate-900 dark:text-white uppercase text-sm" />
+                                </div>
+                                <div>
+                                    <label className="block text-sm font-medium mb-1 text-slate-700 dark:text-slate-300">ड्रायव्हर नाव (Driver)</label>
+                                    <input type="text" placeholder="Driver Name (ऐच्छिक)" value={driverName} onChange={e => setDriverName(e.target.value)} className="w-full p-2 border dark:border-slate-600 rounded bg-white dark:bg-slate-700 text-slate-900 dark:text-white text-sm" />
                                 </div>
                             </div>
 
@@ -794,7 +805,7 @@ const Dispatch = () => {
                                                 <div className="font-bold text-slate-800 dark:text-white">{d.bags} Bags</div>
                                                 <div className="text-xs text-slate-500">{d.weight} Qtl</div>
                                             </div>
-                                            <div className="flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                                            <div className="flex gap-1 opacity-100 md:opacity-0 md:group-hover:opacity-100 transition-opacity">
                                                 <button onClick={() => handleShare(d)} className="p-2 text-slate-400 hover:text-green-500 transition" title="Share via WhatsApp"><Send size={18} /></button>
                                                 {isAdminUser && (
                                                     <>
@@ -918,7 +929,7 @@ const Dispatch = () => {
                                     </thead>
                                     <tbody className="divide-y dark:divide-slate-700">
                                         {[...filteredDOs].sort((a, b) => b.timestamp - a.timestamp).map(d => {
-                                            const stats = doStatsMap[d.doNumber.toUpperCase().trim()] || { bags: 0, weight: 0 };
+                                            const stats = lookupDOStats(doStatsMap, d.season, d.doNumber);
                                             const balanceBags = Math.max(0, d.approvedBags - stats.bags);
                                             const balanceWeight = Math.max(0, d.approvedWeight - stats.weight);
                                             const pct = d.approvedBags > 0 ? Math.min(100, Math.round((stats.bags / d.approvedBags) * 100)) : 0;

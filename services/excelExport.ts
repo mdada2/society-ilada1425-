@@ -297,6 +297,7 @@ export const exportDispatchesToExcel = (dispatches: any[]): void => {
         'D.O. No': d.doNumber || '',
         'T.P. No': d.tpNumber || '',
         'Truck No': d.truckNumber,
+        'Driver Name': d.driverName || '',
         'Storage': d.storageSource,
         'Bags': d.bags,
         'Weight': d.weight,
@@ -315,6 +316,7 @@ export const exportDispatchesToExcel = (dispatches: any[]): void => {
         { wch: 15 }, // D.O. No
         { wch: 15 }, // T.P. No
         { wch: 15 }, // Truck No
+        { wch: 18 }, // Driver Name
         { wch: 15 }, // Storage
         { wch: 10 }, // Bags
         { wch: 10 }, // Weight

@@ -1,13 +1,47 @@
-
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { useApp } from '../context/AppContext';
 import { format } from 'date-fns';
-import { PackagePlus, Save, Trash2, Edit, X, Archive, History, AlertCircle, ShieldCheck } from 'lucide-react';
+import {
+    PackagePlus, Save, Trash2, Edit, X, Archive, History,
+    ShieldCheck, Calendar, Warehouse, Package
+} from 'lucide-react';
 import { InventoryAdjustment } from '../types';
+import {
+    computePaddyStockSummary,
+    doesAdjustmentMatchSeason,
+    getAdjustmentSignedDelta,
+    getSeasonCodeForDate
+} from '../utils/paddyStockUtils';
+
+const ITEM_LABELS: Record<InventoryAdjustment['item'], string> = {
+    NewBags: 'नवीन पोती (New Bags)',
+    OldBags: 'जुनी पोती (Old Bags)',
+    UsedOnceBags: 'एकदा वापरलेली पोती (Used Once)',
+    PaddyGodown: 'गोडाऊन धान (Paddy in Godown)',
+    PaddyShed: 'शेड धान (Paddy in Shed)',
+    PaddyOpen: 'उघड्यावरील धान (Paddy in Open)',
+};
+
+const TYPE_LABELS: Record<InventoryAdjustment['type'], string> = {
+    NewStock: 'नवीन आवक (New Stock)',
+    OpeningStock: 'प्रारंभिक साठा (Opening Stock)',
+    Damage: 'नुकसान / घट (Damage / Loss)',
+    Correction: 'दुरुस्ती (Correction)',
+};
 
 const InventoryEntry = () => {
-    const { inventoryAdjustments, addInventoryAdjustment, updateInventoryAdjustment, deleteInventoryAdjustment, settings, currentAccess } = useApp();
+    const {
+        inventoryAdjustments, addInventoryAdjustment, updateInventoryAdjustment, deleteInventoryAdjustment,
+        paddyPurchases, dispatches, paddySeasons, getActiveSeason, settings, currentAccess
+    } = useApp();
     const isAdminUser = currentAccess?.isAdmin !== false;
+    const activeSeason = getActiveSeason();
+    const activeSeasonCode = activeSeason?.code || '';
+    const bagWeightQtl = settings.paddySettings?.bagWeightQtl || 0.40;
+
+    // Summary & History season filters
+    const [summarySeason, setSummarySeason] = useState<string>('all');
+    const [historySeasonFilter, setHistorySeasonFilter] = useState<string>('all');
 
     // Delete Security State
     const [showDeleteModal, setShowDeleteModal] = useState(false);
@@ -15,18 +49,45 @@ const InventoryEntry = () => {
     const [deletePin, setDeletePin] = useState('');
     const [deleteError, setDeleteError] = useState('');
 
+    // Form State
     const [editingId, setEditingId] = useState<string | null>(null);
     const [date, setDate] = useState(format(new Date(), 'yyyy-MM-dd'));
+    const [season, setSeason] = useState<string>(activeSeasonCode);
     const [type, setType] = useState<InventoryAdjustment['type']>('NewStock');
+    const [correctionDirection, setCorrectionDirection] = useState<'add' | 'deduct'>('add');
     const [item, setItem] = useState<InventoryAdjustment['item']>('NewBags');
     const [quantity, setQuantity] = useState<number | ''>(0);
     const [weight, setWeight] = useState<number | ''>(0);
     const [reason, setReason] = useState('');
 
+    const isPaddyItem = item === 'PaddyGodown' || item === 'PaddyShed' || item === 'PaddyOpen';
+    const suggestedWeight = useMemo(() => {
+        if (!isPaddyItem || !quantity) return 0;
+        return Number((Number(quantity) * bagWeightQtl).toFixed(2));
+    }, [isPaddyItem, quantity, bagWeightQtl]);
+
+    const stockSummary = useMemo(() => {
+        return computePaddyStockSummary({
+            paddyPurchases,
+            dispatches,
+            inventoryAdjustments,
+            paddySeasons,
+            seasonCode: summarySeason,
+        });
+    }, [paddyPurchases, dispatches, inventoryAdjustments, paddySeasons, summarySeason]);
+
+    const filteredHistory = useMemo(() => {
+        return [...inventoryAdjustments]
+            .filter(a => doesAdjustmentMatchSeason(a, historySeasonFilter, paddySeasons))
+            .sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
+    }, [inventoryAdjustments, historySeasonFilter, paddySeasons]);
+
     const resetForm = () => {
         setEditingId(null);
         setDate(format(new Date(), 'yyyy-MM-dd'));
+        setSeason(activeSeasonCode);
         setType('NewStock');
+        setCorrectionDirection('add');
         setItem('NewBags');
         setQuantity(0);
         setWeight(0);
@@ -36,15 +97,20 @@ const InventoryEntry = () => {
     const handleSubmit = (e: React.FormEvent) => {
         e.preventDefault();
 
+        const effectiveSeason = (season || '').trim() || activeSeasonCode || getSeasonCodeForDate(date, paddySeasons);
+        const existingRecord = editingId ? inventoryAdjustments.find(a => a.id === editingId) : undefined;
+
         const record: InventoryAdjustment = {
             id: editingId || Date.now().toString(),
             date,
+            ...(effectiveSeason ? { season: effectiveSeason } : {}),
             type,
+            ...(type === 'Correction' ? { correctionDirection } : {}),
             item,
-            quantity: Number(quantity) || 0,
-            weight: weight ? Number(weight) : undefined,
-            reason,
-            timestamp: editingId ? (inventoryAdjustments.find(a => a.id === editingId)?.timestamp || Date.now()) : Date.now()
+            quantity: Math.abs(Number(quantity) || 0),
+            weight: isPaddyItem && weight ? Math.abs(Number(weight)) : (weight ? Math.abs(Number(weight)) : undefined),
+            reason: reason.trim(),
+            timestamp: existingRecord?.timestamp || Date.now()
         };
 
         if (editingId) updateInventoryAdjustment(record);
@@ -56,11 +122,13 @@ const InventoryEntry = () => {
     const handleEdit = (record: InventoryAdjustment) => {
         setEditingId(record.id);
         setDate(record.date);
+        setSeason(record.season || getSeasonCodeForDate(record.date, paddySeasons) || activeSeasonCode);
         setType(record.type);
+        setCorrectionDirection(record.correctionDirection || 'add');
         setItem(record.item);
-        setQuantity(record.quantity);
-        setWeight(record.weight || 0);
-        setReason(record.reason);
+        setQuantity(Math.abs(Number(record.quantity) || 0));
+        setWeight(record.weight ? Math.abs(Number(record.weight)) : 0);
+        setReason(record.reason || '');
         window.scrollTo({ top: 0, behavior: 'smooth' });
     };
 
@@ -72,7 +140,7 @@ const InventoryEntry = () => {
     };
 
     const confirmDelete = () => {
-        if (deletePin === settings.securityPin && recordToDelete) {
+        if (deletePin === (settings.securityPin || '1234') && recordToDelete) {
             deleteInventoryAdjustment(recordToDelete);
             setShowDeleteModal(false);
             setRecordToDelete(null);
@@ -82,12 +150,95 @@ const InventoryEntry = () => {
     };
 
     return (
-        <div className="p-4 md:p-6 pb-24">
-            <h2 className="text-2xl font-bold text-slate-800 dark:text-white mb-2 flex items-center gap-2">
-                <PackagePlus className="text-emerald-600" /> Inventory Entry (स्टॉक नोंदणी)
-            </h2>
+        <div className="p-4 md:p-6 pb-24 space-y-5">
+            <div className="flex flex-col md:flex-row md:items-center justify-between gap-2">
+                <h2 className="text-2xl font-bold text-slate-800 dark:text-white flex items-center gap-2">
+                    <PackagePlus className="text-emerald-600" /> Inventory Entry (स्टॉक नोंदणी)
+                </h2>
+                {activeSeason && (
+                    <div className="inline-flex items-center gap-2 px-3 py-1 bg-emerald-50 dark:bg-emerald-900/20 border border-emerald-200 dark:border-emerald-800 rounded-lg text-xs">
+                        <Calendar size={14} className="text-emerald-600 dark:text-emerald-400" />
+                        <span className="font-bold text-slate-600 dark:text-slate-300">सध्याचा हंगाम:</span>
+                        <span className="px-2 py-0.5 bg-emerald-600 text-white rounded font-bold">{activeSeason.code}</span>
+                        <span className="text-slate-500 dark:text-slate-400">{activeSeason.name}</span>
+                    </div>
+                )}
+            </div>
 
-            <div className="bg-white dark:bg-slate-800 p-3 rounded-xl shadow-sm border dark:border-slate-700 mb-2">
+            {/* Live Stock & Gunny Bag Summary */}
+            <div className="bg-white dark:bg-slate-800 p-4 rounded-xl shadow-sm border dark:border-slate-700 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b dark:border-slate-700 pb-2">
+                    <div className="flex items-center gap-2 font-bold text-slate-700 dark:text-slate-200 text-sm">
+                        <Warehouse size={16} className="text-emerald-600" />
+                        <span>सध्याचा प्रत्यक्ष साठा गोषवारा (Live Stock Summary)</span>
+                    </div>
+                    {paddySeasons.length > 0 && (
+                        <select
+                            value={summarySeason}
+                            onChange={e => setSummarySeason(e.target.value)}
+                            className="px-2.5 py-1 border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-700 text-slate-800 dark:text-white text-xs font-bold"
+                        >
+                            <option value="all">सर्व हंगाम (एकूण प्रत्यक्ष साठा)</option>
+                            {paddySeasons.map(s => (
+                                <option key={s.id} value={s.code}>{s.code} - {s.name}</option>
+                            ))}
+                        </select>
+                    )}
+                </div>
+
+                <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+                    <div className="p-3 rounded-lg bg-emerald-50 dark:bg-emerald-900/20 border border-emerald-200 dark:border-emerald-800/60">
+                        <div className="flex items-center gap-1 font-bold text-emerald-700 dark:text-emerald-300 mb-1">
+                            <Package size={14} /> नवीन रिकामी पोती
+                        </div>
+                        <div className="text-lg font-black text-slate-800 dark:text-white">
+                            {stockSummary.gunnyBags.newBags.remainingEmpty.toLocaleString()}
+                        </div>
+                        <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                            जमा: {stockSummary.gunnyBags.newBags.receivedNet} | वापर: {stockSummary.gunnyBags.newBags.usedInPurchase}
+                        </div>
+                    </div>
+
+                    <div className="p-3 rounded-lg bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800/60">
+                        <div className="flex items-center gap-1 font-bold text-amber-700 dark:text-amber-300 mb-1">
+                            <Package size={14} /> जुनी रिकामी पोती
+                        </div>
+                        <div className="text-lg font-black text-slate-800 dark:text-white">
+                            {stockSummary.gunnyBags.oldBags.remainingEmpty.toLocaleString()}
+                        </div>
+                        <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                            जमा: {stockSummary.gunnyBags.oldBags.receivedNet} | वापर: {stockSummary.gunnyBags.oldBags.usedInPurchase}
+                        </div>
+                    </div>
+
+                    <div className="p-3 rounded-lg bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800/60">
+                        <div className="flex items-center gap-1 font-bold text-blue-700 dark:text-blue-300 mb-1">
+                            <Package size={14} /> एकदा वापरलेली पोती
+                        </div>
+                        <div className="text-lg font-black text-slate-800 dark:text-white">
+                            {stockSummary.gunnyBags.usedOnceBags.remainingEmpty.toLocaleString()}
+                        </div>
+                        <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                            जमा: {stockSummary.gunnyBags.usedOnceBags.receivedNet} | वापर: {stockSummary.gunnyBags.usedOnceBags.usedInPurchase}
+                        </div>
+                    </div>
+
+                    <div className="p-3 rounded-lg bg-indigo-50 dark:bg-indigo-900/20 border border-indigo-200 dark:border-indigo-800/60">
+                        <div className="flex items-center gap-1 font-bold text-indigo-700 dark:text-indigo-300 mb-1">
+                            <Warehouse size={14} /> एकूण शिल्लक धान
+                        </div>
+                        <div className="text-lg font-black text-slate-800 dark:text-white">
+                            {stockSummary.closingTotal.bags.toLocaleString()} पोती
+                        </div>
+                        <div className="text-[11px] text-slate-600 dark:text-slate-300 font-semibold">
+                            {stockSummary.closingTotal.weight.toFixed(2)} Qtl (G:{stockSummary.godown.bags} | S:{stockSummary.shed.bags} | O:{stockSummary.open.bags})
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            {/* Entry Form */}
+            <div className="bg-white dark:bg-slate-800 p-4 rounded-xl shadow-sm border dark:border-slate-700">
                 <div className="flex justify-between items-center mb-4 pb-2 border-b dark:border-slate-700">
                     <h3 className="font-bold text-lg text-slate-700 dark:text-white">
                         {editingId ? "Edit Entry (नोंद बदला)" : "New Stock Entry (नवीन स्टॉक/ॲडजस्टमेंट)"}
@@ -99,96 +250,241 @@ const InventoryEntry = () => {
                     )}
                 </div>
 
-                <form onSubmit={handleSubmit} className="space-y-6">
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <form onSubmit={handleSubmit} className="space-y-5">
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                         <div>
                             <label className="block text-sm font-medium mb-1 text-slate-700 dark:text-slate-300">दिनांक (Date)</label>
-                            <input type="date" required value={date} onChange={e => setDate(e.target.value)} className="w-full p-2 border dark:border-slate-600 rounded bg-white dark:bg-slate-700 text-slate-900 dark:text-white" />
+                            <input
+                                type="date"
+                                required
+                                value={date}
+                                onChange={e => setDate(e.target.value)}
+                                className="w-full p-2 border dark:border-slate-600 rounded bg-white dark:bg-slate-700 text-slate-900 dark:text-white"
+                            />
                         </div>
+
+                        <div>
+                            <label className="block text-sm font-medium mb-1 text-slate-700 dark:text-slate-300">हंगाम (Season)</label>
+                            {paddySeasons.length > 0 ? (
+                                <select
+                                    value={season}
+                                    onChange={e => setSeason(e.target.value)}
+                                    className="w-full p-2 border dark:border-slate-600 rounded bg-white dark:bg-slate-700 text-slate-900 dark:text-white font-semibold"
+                                >
+                                    <option value="">-- हंगाम निवडा / सर्वसाधारण --</option>
+                                    {paddySeasons.map(s => (
+                                        <option key={s.id} value={s.code}>
+                                            {s.code} - {s.name}
+                                        </option>
+                                    ))}
+                                </select>
+                            ) : (
+                                <input
+                                    type="text"
+                                    value={season}
+                                    onChange={e => setSeason(e.target.value.toUpperCase())}
+                                    placeholder="उदा. 26K"
+                                    className="w-full p-2 border dark:border-slate-600 rounded bg-white dark:bg-slate-700 text-slate-900 dark:text-white uppercase"
+                                />
+                            )}
+                        </div>
+
                         <div>
                             <label className="block text-sm font-medium mb-1 text-slate-700 dark:text-slate-300">प्रकार (Adjustment Type)</label>
-                            <select value={type} onChange={e => setType(e.target.value as any)} className="w-full p-2 border dark:border-slate-600 rounded bg-white dark:bg-slate-700 text-slate-900 dark:text-white">
+                            <select
+                                value={type}
+                                onChange={e => setType(e.target.value as InventoryAdjustment['type'])}
+                                className="w-full p-2 border dark:border-slate-600 rounded bg-white dark:bg-slate-700 text-slate-900 dark:text-white"
+                            >
                                 <option value="NewStock">New Stock Received (नवीन माल आला)</option>
                                 <option value="OpeningStock">Opening Stock (सुरुवातीचा साठा)</option>
                                 <option value="Damage">Damage / Loss (नुकसान/कमी झाला)</option>
-                                <option value="Correction">Correction (दुरुस्ती)</option>
+                                <option value="Correction">Correction (दुरुस्ती +/-)</option>
                             </select>
                         </div>
                     </div>
 
+                    {type === 'Correction' && (
+                        <div className="p-3 rounded-lg bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 flex flex-wrap items-center justify-between gap-3">
+                            <span className="text-xs font-bold text-amber-800 dark:text-amber-300">
+                                दुरुस्ती प्रकार निवडा (स्टॉक वाढवायचा की वजा करायचा?):
+                            </span>
+                            <div className="flex gap-2">
+                                <button
+                                    type="button"
+                                    onClick={() => setCorrectionDirection('add')}
+                                    className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition ${
+                                        correctionDirection === 'add'
+                                            ? 'bg-emerald-600 text-white border-emerald-600 shadow'
+                                            : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-300 dark:border-slate-600'
+                                    }`}
+                                >
+                                    + स्टॉक वाढवा (Add)
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => setCorrectionDirection('deduct')}
+                                    className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition ${
+                                        correctionDirection === 'deduct'
+                                            ? 'bg-red-600 text-white border-red-600 shadow'
+                                            : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-300 dark:border-slate-600'
+                                    }`}
+                                >
+                                    - स्टॉक वजा करा (Deduct)
+                                </button>
+                            </div>
+                        </div>
+                    )}
+
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                         <div>
                             <label className="block text-sm font-medium mb-1 text-slate-700 dark:text-slate-300">वस्तू (Item)</label>
-                            <select value={item} onChange={e => setItem(e.target.value as any)} className="w-full p-2 border dark:border-slate-600 rounded bg-white dark:bg-slate-700 text-slate-900 dark:text-white">
+                            <select
+                                value={item}
+                                onChange={e => setItem(e.target.value as InventoryAdjustment['item'])}
+                                className="w-full p-2 border dark:border-slate-600 rounded bg-white dark:bg-slate-700 text-slate-900 dark:text-white"
+                            >
                                 <optgroup label="Bags (पोते)">
                                     <option value="NewBags">New Bags (नवीन पोते)</option>
                                     <option value="OldBags">Old Bags (जुने पोते)</option>
                                     <option value="UsedOnceBags">Used Once (एकदा वापरलेले)</option>
                                 </optgroup>
                                 <optgroup label="Paddy (धान साठा)">
-                                    <option value="PaddyGodown">Paddy in Godown</option>
-                                    <option value="PaddyShed">Paddy in Shed</option>
-                                    <option value="PaddyOpen">Paddy in Open</option>
+                                    <option value="PaddyGodown">Paddy in Godown (गोडाऊन)</option>
+                                    <option value="PaddyShed">Paddy in Shed (शेड)</option>
+                                    <option value="PaddyOpen">Paddy in Open (उघड्यावर)</option>
                                 </optgroup>
                             </select>
                         </div>
                         <div className="grid grid-cols-2 gap-2">
                             <div>
                                 <label className="block text-sm font-medium mb-1 text-slate-700 dark:text-slate-300">संख्या (Qty/Bags)</label>
-                                <input type="number" required value={quantity || ''} onChange={e => setQuantity(Number(e.target.value))} className="w-full p-2 border dark:border-slate-600 rounded bg-white dark:bg-slate-700 font-bold" />
+                                <input
+                                    type="number"
+                                    min="1"
+                                    required
+                                    value={quantity || ''}
+                                    onChange={e => setQuantity(Number(e.target.value))}
+                                    className="w-full p-2 border dark:border-slate-600 rounded bg-white dark:bg-slate-700 text-slate-900 dark:text-white font-bold"
+                                />
                             </div>
                             <div>
-                                <label className="block text-sm font-medium mb-1 text-slate-700 dark:text-slate-300">वजन (Weight Qtl - Optional)</label>
-                                <input type="number" step="0.01" value={weight || ''} onChange={e => setWeight(Number(e.target.value))} className="w-full p-2 border dark:border-slate-600 rounded bg-white dark:bg-slate-700" />
+                                <div className="flex items-center justify-between mb-1">
+                                    <label className="block text-sm font-medium text-slate-700 dark:text-slate-300">
+                                        वजन (Weight Qtl)
+                                    </label>
+                                    {isPaddyItem && suggestedWeight > 0 && (
+                                        <button
+                                            type="button"
+                                            onClick={() => setWeight(suggestedWeight)}
+                                            className="text-[10px] font-bold text-blue-600 dark:text-blue-400 hover:underline"
+                                            title="प्रति पोते सरासरी वजनानुसार भरा"
+                                        >
+                                            Auto: {suggestedWeight} Qtl
+                                        </button>
+                                    )}
+                                </div>
+                                <input
+                                    type="number"
+                                    min="0"
+                                    step="0.01"
+                                    required={isPaddyItem}
+                                    placeholder={isPaddyItem ? `${suggestedWeight || 'Qtl'}` : 'Optional'}
+                                    value={weight || ''}
+                                    onChange={e => setWeight(Number(e.target.value))}
+                                    className="w-full p-2 border dark:border-slate-600 rounded bg-white dark:bg-slate-700 text-slate-900 dark:text-white"
+                                />
                             </div>
                         </div>
                     </div>
 
                     <div>
                         <label className="block text-sm font-medium mb-1 text-slate-700 dark:text-slate-300">कारण / टिप्पणी (Reason / Note)</label>
-                        <textarea value={reason} onChange={e => setReason(e.target.value)} placeholder="Enter details..." className="w-full p-2 border dark:border-slate-600 rounded bg-white dark:bg-slate-700 text-slate-900 dark:text-white h-20" />
+                        <textarea
+                            value={reason}
+                            onChange={e => setReason(e.target.value)}
+                            placeholder="उदा. फेडरेशनकडून नवीन बारदाना प्राप्त, गोडाऊन प्रत्यक्ष मोजमाप दुरुस्ती..."
+                            className="w-full p-2 border dark:border-slate-600 rounded bg-white dark:bg-slate-700 text-slate-900 dark:text-white h-20"
+                        />
                     </div>
 
                     <button type="submit" className="w-full bg-emerald-600 text-white py-3 rounded-lg font-bold hover:bg-emerald-700 transition flex items-center justify-center gap-2 shadow-lg">
-                        <Save size={20} /> {editingId ? "Update Entry" : "Save Stock Entry"}
+                        <Save size={20} /> {editingId ? "Update Entry (नोंद अद्ययावत करा)" : "Save Stock Entry (नोंद जतन करा)"}
                     </button>
                 </form>
             </div>
 
+            {/* History List */}
             <div className="space-y-4">
-                <h3 className="text-xl font-bold text-slate-800 dark:text-white border-b dark:border-slate-700 pb-2 flex items-center gap-2">
-                    <History size={20} /> History
-                </h3>
-                {inventoryAdjustments.length === 0 ? (
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b dark:border-slate-700 pb-2">
+                    <h3 className="text-xl font-bold text-slate-800 dark:text-white flex items-center gap-2">
+                        <History size={20} /> History (नोंद इतिहास)
+                    </h3>
+                    {paddySeasons.length > 0 && (
+                        <select
+                            value={historySeasonFilter}
+                            onChange={e => setHistorySeasonFilter(e.target.value)}
+                            className="px-2.5 py-1 border dark:border-slate-600 rounded-lg bg-white dark:bg-slate-800 text-slate-800 dark:text-white text-xs font-bold"
+                        >
+                            <option value="all">सर्व हंगाम (All Seasons)</option>
+                            {paddySeasons.map(s => (
+                                <option key={s.id} value={s.code}>{s.code} - {s.name}</option>
+                            ))}
+                        </select>
+                    )}
+                </div>
+
+                {filteredHistory.length === 0 ? (
                     <div className="bg-white dark:bg-slate-800 p-8 rounded-xl text-center text-slate-500 border border-dashed dark:border-slate-700">
                         No adjustment records found.
                     </div>
                 ) : (
                     <div className="grid grid-cols-1 gap-2">
-                        {[...inventoryAdjustments].sort((a, b) => b.timestamp - a.timestamp).map(a => (
-                            <div key={a.id} className="bg-white dark:bg-slate-800 p-3 rounded-xl shadow-sm border dark:border-slate-700 flex justify-between items-center group text-sm">
-                                <div className="flex gap-3 items-center">
-                                    <div className={`p-2 rounded-full ${a.type === 'Damage' ? 'bg-red-100 text-red-600' : 'bg-emerald-100 text-emerald-600'}`}>
-                                        <Archive size={18} />
-                                    </div>
-                                    <div>
-                                        <div className="font-bold text-slate-800 dark:text-white">
-                                            {a.item.replace('Paddy', 'Paddy in ')}: {a.type === 'Damage' ? '-' : '+'}{a.quantity}
-                                            <span className="text-xs font-normal text-slate-400 ml-2">({a.type})</span>
+                        {filteredHistory.map(a => {
+                            const delta = getAdjustmentSignedDelta(a);
+                            const isNegative = delta.bags < 0;
+                            const effectiveSeason = a.season || getSeasonCodeForDate(a.date, paddySeasons);
+
+                            return (
+                                <div key={a.id} className="bg-white dark:bg-slate-800 p-3 rounded-xl shadow-sm border dark:border-slate-700 flex justify-between items-center group text-sm">
+                                    <div className="flex gap-3 items-center">
+                                        <div className={`p-2 rounded-full ${isNegative ? 'bg-red-100 text-red-600 dark:bg-red-900/30 dark:text-red-400' : 'bg-emerald-100 text-emerald-600 dark:bg-emerald-900/30 dark:text-emerald-400'}`}>
+                                            <Archive size={18} />
                                         </div>
-                                        <div className="text-[10px] text-slate-500">
-                                            {format(new Date(a.date), 'dd/MM/yyyy')} — {a.reason || 'No reason'}
+                                        <div>
+                                            <div className="font-bold text-slate-800 dark:text-white flex flex-wrap items-center gap-1.5">
+                                                <span>{ITEM_LABELS[a.item] || a.item}:</span>
+                                                <span className={isNegative ? 'text-red-600 dark:text-red-400' : 'text-emerald-600 dark:text-emerald-400'}>
+                                                    {isNegative ? '' : '+'}{delta.bags}
+                                                </span>
+                                                {Boolean(a.weight) && (
+                                                    <span className="text-xs font-bold text-blue-600 dark:text-blue-400">
+                                                        ({isNegative ? '' : '+'}{delta.weight.toFixed(2)} Qtl)
+                                                    </span>
+                                                )}
+                                                <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                                                    ({TYPE_LABELS[a.type] || a.type})
+                                                </span>
+                                                {effectiveSeason && (
+                                                    <span className="px-1.5 py-0.5 bg-emerald-100 dark:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300 rounded text-[10px] font-bold">
+                                                        {effectiveSeason}
+                                                    </span>
+                                                )}
+                                            </div>
+                                            <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                                                {format(new Date(a.date), 'dd/MM/yyyy')} — {a.reason || 'तपशील नाही'}
+                                            </div>
                                         </div>
                                     </div>
+                                    {isAdminUser && (
+                                        <div className="flex gap-1 opacity-100 md:opacity-0 md:group-hover:opacity-100 transition-opacity">
+                                            <button onClick={() => handleEdit(a)} className="p-1.5 text-slate-400 hover:text-amber-500 transition" title="बदल करा"><Edit size={16} /></button>
+                                            <button onClick={() => initiateDelete(a.id)} className="p-1.5 text-slate-400 hover:text-red-500 transition" title="हटवा"><Trash2 size={16} /></button>
+                                        </div>
+                                    )}
                                 </div>
-                                {isAdminUser && (
-                                    <div className="flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
-                                        <button onClick={() => handleEdit(a)} className="p-1.5 text-slate-400 hover:text-amber-500 transition"><Edit size={16} /></button>
-                                        <button onClick={() => initiateDelete(a.id)} className="p-1.5 text-slate-400 hover:text-red-500 transition"><Trash2 size={16} /></button>
-                                    </div>
-                                )}
-                            </div>
-                        ))}
+                            );
+                        })}
                     </div>
                 )}
             </div>
@@ -196,7 +492,7 @@ const InventoryEntry = () => {
             {/* Delete Confirmation Modal */}
             {showDeleteModal && (
                 <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-[110] backdrop-blur-sm p-4">
-                    <div className="bg-white dark:bg-slate-800 rounded-xl p-3 w-full max-w-sm shadow-2xl border border-red-100 dark:border-red-900 animate-fade-in-up">
+                    <div className="bg-white dark:bg-slate-800 rounded-xl p-4 w-full max-w-sm shadow-2xl border border-red-100 dark:border-red-900 animate-fade-in-up">
                         <div className="text-center mb-2">
                             <div className="w-16 h-16 bg-red-100 dark:bg-red-900/30 rounded-full flex items-center justify-center mx-auto mb-4 text-red-600">
                                 <ShieldCheck size={32} />
@@ -241,4 +537,3 @@ const InventoryEntry = () => {
 };
 
 export default InventoryEntry;
-

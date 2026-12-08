@@ -11,6 +11,7 @@ import {
     RotateCcw, Search, Image as ImageIcon, MessageSquare, Users, Package, Receipt
 } from 'lucide-react';
 import { PaddyPurchaseRecord, PaddySeason } from '../types';
+import { computePaddyStockSummary } from '../utils/paddyStockUtils';
 import { Share } from '@capacitor/share';
 import html2canvas from 'html2canvas';
 import * as XLSX from 'xlsx';
@@ -96,7 +97,7 @@ const computePaddyStats = (
 
 const PaddyPurchase = () => {
     const {
-        paddyPurchases, dispatches, addPaddyPurchase, updatePaddyPurchase,
+        paddyPurchases, dispatches, inventoryAdjustments, addPaddyPurchase, updatePaddyPurchase,
         deletePaddyPurchase, paddySeasons, addPaddySeason, setActiveSeason,
         getActiveSeason, getPurchasesBySeason, getSuggestedSeason,
         paddyTokens, members,
@@ -540,61 +541,47 @@ const PaddyPurchase = () => {
         showToast(`MSP दर सेव्ह झाले (सामान्य ₹${nextCommon} / ग्रेड-A ₹${nextGradeA})`, 'success', 'MSP अपडेट');
     };
 
-    // Calculate stocks excluding current editing record
+    // Calculate stocks excluding current editing record (includes Inventory Adjustments)
     const currentStocks = useMemo(() => {
         const seasonPurchases = currentSeasonCode
             ? paddyPurchases.filter(p => p.season === currentSeasonCode)
             : paddyPurchases;
-        const seasonDispatches = currentSeasonCode
-            ? dispatches.filter(d => d.season === currentSeasonCode)
-            : dispatches;
 
         const purchasesSum = seasonPurchases
             .filter(p => p.id !== editingId)
             .reduce((acc, p) => ({
-                godown: acc.godown + (p.godownBags || 0),
-                godownWeight: acc.godownWeight + (p.godownWeight || 0),
-                shed: acc.shed + (p.shedBags || 0),
-                shedWeight: acc.shedWeight + (p.shedWeight || 0),
                 newBags: acc.newBags + (p.newBags || 0),
                 newWeight: acc.newWeight + (p.newWeight || 0),
                 oldBags: acc.oldBags + (p.oldBags || 0),
                 oldWeight: acc.oldWeight + (p.oldWeight || 0),
                 usedOnceBags: acc.usedOnceBags + (p.usedOnceBags || 0),
                 usedOnceWeight: acc.usedOnceWeight + (p.usedOnceWeight || 0),
-                open: acc.open + (p.openBags || 0),
-                openWeight: acc.openWeight + (p.openWeight || 0),
                 tribalMembers: acc.tribalMembers + (p.tribalMembers || 0),
                 nonTribalMembers: acc.nonTribalMembers + (p.nonTribalMembers || 0),
                 grossBags: acc.grossBags + (p.godownBags || 0) + (p.shedBags || 0) + (p.openBags || 0),
                 grossWeight: acc.grossWeight + (p.godownWeight || 0) + (p.shedWeight || 0) + (p.openWeight || 0),
             }), {
-                godown: 0, godownWeight: 0, shed: 0, shedWeight: 0,
                 newBags: 0, newWeight: 0, oldBags: 0, oldWeight: 0,
-                usedOnceBags: 0, usedOnceWeight: 0, open: 0, openWeight: 0,
+                usedOnceBags: 0, usedOnceWeight: 0,
                 tribalMembers: 0, nonTribalMembers: 0, grossBags: 0, grossWeight: 0
             });
 
-        const dispatchesSum = seasonDispatches.reduce((acc, d) => {
-            const bags = d.bags || 0;
-            const weight = d.weight || 0;
-            if (d.storageSource === 'Godown') {
-                acc.godown += bags; acc.godownWeight += weight;
-            } else if (d.storageSource === 'Shed') {
-                acc.shed += bags; acc.shedWeight += weight;
-            } else if (d.storageSource === 'Open') {
-                acc.open += bags; acc.openWeight += weight;
-            }
-            return acc;
-        }, { godown: 0, godownWeight: 0, shed: 0, shedWeight: 0, open: 0, openWeight: 0 });
+        const summary = computePaddyStockSummary({
+            paddyPurchases,
+            dispatches,
+            inventoryAdjustments,
+            paddySeasons,
+            seasonCode: currentSeasonCode || 'all',
+            excludePurchaseId: editingId,
+        });
 
         return {
-            godown: Math.max(0, purchasesSum.godown - dispatchesSum.godown),
-            godownWeight: Math.max(0, purchasesSum.godownWeight - dispatchesSum.godownWeight),
-            shed: Math.max(0, purchasesSum.shed - dispatchesSum.shed),
-            shedWeight: Math.max(0, purchasesSum.shedWeight - dispatchesSum.shedWeight),
-            open: Math.max(0, purchasesSum.open - dispatchesSum.open),
-            openWeight: Math.max(0, purchasesSum.openWeight - dispatchesSum.openWeight),
+            godown: Math.max(0, summary.godown.bags),
+            godownWeight: Math.max(0, summary.godown.weight),
+            shed: Math.max(0, summary.shed.bags),
+            shedWeight: Math.max(0, summary.shed.weight),
+            open: Math.max(0, summary.open.bags),
+            openWeight: Math.max(0, summary.open.weight),
             newBags: purchasesSum.newBags,
             newWeight: purchasesSum.newWeight,
             oldBags: purchasesSum.oldBags,
@@ -606,7 +593,7 @@ const PaddyPurchase = () => {
             grossBags: purchasesSum.grossBags,
             grossWeight: purchasesSum.grossWeight,
         };
-    }, [paddyPurchases, dispatches, currentSeasonCode, editingId]);
+    }, [paddyPurchases, dispatches, inventoryAdjustments, paddySeasons, currentSeasonCode, editingId]);
 
     const remainingGodown = Math.max(0, godownCapacity - currentStocks.godown);
     const remainingShed = Math.max(0, shedCapacity - currentStocks.shed);

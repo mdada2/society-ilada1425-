@@ -241,7 +241,9 @@ export interface DispatchRecord {
 export interface InventoryAdjustment {
   id: string;
   date: string;
+  season?: string;
   type: 'NewStock' | 'OpeningStock' | 'Damage' | 'Correction';
+  correctionDirection?: 'add' | 'deduct';
   item: 'NewBags' | 'OldBags' | 'UsedOnceBags' | 'PaddyGodown' | 'PaddyShed' | 'PaddyOpen';
   quantity: number;
   weight?: number; // For paddy

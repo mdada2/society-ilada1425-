@@ -29,6 +29,7 @@ import { App as CapacitorApp } from '@capacitor/app';
 import { Capacitor } from '@capacitor/core';
 import { Share } from '@capacitor/share';
 import { calculateLoanInterest } from '../utils/loanCalculator';
+import { computePaddyStockSummary } from '../utils/paddyStockUtils';
 import {
   saveWorkbookBlob,
   buildGenericStyledSheet,
@@ -808,16 +809,27 @@ const Reports = () => {
   };
 
   const renderInventory = () => {
+    const overallStock = computePaddyStockSummary({
+      paddyPurchases,
+      dispatches,
+      inventoryAdjustments,
+      paddySeasons,
+      seasonCode: 'all',
+    });
+
     if (activeSubTab === 'Paddy Stock') {
-      const totalPurchaseBags = paddyPurchases.reduce((acc, curr) => acc + (Number(curr.godownBags) || 0) + (Number(curr.shedBags) || 0) + (Number(curr.openBags) || 0), 0);
-      const totalPurchaseWeight = paddyPurchases.reduce((acc, curr) => acc + (Number(curr.godownWeight) || 0) + (Number(curr.shedWeight) || 0) + (Number(curr.openWeight) || 0), 0);
+      const totalPurchaseBags = overallStock.purchaseTotal.bags;
+      const totalPurchaseWeight = overallStock.purchaseTotal.weight;
+      const totalDispatchBags = overallStock.dispatchTotal.bags;
+      const totalDispatchWeight = overallStock.dispatchTotal.weight;
+      const totalAdjBags = overallStock.adjustmentTotal.bags;
+      const totalAdjWeight = overallStock.adjustmentTotal.weight;
+      const currentBags = overallStock.closingTotal.bags;
+      const currentWeight = overallStock.closingTotal.weight;
 
-      const totalDispatchBags = dispatches.reduce((acc, curr) => acc + (Number(curr.bags) || 0), 0);
-      const totalDispatchWeight = dispatches.reduce((acc, curr) => acc + (Number(curr.weight) || 0), 0);
-
-      const godownBags = paddyPurchases.reduce((acc, curr) => acc + (Number(curr.godownBags) || 0), 0) - dispatches.filter(d => d.storageSource === 'Godown').reduce((acc, curr) => acc + (Number(curr.bags) || 0), 0);
-      const shedBags = paddyPurchases.reduce((acc, curr) => acc + (Number(curr.shedBags) || 0), 0) - dispatches.filter(d => d.storageSource === 'Shed').reduce((acc, curr) => acc + (Number(curr.bags) || 0), 0);
-      const openBags = paddyPurchases.reduce((acc, curr) => acc + (Number(curr.openBags) || 0), 0) - dispatches.filter(d => d.storageSource === 'Open').reduce((acc, curr) => acc + (Number(curr.bags) || 0), 0);
+      const godownBags = overallStock.godown.bags;
+      const shedBags = overallStock.shed.bags;
+      const openBags = overallStock.open.bags;
 
       return (
         <div className="space-y-6">
@@ -834,8 +846,13 @@ const Reports = () => {
             </div>
             <div className="bg-amber-50 dark:bg-amber-900/20 p-6 rounded-2xl border border-amber-100 dark:border-amber-800">
               <span className="text-sm font-bold text-amber-600 uppercase">Current Stock</span>
-              <p className="text-3xl font-black text-amber-800 dark:text-amber-400 mt-1">{(totalPurchaseBags - totalDispatchBags).toLocaleString()} <span className="text-sm">Bags</span></p>
-              <p className="text-xs text-amber-500 font-bold">{(totalPurchaseWeight - totalDispatchWeight).toFixed(2)} Qtl</p>
+              <p className="text-3xl font-black text-amber-800 dark:text-amber-400 mt-1">{currentBags.toLocaleString()} <span className="text-sm">Bags</span></p>
+              <p className="text-xs text-amber-500 font-bold">{currentWeight.toFixed(2)} Qtl</p>
+              {(totalAdjBags !== 0 || totalAdjWeight !== 0) && (
+                <p className="text-[11px] text-slate-600 dark:text-slate-300 font-semibold mt-1">
+                  साठा समायोजन: {totalAdjBags >= 0 ? '+' : ''}{totalAdjBags.toLocaleString()} Bags ({totalAdjWeight >= 0 ? '+' : ''}{totalAdjWeight.toFixed(2)} Qtl)
+                </p>
+              )}
             </div>
           </div>
 
@@ -845,17 +862,17 @@ const Reports = () => {
               <div className="text-center p-4 border dark:border-slate-700 rounded-xl">
                 <div className="text-slate-500 text-xs font-bold uppercase mb-2">Godown Stock</div>
                 <div className="text-2xl font-black text-slate-800 dark:text-white">{godownBags.toLocaleString()}</div>
-                <div className="text-[10px] text-slate-400">Bags</div>
+                <div className="text-[10px] text-slate-400">Bags ({overallStock.godown.weight.toFixed(2)} Qtl)</div>
               </div>
               <div className="text-center p-4 border dark:border-slate-700 rounded-xl">
                 <div className="text-slate-500 text-xs font-bold uppercase mb-2">Shed Stock</div>
                 <div className="text-2xl font-black text-slate-800 dark:text-white">{shedBags.toLocaleString()}</div>
-                <div className="text-[10px] text-slate-400">Bags</div>
+                <div className="text-[10px] text-slate-400">Bags ({overallStock.shed.weight.toFixed(2)} Qtl)</div>
               </div>
               <div className="text-center p-4 border dark:border-slate-700 rounded-xl">
                 <div className="text-slate-500 text-xs font-bold uppercase mb-2">Open Stock</div>
                 <div className="text-2xl font-black text-slate-800 dark:text-white">{openBags.toLocaleString()}</div>
-                <div className="text-[10px] text-slate-400">Bags</div>
+                <div className="text-[10px] text-slate-400">Bags ({overallStock.open.weight.toFixed(2)} Qtl)</div>
               </div>
             </div>
           </div>
@@ -864,90 +881,93 @@ const Reports = () => {
     }
 
     if (activeSubTab === 'Gunny Bags') {
-      const purchasedNew = paddyPurchases.reduce((acc, curr) => acc + (Number(curr.newBags) || 0), 0);
-      const purchasedOld = paddyPurchases.reduce((acc, curr) => acc + (Number(curr.oldBags) || 0), 0);
-      const purchasedUsed = paddyPurchases.reduce((acc, curr) => acc + (Number(curr.usedOnceBags) || 0), 0);
-
-      const dispatchedNew = dispatches.reduce((acc, curr) => acc + (Number(curr.newBagsUsed) || 0), 0);
-      const dispatchedOld = dispatches.reduce((acc, curr) => acc + (Number(curr.oldBagsUsed) || 0), 0);
-      const dispatchedUsed = dispatches.reduce((acc, curr) => acc + (Number(curr.usedOnceBagsUsed) || 0), 0);
-
-      const getAdjustment = (item: any) => {
-        return inventoryAdjustments.filter(a => a.item === item).reduce((acc, curr) => {
-          if (curr.type === 'Damage') return acc - curr.quantity;
-          return acc + curr.quantity;
-        }, 0);
-      };
-
-      const stockNew = getAdjustment('NewBags') - purchasedNew;
-      const stockOld = getAdjustment('OldBags') - purchasedOld;
-      const stockUsed = getAdjustment('UsedOnceBags') - purchasedUsed;
+      const { newBags, oldBags, usedOnceBags } = overallStock.gunnyBags;
+      const bagRows = [
+        { label: 'New Bags (नवीन पोती)', data: newBags },
+        { label: 'Old Bags (जुनी पोती)', data: oldBags },
+        { label: 'Used Once (एकदा वापरलेली)', data: usedOnceBags },
+      ];
+      const totalReceived = bagRows.reduce((s, r) => s + r.data.receivedNet, 0);
+      const totalUsed = bagRows.reduce((s, r) => s + r.data.usedInPurchase, 0);
+      const totalRemaining = bagRows.reduce((s, r) => s + r.data.remainingEmpty, 0);
+      const totalDispatched = bagRows.reduce((s, r) => s + r.data.dispatchedWithPaddy, 0);
 
       return (
         <div className="bg-white dark:bg-slate-800 rounded-2xl shadow-lg border border-slate-100 dark:border-slate-700 overflow-hidden">
           <div className="p-4 bg-emerald-600 text-white font-bold">Gunny Bags Inventory (रिकाम्या पोत्यांचा साठा)</div>
-          <table className="w-full text-sm">
-            <thead className="bg-slate-50 dark:bg-slate-900/50 text-slate-500 uppercase text-[10px] font-bold">
-              <tr>
-                <th className="p-4 text-left">Bag Type</th>
-                <th className="p-4 text-center">Purchased (Used)</th>
-                <th className="p-4 text-center">Dispatched (Left with Mal)</th>
-                <th className="p-4 text-center">Current Handled</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y dark:divide-slate-700">
-              <tr>
-                <td className="p-4 font-bold">New Bags (नवीन)</td>
-                <td className="p-4 text-center">{getAdjustment('NewBags')}</td>
-                <td className="p-4 text-center text-red-500">{purchasedNew}</td>
-                <td className={`p-4 text-center font-black ${stockNew < 0 ? 'text-red-600' : 'text-emerald-600'}`}>{stockNew}</td>
-              </tr>
-              <tr>
-                <td className="p-4 font-bold">Old Bags (जुने)</td>
-                <td className="p-4 text-center">{getAdjustment('OldBags')}</td>
-                <td className="p-4 text-center text-red-500">{purchasedOld}</td>
-                <td className={`p-4 text-center font-black ${stockOld < 0 ? 'text-red-600' : 'text-emerald-600'}`}>{stockOld}</td>
-              </tr>
-              <tr>
-                <td className="p-4 font-bold">Used Once (एकदा वापरलेले)</td>
-                <td className="p-4 text-center">{getAdjustment('UsedOnceBags')}</td>
-                <td className="p-4 text-center text-red-500">{purchasedUsed}</td>
-                <td className={`p-4 text-center font-black ${stockUsed < 0 ? 'text-red-600' : 'text-emerald-600'}`}>{stockUsed}</td>
-              </tr>
-            </tbody>
-          </table>
-          <div className="p-8 text-center text-slate-400 italic text-xs">
-            Note: Use 'Inventory Entry' to add initial stock/bundles of bags.
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead className="bg-slate-50 dark:bg-slate-900/50 text-slate-600 dark:text-slate-300 uppercase text-[11px] font-bold">
+                <tr>
+                  <th className="p-4 text-left">पोत्यांचा प्रकार (Bag Type)</th>
+                  <th className="p-4 text-center">प्रारंभिक / जमा आवक (Inward Net)</th>
+                  <th className="p-4 text-center">खरेदीत वापरलेली (Used in Purchase)</th>
+                  <th className="p-4 text-center">शिल्लक रिकामी पोती (Closing Empty)</th>
+                  <th className="p-4 text-center">मिलकडे भरती पाठवलेली (Dispatched)</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y dark:divide-slate-700">
+                {bagRows.map(row => (
+                  <tr key={row.label}>
+                    <td className="p-4 font-bold">{row.label}</td>
+                    <td className="p-4 text-center font-semibold">
+                      {row.data.receivedNet.toLocaleString()}
+                      {row.data.damageAndDeduct > 0 && (
+                        <span className="block text-[10px] text-red-500">(-{row.data.damageAndDeduct} घट/दुरुस्ती)</span>
+                      )}
+                    </td>
+                    <td className="p-4 text-center text-red-500 font-semibold">{row.data.usedInPurchase.toLocaleString()}</td>
+                    <td className={`p-4 text-center font-black ${row.data.remainingEmpty < 0 ? 'text-red-600' : 'text-emerald-600'}`}>
+                      {row.data.remainingEmpty.toLocaleString()}
+                    </td>
+                    <td className="p-4 text-center text-blue-600 dark:text-blue-400 font-semibold">
+                      {row.data.dispatchedWithPaddy.toLocaleString()}
+                    </td>
+                  </tr>
+                ))}
+                <tr className="bg-slate-50 dark:bg-slate-900/40 font-black">
+                  <td className="p-4">एकूण (Total)</td>
+                  <td className="p-4 text-center">{totalReceived.toLocaleString()}</td>
+                  <td className="p-4 text-center text-red-500">{totalUsed.toLocaleString()}</td>
+                  <td className={`p-4 text-center ${totalRemaining < 0 ? 'text-red-600' : 'text-emerald-600'}`}>{totalRemaining.toLocaleString()}</td>
+                  <td className="p-4 text-center text-blue-600 dark:text-blue-400">{totalDispatched.toLocaleString()}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <div className="p-4 text-center text-slate-400 italic text-xs border-t dark:border-slate-700">
+            टीप: रिकामी पोती शिल्लक = (जमा आवक - खरेदीत वापरलेली पोती). भरती माल मिलकडे पाठवताना पुन्हा रिकाम्या पोत्यांमधून वजा होत नाही.
           </div>
         </div>
       );
     }
 
     if (activeSubTab === 'Paddy Season Report') {
-      const getSeasonOfDate = (dateStr: string) => {
-        const season = paddySeasons.find(s => dateStr >= s.startDate && dateStr <= s.endDate);
-        return season ? season.code : '';
-      };
-
       const filteredSeasons = paddyReportSeasonFilter === 'All'
         ? paddySeasons
         : paddySeasons.filter(s => s.code === paddyReportSeasonFilter);
 
-      // Group purchases, dispatches, adjustments by season
+      // Group purchases, dispatches, adjustments by season via shared calculator
       const seasonsData = filteredSeasons.map(season => {
-        // Purchases
         const seasonPurchases = paddyPurchases.filter(p => p.season === season.code);
         const purchaseBags = seasonPurchases.reduce((acc, curr) => acc + (Number(curr.newBags) || 0) + (Number(curr.oldBags) || 0) + (Number(curr.usedOnceBags) || 0), 0);
         const purchaseWeight = seasonPurchases.reduce((acc, curr) => acc + (Number(curr.newWeight) || 0) + (Number(curr.oldWeight) || 0) + (Number(curr.usedOnceWeight) || 0), 0);
 
-        // Dispatches
         const seasonDispatches = dispatches.filter(d => d.season === season.code);
         const dispatchBags = seasonDispatches.reduce((acc, curr) => acc + (Number(curr.bags) || 0), 0);
         const dispatchWeight = seasonDispatches.reduce((acc, curr) => acc + (Number(curr.weight) || 0), 0);
 
-        // Stock Book Balance
-        const bookBags = Math.max(0, purchaseBags - dispatchBags);
-        const bookWeight = Math.max(0, purchaseWeight - dispatchWeight);
+        const seasonStock = computePaddyStockSummary({
+          paddyPurchases,
+          dispatches,
+          inventoryAdjustments,
+          paddySeasons,
+          seasonCode: season.code,
+        });
+
+        // Stock Book Balance (includes Paddy Opening/NewStock/Correction/Damage for that season)
+        const bookBags = Math.max(0, purchaseBags + seasonStock.adjustmentTotal.bags - dispatchBags);
+        const bookWeight = Math.max(0, purchaseWeight + seasonStock.adjustmentTotal.weight - dispatchWeight);
 
         // Actual Stock (saved in season)
         const actualBags = season.actualBags !== undefined ? season.actualBags : bookBags;
@@ -957,14 +977,14 @@ const Reports = () => {
         const lossWeight = Math.max(0, bookWeight - actualWeight);
         const lossPercent = purchaseWeight > 0 ? (lossWeight / purchaseWeight) * 100 : 0;
 
-        // Inward Bags (Empty bags received)
-        const inwardNew = inventoryAdjustments.filter(a => a.item === 'NewBags' && a.type === 'NewStock' && getSeasonOfDate(a.date) === season.code).reduce((sum, a) => sum + a.quantity, 0);
-        const inwardOld = inventoryAdjustments.filter(a => (a.item === 'OldBags' || a.item === 'UsedOnceBags') && a.type === 'NewStock' && getSeasonOfDate(a.date) === season.code).reduce((sum, a) => sum + a.quantity, 0);
+        // Inward Bags (Empty bags received net: OpeningStock + NewStock + Correction - Damage)
+        const inwardNew = seasonStock.gunnyBags.newBags.receivedNet;
+        const inwardOld = seasonStock.gunnyBags.oldBags.receivedNet + seasonStock.gunnyBags.usedOnceBags.receivedNet;
         const inwardTotal = inwardNew + inwardOld;
 
         // Outward Bags (Empty bags used for dispatch)
-        const outwardNew = seasonDispatches.reduce((acc, curr) => acc + (Number(curr.newBagsUsed) || 0), 0);
-        const outwardOld = seasonDispatches.reduce((acc, curr) => acc + (Number(curr.oldBagsUsed) || 0) + (Number(curr.usedOnceBagsUsed) || 0), 0);
+        const outwardNew = seasonStock.gunnyBags.newBags.dispatchedWithPaddy;
+        const outwardOld = seasonStock.gunnyBags.oldBags.dispatchedWithPaddy + seasonStock.gunnyBags.usedOnceBags.dispatchedWithPaddy;
         const outwardTotal = outwardNew + outwardOld;
 
         return {
@@ -5660,13 +5680,13 @@ const Reports = () => {
     }
 
     if (selectedCategory === ('inventory' as CategoryId)) {
-      const totalPurchaseBags = paddyPurchases.reduce((acc, curr) => acc + (Number(curr.godownBags) || 0) + (Number(curr.shedBags) || 0) + (Number(curr.openBags) || 0), 0);
-      const totalPurchaseWeight = paddyPurchases.reduce((acc, curr) => acc + (Number(curr.godownWeight) || 0) + (Number(curr.shedWeight) || 0) + (Number(curr.openWeight) || 0), 0);
-      const totalDispatchBags = dispatches.reduce((acc, curr) => acc + (Number(curr.bags) || 0), 0);
-      const totalDispatchWeight = dispatches.reduce((acc, curr) => acc + (Number(curr.weight) || 0), 0);
-      const godownBags = paddyPurchases.reduce((acc, curr) => acc + (Number(curr.godownBags) || 0), 0) - dispatches.filter(d => d.storageSource === 'Godown').reduce((acc, curr) => acc + (Number(curr.bags) || 0), 0);
-      const shedBags = paddyPurchases.reduce((acc, curr) => acc + (Number(curr.shedBags) || 0), 0) - dispatches.filter(d => d.storageSource === 'Shed').reduce((acc, curr) => acc + (Number(curr.bags) || 0), 0);
-      const openBags = paddyPurchases.reduce((acc, curr) => acc + (Number(curr.openBags) || 0), 0) - dispatches.filter(d => d.storageSource === 'Open').reduce((acc, curr) => acc + (Number(curr.bags) || 0), 0);
+      const overallExportStock = computePaddyStockSummary({
+        paddyPurchases,
+        dispatches,
+        inventoryAdjustments,
+        paddySeasons,
+        seasonCode: 'all',
+      });
 
       XLSXStyle.utils.book_append_sheet(
         wb,
@@ -5675,40 +5695,39 @@ const Reports = () => {
           subtitle: `तारीख: ${fmtDateDMY(todayStr)}`,
           headers: ['तपशील / साठा विभाग', 'पोती (Bags)', 'वजन (Qtl)'],
           rows: [
-            ['Total Purchased (एकूण खरेदी)', totalPurchaseBags, Number(totalPurchaseWeight.toFixed(2))],
-            ['Total Dispatched (एकूण वाहतूक)', totalDispatchBags, Number(totalDispatchWeight.toFixed(2))],
-            ['Current Stock (सध्याचा एकूण साठा)', totalPurchaseBags - totalDispatchBags, Number((totalPurchaseWeight - totalDispatchWeight).toFixed(2))],
-            ['Godown Stock (गोदाम)', godownBags, '-'],
-            ['Shed Stock (शेड)', shedBags, '-'],
-            ['Open Stock (उघड्यावर)', openBags, '-']
+            ['Total Purchased (एकूण खरेदी)', overallExportStock.purchaseTotal.bags, Number(overallExportStock.purchaseTotal.weight.toFixed(2))],
+            ['Stock Adjustments (प्रारंभिक / दुरुस्ती / घट)', overallExportStock.adjustmentTotal.bags, Number(overallExportStock.adjustmentTotal.weight.toFixed(2))],
+            ['Total Dispatched (एकूण वाहतूक)', overallExportStock.dispatchTotal.bags, Number(overallExportStock.dispatchTotal.weight.toFixed(2))],
+            ['Current Stock (सध्याचा एकूण साठा)', overallExportStock.closingTotal.bags, Number(overallExportStock.closingTotal.weight.toFixed(2))],
+            ['Godown Stock (गोदाम)', overallExportStock.godown.bags, Number(overallExportStock.godown.weight.toFixed(2))],
+            ['Shed Stock (शेड)', overallExportStock.shed.bags, Number(overallExportStock.shed.weight.toFixed(2))],
+            ['Open Stock (उघड्यावर)', overallExportStock.open.bags, Number(overallExportStock.open.weight.toFixed(2))]
           ],
           alignments: ['left', 'right', 'right'],
-          colWidths: [34, 16, 16]
+          colWidths: [38, 16, 16]
         }),
         'Paddy_Stock'
       );
 
-      const getAdjustment = (item: any) =>
-        inventoryAdjustments.filter(a => a.item === item).reduce((acc, curr) => curr.type === 'Damage' ? acc - curr.quantity : acc + curr.quantity, 0);
-      const pNew = paddyPurchases.reduce((acc, curr) => acc + (Number(curr.newBags) || 0), 0);
-      const pOld = paddyPurchases.reduce((acc, curr) => acc + (Number(curr.oldBags) || 0), 0);
-      const pUsed = paddyPurchases.reduce((acc, curr) => acc + (Number(curr.usedOnceBags) || 0), 0);
-      const aNew = getAdjustment('NewBags');
-      const aOld = getAdjustment('OldBags');
-      const aUsed = getAdjustment('UsedOnceBags');
+      const { newBags, oldBags, usedOnceBags } = overallExportStock.gunnyBags;
+      const totRec = newBags.receivedNet + oldBags.receivedNet + usedOnceBags.receivedNet;
+      const totUsed = newBags.usedInPurchase + oldBags.usedInPurchase + usedOnceBags.usedInPurchase;
+      const totRem = newBags.remainingEmpty + oldBags.remainingEmpty + usedOnceBags.remainingEmpty;
+      const totDisp = newBags.dispatchedWithPaddy + oldBags.dispatchedWithPaddy + usedOnceBags.dispatchedWithPaddy;
+
       XLSXStyle.utils.book_append_sheet(
         wb,
         buildGenericStyledSheet({
           title: 'Gunny Bags Inventory (रिकाम्या पोत्यांचा साठा)',
-          headers: ['पोत्यांचा प्रकार', 'प्रारंभिक / जमा साठा', 'खरेदीत वापरलेले', 'शिल्लक साठा'],
+          headers: ['पोत्यांचा प्रकार', 'प्रारंभिक / जमा आवक', 'खरेदीत वापरलेले', 'शिल्लक रिकामी पोती', 'मिलकडे भरती पाठवलेली'],
           rows: [
-            ['New Bags (नवीन)', aNew, pNew, aNew - pNew],
-            ['Old Bags (जुने)', aOld, pOld, aOld - pOld],
-            ['Used Once (एकदा वापरलेले)', aUsed, pUsed, aUsed - pUsed]
+            ['New Bags (नवीन)', newBags.receivedNet, newBags.usedInPurchase, newBags.remainingEmpty, newBags.dispatchedWithPaddy],
+            ['Old Bags (जुने)', oldBags.receivedNet, oldBags.usedInPurchase, oldBags.remainingEmpty, oldBags.dispatchedWithPaddy],
+            ['Used Once (एकदा वापरलेले)', usedOnceBags.receivedNet, usedOnceBags.usedInPurchase, usedOnceBags.remainingEmpty, usedOnceBags.dispatchedWithPaddy]
           ],
-          totalsRow: ['एकूण', aNew + aOld + aUsed, pNew + pOld + pUsed, (aNew - pNew) + (aOld - pOld) + (aUsed - pUsed)],
-          alignments: ['left', 'right', 'right', 'right'],
-          colWidths: [28, 22, 18, 16]
+          totalsRow: ['एकूण', totRec, totUsed, totRem, totDisp],
+          alignments: ['left', 'right', 'right', 'right', 'right'],
+          colWidths: [28, 20, 18, 20, 22]
         }),
         'Gunny_Bags'
       );
@@ -5720,8 +5739,15 @@ const Reports = () => {
         const sd = dispatches.filter(d => d.season === season.code);
         const dBags = sd.reduce((acc, curr) => acc + (Number(curr.bags) || 0), 0);
         const dWt = sd.reduce((acc, curr) => acc + (Number(curr.weight) || 0), 0);
-        const bBags = Math.max(0, pBags - dBags);
-        const bWt = Math.max(0, pWt - dWt);
+        const sStock = computePaddyStockSummary({
+          paddyPurchases,
+          dispatches,
+          inventoryAdjustments,
+          paddySeasons,
+          seasonCode: season.code,
+        });
+        const bBags = Math.max(0, pBags + sStock.adjustmentTotal.bags - dBags);
+        const bWt = Math.max(0, pWt + sStock.adjustmentTotal.weight - dWt);
         const actBags = season.actualBags !== undefined ? season.actualBags : bBags;
         const actWt = season.actualWeight !== undefined ? season.actualWeight : bWt;
         const lossWt = Math.max(0, bWt - actWt);
