@@ -14,11 +14,19 @@ import VillagePickerInput from '../components/VillagePickerInput';
 import { downloadBlob } from '../utils/downloadUtils';
 import { resolveColumnLabel } from '../utils/columnLabels';
 import { exportMembersToExcel } from '../services/excelExport';
+import {
+  BulkDisbursementDraftRow,
+  HistoryFilterType,
+  calculateMaxCropLoanLimit,
+  computeHistoryStatement,
+  getDisbursementHistoryWithShares,
+  validateBulkImportDisbursements,
+} from '../utils/loanDisbursementUtils';
 import * as XLSX from 'xlsx';
 import XLSXStyle from 'xlsx-js-style';
 
 const Members = () => {
-  const { members, addMember, deleteMember, settings, importMembers, updateMembers, addTransaction, transactions, nclRecords, societyBanks, setSocietyBanks, paddyFarmerProfiles, paddyTokens, currentAccess } = useApp();
+  const { members, addMember, deleteMember, settings, importMembers, updateMembers, addTransaction, transactions, nclRecords, societyBanks, paddyFarmerProfiles, paddyTokens, currentAccess } = useApp();
   const isAdminUser = currentAccess?.isAdmin !== false;
   const paddyFarmerCount = useMemo(() => {
     const keys = new Set<string>();
@@ -129,8 +137,9 @@ const Members = () => {
 
   useScrollRestoration(`members_scroll_${activeTab}`, listScrollRef, `${activeTab}_${currentPage}`);
   const [selectedMemberIds, setSelectedMemberIds] = useState<string[]>([]);
-  const [disbursementData, setDisbursementData] = useState<Record<string, { shareAmount: number, loanAmount: number, date: string, loanType: string }>>({});
+  const [disbursementData, setDisbursementData] = useState<Record<string, { shareAmount: number, loanAmount: number, date: string, loanType: string, landArea?: string, farmerTypeRule?: string }>>({});
   const [disbursedLog, setDisbursedLog] = useState<Set<string>>(new Set());
+  const [disbursedDetailsMap, setDisbursedDetailsMap] = useState<Record<string, { shareAmount: number, loanAmount: number, date: string, loanType: string }>>({});
 
   // -- Bulk Import Disbursement States --
   const [bulkDisburseList, setBulkDisburseList] = useState<any[]>([]);
@@ -163,7 +172,9 @@ const Members = () => {
 
   // -- History Filter States --
   const [historyDate, setHistoryDate] = useState(format(new Date(), 'yyyy-MM-dd'));
-  const [historyFilterType, setHistoryFilterType] = useState<'date' | 'current_fy' | 'previous_fy'>('date');
+  const [historyFilterType, setHistoryFilterType] = useState<HistoryFilterType>('date');
+  const [historyCustomStart, setHistoryCustomStart] = useState(() => settings.financialYearStart || '2026-04-01');
+  const [historyCustomEnd, setHistoryCustomEnd] = useState(() => format(new Date(), 'yyyy-MM-dd'));
   const [historySearch, setHistorySearch] = useState('');
   const [showHistoryStatement, setShowHistoryStatement] = useState(false);
 
@@ -248,7 +259,11 @@ const Members = () => {
   const handleToggleMemberSelection = (id: string) => {
     const member = members.find(m => m.id === id);
     if (member && activeTab === 'new_loan' && ((member.loanPrincipal || 0) > 0 || (member.loanInterestDue || 0) > 0)) {
-      alert(`या सभासदाचे आधीचे कर्ज बाकी आहे! (शिल्लक मुद्दल: ₹${member.loanPrincipal.toLocaleString()})`);
+      showToast(
+        `या सभासदाचे आधीचे कर्ज बाकी आहे! (शिल्लक मुद्दल: ₹${(member.loanPrincipal || 0).toLocaleString()})`,
+        'warning',
+        'कर्ज बाकी'
+      );
       return;
     }
 
@@ -272,9 +287,16 @@ const Members = () => {
     });
   };
 
-  const handleSaveDisbursement = (id: string, customData?: { shareAmount: number, loanAmount: number, date: string, loanType: string, landArea?: string, farmerTypeRule?: string }, bankId?: string) => {
+  const handleSaveDisbursement = (
+    id: string,
+    customData?: { shareAmount: number, loanAmount: number, date: string, loanType: string, landArea?: string, farmerTypeRule?: string },
+    bankId?: string,
+    seqIndex: number = 0
+  ): boolean => {
+    if (disbursedLog.has(id)) return false;
+
     const member = members.find(m => m.id === id);
-    if (!member) return;
+    if (!member) return false;
 
     const data = customData || disbursementData[id] || {
       shareAmount: 0,
@@ -284,9 +306,20 @@ const Members = () => {
       landArea: member.landArea || '0.00'
     };
 
-    if (data.loanAmount <= 0) {
-      alert(`Please enter a valid loan amount for ${member.name}`);
-      return;
+    const safeLoanAmount = Number(data.loanAmount);
+    const safeShareAmount = Number(data.shareAmount) || 0;
+
+    if (!Number.isFinite(safeLoanAmount) || safeLoanAmount <= 0) {
+      showToast(`कृपया ${member.name} साठी ₹0 पेक्षा जास्त वैध कर्ज रक्कम भरा.`, 'warning', 'अवैध रक्कम');
+      return false;
+    }
+    if (!Number.isFinite(safeShareAmount) || safeShareAmount < 0) {
+      showToast(`कृपया ${member.name} साठी वैध शेअर्स रक्कम भरा.`, 'warning', 'अवैध शेअर्स');
+      return false;
+    }
+    if (!data.date) {
+      showToast('कृपया कर्ज वाटप दिनांक निवडा.', 'warning');
+      return false;
     }
 
     let appliedRuleDetail = '';
@@ -294,17 +327,20 @@ const Members = () => {
       appliedRuleDetail = ` [नियम लागू: ${data.farmerTypeRule === 'Large Farmer' ? 'मोठे कृषक' : 'लघु कृषक'}]`;
     }
 
-    // 1. Add Loan Disbursement Transaction (DEBIT)
+    const baseTs = Date.now() + seqIndex * 2;
+    const randSuffix = Math.random().toString(36).slice(2, 7);
+
+    // 1. Add Loan Disbursement Transaction (DEBIT) — AppContext.addTransaction updates `bankId` balance once automatically
     const loanTxn = {
-      id: `LN-DISB-${id}-${Date.now()}-${Math.random().toString(36).substr(2, 5)}`,
+      id: `LN-DISB-${id}-${baseTs}-${randSuffix}`,
       date: data.date,
       memberId: id,
       memberName: member.name,
       accountType: AccountType.LOAN,
       type: TransactionType.DEBIT,
-      amount: data.loanAmount,
+      amount: safeLoanAmount,
       details: `Loan Disbursed / कर्ज वाटप करण्यात आले (${data.loanType})${appliedRuleDetail}`,
-      timestamp: Date.now(),
+      timestamp: baseTs,
       bankId: bankId
     };
 
@@ -313,89 +349,95 @@ const Members = () => {
       landArea: data.landArea
     });
 
-    // 2. Add Share Addition Transaction (CREDIT) if shareAmount > 0
-    if (data.shareAmount > 0) {
+    // 2. Add Share Addition Transaction (CREDIT) if shareAmount > 0 — AppContext.addTransaction credits `bankId` automatically
+    if (safeShareAmount > 0) {
       const shareTxn = {
-        id: `SH-DISB-${id}-${Date.now()}-${Math.random().toString(36).substr(2, 5)}`,
+        id: `SH-DISB-${id}-${baseTs + 1}-${randSuffix}`,
         date: data.date,
         memberId: id,
         memberName: member.name,
         accountType: AccountType.SHARES,
         type: TransactionType.CREDIT,
-        amount: data.shareAmount,
+        amount: safeShareAmount,
         details: `Shares added during loan disbursement / कर्ज वाटपाच्या वेळी शेअर्स जमा`,
-        timestamp: Date.now() + 1,
+        timestamp: baseTs + 1,
         bankId: bankId
       };
       addTransaction(shareTxn);
     }
+
+    setDisbursedDetailsMap(prev => ({
+      ...prev,
+      [id]: {
+        shareAmount: safeShareAmount,
+        loanAmount: safeLoanAmount,
+        date: data.date,
+        loanType: data.loanType || 'Short Term'
+      }
+    }));
 
     setDisbursedLog(prev => {
       const next = new Set(prev);
       next.add(id);
       return next;
     });
+    return true;
   };
 
   const executeManualBulkDisburse = (mode: 'Cash' | 'Bank', bankId: string) => {
     let successCount = 0;
-    let totalPrincipalDisbursed = 0;
-    let totalSharesDeducted = 0;
 
-    selectedMemberIds.forEach(id => {
-      if (disbursedLog.has(id)) return; // skip already saved
+    selectedMemberIds.forEach((id, idx) => {
+      if (disbursedLog.has(id)) return;
 
       const member = members.find(m => m.id === id);
       if (!member) return;
 
       const data = disbursementData[id] || {
         shareAmount: 0,
-        loanAmount: bulkAmount || 0,
+        loanAmount: Number(bulkAmount) || 0,
         date: bulkDate || format(new Date(), 'yyyy-MM-dd'),
-        loanType: bulkType || member.loanType || 'Short Term'
+        loanType: bulkType || member.loanType || 'Short Term',
+        landArea: member.landArea || '0.00'
       };
 
-      if (data.loanAmount <= 0) return; // skip invalid in bulk
+      if (!Number.isFinite(Number(data.loanAmount)) || Number(data.loanAmount) <= 0) return;
 
-      handleSaveDisbursement(id, data, mode === 'Bank' ? bankId : undefined);
-      successCount++;
-      totalPrincipalDisbursed += data.loanAmount;
-      totalSharesDeducted += data.shareAmount;
+      const saved = handleSaveDisbursement(id, data, mode === 'Bank' ? bankId : undefined, idx);
+      if (saved) successCount++;
     });
 
-    if (mode === 'Bank' && bankId) {
-      setSocietyBanks(prev => prev.map(b => {
-        if (b.id === bankId) {
-          const netEffect = totalPrincipalDisbursed - totalSharesDeducted;
-          return { ...b, balance: b.balance - netEffect };
-        }
-        return b;
-      }));
-    }
-
     if (successCount > 0) {
-      alert(`Successfully disbursed loans to ${successCount} members! (${mode === 'Bank' ? 'बँक खात्यातून वजा' : 'रोख वजा'})`);
+      showToast(
+        `${successCount} सभासदांचे कर्ज वाटप यशस्वीरित्या जतन झाले! (${mode === 'Bank' ? 'बँक खात्यातून वजा' : 'रोख मधून वजा'})`,
+        'success',
+        'कर्ज वाटप पूर्ण'
+      );
       setSelectedMemberIds([]);
     } else {
-      alert("No pending valid disbursements were found to save.");
+      showToast('सेव्ह करण्यासाठी कोणतेही वैध नवीन कर्ज वाटप आढळले नाही.', 'warning');
     }
     setShowLoanImportModeModal(false);
     setImportSource(null);
   };
 
   const handleSingleDisburseClick = (id: string) => {
+    if (disbursedLog.has(id)) {
+      showToast('या सभासदाला या सत्रात आधीच कर्ज वाटप सेव्ह झाले आहे.', 'info');
+      return;
+    }
     const member = members.find(m => m.id === id);
     if (!member) return;
 
     const data = disbursementData[id] || {
       shareAmount: 0,
-      loanAmount: bulkAmount || 0,
+      loanAmount: Number(bulkAmount) || 0,
       date: bulkDate || format(new Date(), 'yyyy-MM-dd'),
       loanType: bulkType || member.loanType || 'Short Term'
     };
 
-    if (data.loanAmount <= 0) {
-      alert("Please enter a valid loan amount.");
+    if (!Number.isFinite(Number(data.loanAmount)) || Number(data.loanAmount) <= 0) {
+      showToast('कृपया ₹0 पेक्षा जास्त वैध कर्ज रक्कम भरा.', 'warning');
       return;
     }
 
@@ -414,24 +456,20 @@ const Members = () => {
 
     const data = disbursementData[id] || {
       shareAmount: 0,
-      loanAmount: bulkAmount || 0,
+      loanAmount: Number(bulkAmount) || 0,
       date: bulkDate || format(new Date(), 'yyyy-MM-dd'),
-      loanType: bulkType || member.loanType || 'Short Term'
+      loanType: bulkType || member.loanType || 'Short Term',
+      landArea: member.landArea || '0.00'
     };
 
-    handleSaveDisbursement(id, data, mode === 'Bank' ? bankId : undefined);
-
-    if (mode === 'Bank' && bankId) {
-      setSocietyBanks(prev => prev.map(b => {
-        if (b.id === bankId) {
-          const netEffect = data.loanAmount - data.shareAmount;
-          return { ...b, balance: b.balance - netEffect };
-        }
-        return b;
-      }));
+    const saved = handleSaveDisbursement(id, data, mode === 'Bank' ? bankId : undefined, 0);
+    if (saved) {
+      showToast(
+        `${member.name} यांचे कर्ज वाटप यशस्वीरित्या जतन झाले! (${mode === 'Bank' ? 'बँक खात्यातून वजा' : 'रोख मधून वजा'})`,
+        'success',
+        'कर्ज वाटप पूर्ण'
+      );
     }
-
-    alert(`Successfully disbursed loan to ${member.name}! (${mode === 'Bank' ? 'बँक खात्यातून वजा' : 'रोख वजा'})`);
     setShowLoanImportModeModal(false);
     setSingleDisburseMemberId(null);
     setImportSource(null);
@@ -439,7 +477,7 @@ const Members = () => {
 
   const handleBulkSaveDisbursements = () => {
     if (selectedMemberIds.length === 0) {
-      alert("No members selected for disbursement.");
+      showToast('कृपया कर्ज वाटपासाठी किमान एक सभासद निवडा.', 'warning');
       return;
     }
 
@@ -448,264 +486,70 @@ const Members = () => {
     setShowLoanImportModeModal(true);
   };
 
-  // Precompute disbursement history on a specific date or date range
-  const disbursementsOnHistoryDate = useMemo(() => {
-    const isDateInFilter = (dateStr: string) => {
-      if (historyFilterType === 'date') {
-        return dateStr === historyDate;
-      }
-      
-      const fyYear = new Date(settings.financialYearStart || '2026-04-01').getFullYear();
-      if (historyFilterType === 'current_fy') {
-        const start = `${fyYear}-04-01`;
-        const end = `${fyYear + 1}-03-31`;
-        return dateStr >= start && dateStr <= end;
-      }
-      
-      if (historyFilterType === 'previous_fy') {
-        const start = `${fyYear - 1}-04-01`;
-        const end = `${fyYear}-03-31`;
-        return dateStr >= start && dateStr <= end;
-      }
-      
-      return false;
-    };
+  // Precompute disbursement history, paired shares (no double counting), and Gozwara statement
+  const { items: disbursementsOnHistoryDate, totals: historyTotals, bounds: historyBounds } = useMemo(
+    () =>
+      getDisbursementHistoryWithShares({
+        transactions,
+        members,
+        filterType: historyFilterType,
+        historyDate,
+        settings,
+        customStart: historyCustomStart,
+        customEnd: historyCustomEnd,
+        searchQuery: historySearch,
+      }),
+    [transactions, members, historyFilterType, historyDate, settings, historyCustomStart, historyCustomEnd, historySearch]
+  );
 
-    const txnDisb = transactions.filter(t => 
-      isDateInFilter(t.date) && 
-      t.type === TransactionType.DEBIT && 
-      t.accountType === AccountType.LOAN
-    );
+  const historyStatement = useMemo(
+    () => computeHistoryStatement(disbursementsOnHistoryDate, members, historyBounds.fyStartForPeriod),
+    [disbursementsOnHistoryDate, members, historyBounds.fyStartForPeriod]
+  );
 
-    const txnMemberIds = new Set(txnDisb.map(t => t.memberId));
-
-    const legacyDisb = members.filter(m => 
-      m.originalLoanDate && isDateInFilter(m.originalLoanDate) && 
-      (m.loanPrincipal || 0) > 0 &&
-      !txnMemberIds.has(m.id)
-    ).map(m => ({
-      id: `legacy-${m.id}`,
-      date: m.originalLoanDate,
-      memberId: m.id,
-      memberName: m.name,
-      accountType: AccountType.LOAN,
-      type: TransactionType.DEBIT,
-      amount: m.loanPrincipal,
-      details: `Loan Disbursed / कर्ज वाटप (Legacy/Imported)`,
-      timestamp: m.membershipDate ? new Date(m.membershipDate).getTime() : Date.now(),
-      isLegacy: true
-    }));
-
-    const allDisb = [...txnDisb, ...legacyDisb].sort((a, b) => b.timestamp - a.timestamp);
-
-    if (!historySearch) return allDisb;
-    const lowerSearch = historySearch.toLowerCase();
-    return allDisb.filter(d => {
-      const m = members.find(x => x.id === d.memberId);
-      return d.memberName?.toLowerCase().includes(lowerSearch) || 
-             m?.memberNo.includes(lowerSearch) ||
-             m?.village.toLowerCase().includes(lowerSearch);
-    });
-  }, [transactions, members, historyDate, historyFilterType, historySearch, settings.financialYearStart]);
-
-  const historyTotals = useMemo(() => {
-    let totalLoan = 0;
-    let totalShares = 0;
-    disbursementsOnHistoryDate.forEach(item => {
-      totalLoan += item.amount || 0;
-      // Find share txn on same date for this member
-      const shareTxn = transactions.find(t => 
-        t.memberId === item.memberId && 
-        t.date === item.date && 
-        t.accountType === AccountType.SHARES && 
-        t.type === TransactionType.CREDIT
-      );
-      if (shareTxn) totalShares += shareTxn.amount;
-    });
-
-    return {
-      loan: totalLoan,
-      shares: totalShares,
-      count: disbursementsOnHistoryDate.length
-    };
-  }, [disbursementsOnHistoryDate, transactions]);
-
-  const historyStatement = useMemo(() => {
-    const initRow = () => ({ count: 0, land: 0, loan: 0, shares: 0, net: 0 });
-
-    const data = {
-      largeFarmer: initRow(),
-      smallFarmer: initRow(),
-      st: initRow(),
-      sc: initRow(),
-      nonTribal: initRow(), // OBC + OPEN
-      female: initRow(),
-      regular: initRow(),
-      defaulter: initRow(),
-      newMember: initRow()
-    };
-
-    disbursementsOnHistoryDate.forEach(item => {
-      const m = members.find(x => x.id === item.memberId);
-      if (!m) return;
-
-      const landVal = parseFloat(m.landArea) || 0;
-      const loanVal = item.amount || 0;
-
-      const shareTxn = transactions.find(t => 
-        t.memberId === m.id && 
-        t.date === item.date && 
-        t.accountType === AccountType.SHARES && 
-        t.type === TransactionType.CREDIT
-      );
-      const sharesVal = shareTxn ? shareTxn.amount : 0;
-      const netVal = loanVal - sharesVal;
-
-      // 1. Farmer Type
-      let appliedFarmerType = m.farmerType || 'Small Farmer';
-      if (item.details?.includes('[नियम लागू: लघु कृषक]')) {
-        appliedFarmerType = 'Small Farmer';
-      } else if (item.details?.includes('[नियम लागू: मोठे कृषक]')) {
-        appliedFarmerType = 'Large Farmer';
-      }
-
-      if (appliedFarmerType === 'Large Farmer') {
-        data.largeFarmer.count++;
-        data.largeFarmer.land += landVal;
-        data.largeFarmer.loan += loanVal;
-        data.largeFarmer.shares += sharesVal;
-        data.largeFarmer.net += netVal;
-      } else {
-        data.smallFarmer.count++;
-        data.smallFarmer.land += landVal;
-        data.smallFarmer.loan += loanVal;
-        data.smallFarmer.shares += sharesVal;
-        data.smallFarmer.net += netVal;
-      }
-
-      // 2. Caste Category
-      if (m.category === 'ST') {
-        data.st.count++;
-        data.st.land += landVal;
-        data.st.loan += loanVal;
-        data.st.shares += sharesVal;
-        data.st.net += netVal;
-      } else if (m.category === 'SC') {
-        data.sc.count++;
-        data.sc.land += landVal;
-        data.sc.loan += loanVal;
-        data.sc.shares += sharesVal;
-        data.sc.net += netVal;
-      } else {
-        data.nonTribal.count++;
-        data.nonTribal.land += landVal;
-        data.nonTribal.loan += loanVal;
-        data.nonTribal.shares += sharesVal;
-        data.nonTribal.net += netVal;
-      }
-
-      // 3. Gender
-      if (m.gender === 'Female') {
-        data.female.count++;
-        data.female.land += landVal;
-        data.female.loan += loanVal;
-        data.female.shares += sharesVal;
-        data.female.net += netVal;
-      }
-
-      // 4. Membership Status
-      const isNew = m.membershipDate && m.membershipDate >= (settings.financialYearStart || '2025-04-01');
-      const isDefaulter = !m.isActive;
-      
-      if (isDefaulter) {
-        data.defaulter.count++;
-        data.defaulter.land += landVal;
-        data.defaulter.loan += loanVal;
-        data.defaulter.shares += sharesVal;
-        data.defaulter.net += netVal;
-      } else if (isNew) {
-        data.newMember.count++;
-        data.newMember.land += landVal;
-        data.newMember.loan += loanVal;
-        data.newMember.shares += sharesVal;
-        data.newMember.net += netVal;
-      } else {
-        data.regular.count++;
-        data.regular.land += landVal;
-        data.regular.loan += loanVal;
-        data.regular.shares += sharesVal;
-        data.regular.net += netVal;
-      }
-    });
-
-    return data;
-  }, [disbursementsOnHistoryDate, members, transactions, settings.financialYearStart]);
-
-  const generateHistoryCSV = (items: any[]) => {
+  const generateHistoryCSV = (items: typeof disbursementsOnHistoryDate) => {
     if (items.length === 0) return null;
 
     const headers = [
-      "Member No / सभासद क्र.", 
-      "Name / नाव", 
-      "Village / गाव", 
-      "Loan Account No / कर्ज खाते क्र.", 
-      "Shares Added / शेअर्स जमा", 
-      "Principal Amount / कर्ज मुद्दल", 
-      "Date / तारीख", 
+      "Member No / सभासद क्र.",
+      "Name / नाव",
+      "Village / गाव",
+      "Loan Account No / कर्ज खाते क्र.",
+      "Shares Added / शेअर्स जमा",
+      "Principal Amount / कर्ज मुद्दल",
+      "Date / तारीख",
       "Loan Type / कर्ज प्रकार"
     ];
 
     const rows = items.map(item => {
-      const m = members.find(x => x.id === item.memberId);
+      const m = item.memberId ? membersMap.get(item.memberId) : undefined;
       if (!m) return [];
-      
-      const shareTxn = transactions.find(t => 
-        t.memberId === m.id && 
-        t.date === item.date && 
-        t.accountType === AccountType.SHARES && 
-        t.type === TransactionType.CREDIT
-      );
-      const sharesAdded = shareTxn ? shareTxn.amount : 0;
 
       return [
-        m.memberNo, 
-        m.name, 
-        m.village, 
-        m.loanAccountNo || 'N/A', 
-        sharesAdded || 0,
+        m.memberNo,
+        m.name,
+        m.village,
+        m.loanAccountNo || 'N/A',
+        item.sharesAdded || 0,
         item.amount || 0,
-        item.date, 
-        m.loanType || 'Short Term'
+        item.date,
+        item.loanType
       ];
     }).filter(row => row.length > 0);
 
     return { headers, rows };
   };
 
-  const handleExportStatementExcel = () => {
+  const handleExportStatementExcel = async () => {
     const societyName = settings.societyName || 'आदिवासी विविध कार्यकारी सहकारी संस्था मर्यादित ईळदा र. नं. १४२५';
     const title = "खरीप पीक कर्ज वाटप स्टेटमेंट (गोषवारा)";
-    
-    let subtitleText = '';
-    let fileSuffix = '';
-    if (historyFilterType === 'date') {
-      subtitleText = `तारीख: ${historyDate} | हंगाम: २०२६-२७`;
-      fileSuffix = historyDate;
-    } else if (historyFilterType === 'current_fy') {
-      subtitleText = `कालावधी: चालू आर्थिक वर्ष | हंगाम: २०२६-२७`;
-      fileSuffix = `Current_FY`;
-    } else {
-      subtitleText = `कालावधी: मागील आर्थिक वर्ष | हंगाम: २०२५-२६`;
-      fileSuffix = `Previous_FY`;
-    }
-
-    const subtitle = subtitleText;
+    const subtitle = historyBounds.subtitleText;
 
     const headers = [
       "अ. क्र.",
       "कर्ज वाटप तपशिल",
       "सभासद संख्या",
-      "एकूण क्षेत्र (आराजी - Ha.R)",
+      "एकूण क्षेत्र (एकर / Acres)",
       "कर्ज रक्कम (₹)",
       "शेअर्स (हिस्से) रक्कम (₹)",
       "निव्वळ देय रक्कम (₹)"
@@ -715,27 +559,19 @@ const Members = () => {
       [societyName],
       [title],
       [subtitle],
-      [], // Empty row
+      [],
       headers,
-      
-      // Section 1: Farmer Types
       ["१", "मोठे कृषक", historyStatement.largeFarmer.count, parseFloat(historyStatement.largeFarmer.land.toFixed(2)), historyStatement.largeFarmer.loan, historyStatement.largeFarmer.shares, historyStatement.largeFarmer.net],
       ["२", "लघु कृषक", historyStatement.smallFarmer.count, parseFloat(historyStatement.smallFarmer.land.toFixed(2)), historyStatement.smallFarmer.loan, historyStatement.smallFarmer.shares, historyStatement.smallFarmer.net],
       ["", "एकूण (कृषक प्रकार)", historyStatement.largeFarmer.count + historyStatement.smallFarmer.count, parseFloat((historyStatement.largeFarmer.land + historyStatement.smallFarmer.land).toFixed(2)), historyStatement.largeFarmer.loan + historyStatement.smallFarmer.loan, historyStatement.largeFarmer.shares + historyStatement.smallFarmer.shares, historyStatement.largeFarmer.net + historyStatement.smallFarmer.net],
-      [], // Empty row
-      
-      // Section 2: Caste Categories
+      [],
       ["३", "ST", historyStatement.st.count, parseFloat(historyStatement.st.land.toFixed(2)), historyStatement.st.loan, historyStatement.st.shares, historyStatement.st.net],
       ["४", "SC", historyStatement.sc.count, parseFloat(historyStatement.sc.land.toFixed(2)), historyStatement.sc.loan, historyStatement.sc.shares, historyStatement.sc.net],
       ["५", "गैर आदि. (OBC+Open)", historyStatement.nonTribal.count, parseFloat(historyStatement.nonTribal.land.toFixed(2)), historyStatement.nonTribal.loan, historyStatement.nonTribal.shares, historyStatement.nonTribal.net],
       ["", "एकूण (वर्गवारी)", historyStatement.st.count + historyStatement.sc.count + historyStatement.nonTribal.count, parseFloat((historyStatement.st.land + historyStatement.sc.land + historyStatement.nonTribal.land).toFixed(2)), historyStatement.st.loan + historyStatement.sc.loan + historyStatement.nonTribal.loan, historyStatement.st.shares + historyStatement.sc.shares + historyStatement.nonTribal.shares, historyStatement.st.net + historyStatement.sc.net + historyStatement.nonTribal.net],
-      [], // Empty row
-      
-      // Section 3: Women Members
+      [],
       ["६", "महिला सभासद", historyStatement.female.count, parseFloat(historyStatement.female.land.toFixed(2)), historyStatement.female.loan, historyStatement.female.shares, historyStatement.female.net],
-      [], // Empty row
-      
-      // Section 4: Membership Status
+      [],
       ["७", "चालू सभासद", historyStatement.regular.count, parseFloat(historyStatement.regular.land.toFixed(2)), historyStatement.regular.loan, historyStatement.regular.shares, historyStatement.regular.net],
       ["८", "थकीत/खंडित सभासद", historyStatement.defaulter.count, parseFloat(historyStatement.defaulter.land.toFixed(2)), historyStatement.defaulter.loan, historyStatement.defaulter.shares, historyStatement.defaulter.net],
       ["९", "नवीन सभासद", historyStatement.newMember.count, parseFloat(historyStatement.newMember.land.toFixed(2)), historyStatement.newMember.loan, historyStatement.newMember.shares, historyStatement.newMember.net],
@@ -745,50 +581,45 @@ const Members = () => {
     const wb = XLSX.utils.book_new();
     const ws = XLSX.utils.aoa_to_sheet(rows);
 
-    // Merge titles
     ws['!merges'] = [
-      { s: { r: 0, c: 0 }, e: { r: 0, c: 6 } }, // Society name
-      { s: { r: 1, c: 0 }, e: { r: 1, c: 6 } }, // Title
-      { s: { r: 2, c: 0 }, e: { r: 2, c: 6 } }  // Subtitle
+      { s: { r: 0, c: 0 }, e: { r: 0, c: 6 } },
+      { s: { r: 1, c: 0 }, e: { r: 1, c: 6 } },
+      { s: { r: 2, c: 0 }, e: { r: 2, c: 6 } }
     ];
 
     XLSX.utils.book_append_sheet(wb, ws, "Gozwara Statement");
-    XLSX.writeFile(wb, `Crop_Loan_Statement_Gozwara_${fileSuffix}.xlsx`);
+    const excelBuffer = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
+    const blob = new Blob([excelBuffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+    await downloadBlob(blob, `Crop_Loan_Statement_Gozwara_${historyBounds.fileSuffix}.xlsx`);
   };
 
-  const handleExportHistoryList = () => {
+  const handleExportHistoryList = async () => {
     if (disbursementsOnHistoryDate.length === 0) {
-      alert("No disbursements found to export.");
+      showToast('एक्सपोर्ट करण्यासाठी कोणतेही कर्ज वाटप उपलब्ध नाही.', 'info');
       return;
     }
 
-    let fileSuffix = '';
-    let selectedDateLabel = '';
+    const fileSuffix = historyBounds.fileSuffix;
+    let selectedDateLabel = historyBounds.subtitleText;
     if (historyFilterType === 'date') {
-      fileSuffix = historyDate;
-      selectedDateLabel = format(new Date(historyDate), 'dd/MM/yyyy');
-    } else if (historyFilterType === 'current_fy') {
-      fileSuffix = `Current_FY`;
-      selectedDateLabel = "चालू आर्थिक वर्ष";
-    } else {
-      fileSuffix = `Previous_FY`;
-      selectedDateLabel = "मागील आर्थिक वर्ष";
+      try {
+        selectedDateLabel = format(new Date(historyDate), 'dd/MM/yyyy');
+      } catch {
+        selectedDateLabel = historyDate;
+      }
     }
 
     const ws: any = {};
     const merges: any[] = [];
 
-    // Styling helpers
     const titleStyle = { font: { name: 'Calibri', sz: 14, bold: true }, alignment: { horizontal: 'center', vertical: 'center' } };
     const metaStyle = { font: { name: 'Calibri', sz: 11, bold: true }, alignment: { horizontal: 'left', vertical: 'center' } };
     const metaStyleRight = { font: { name: 'Calibri', sz: 11, bold: true }, alignment: { horizontal: 'right', vertical: 'center' } };
     const headerStyle = { font: { name: 'Calibri', sz: 10, bold: true }, alignment: { horizontal: 'center', vertical: 'center', wrapText: true }, fill: { fgColor: { rgb: 'F1F5F9' } }, border: { top: { style: 'thin' }, bottom: { style: 'thin' }, left: { style: 'thin' }, right: { style: 'thin' } } };
     const sectionHeaderStyle = { font: { name: 'Calibri', sz: 11, bold: true }, alignment: { horizontal: 'center', vertical: 'center' }, fill: { fgColor: { rgb: 'E2E8F0' } }, border: { top: { style: 'thin' }, bottom: { style: 'thin' }, left: { style: 'thin' }, right: { style: 'thin' } } };
-    
     const cellCenter = { font: { name: 'Calibri', sz: 10 }, alignment: { horizontal: 'center', vertical: 'center' }, border: { top: { style: 'thin', color: { rgb: 'D3D3D3' } }, bottom: { style: 'thin', color: { rgb: 'D3D3D3' } }, left: { style: 'thin', color: { rgb: 'D3D3D3' } }, right: { style: 'thin', color: { rgb: 'D3D3D3' } } } };
     const cellLeft = { font: { name: 'Calibri', sz: 10 }, alignment: { horizontal: 'left', vertical: 'center' }, border: { top: { style: 'thin', color: { rgb: 'D3D3D3' } }, bottom: { style: 'thin', color: { rgb: 'D3D3D3' } }, left: { style: 'thin', color: { rgb: 'D3D3D3' } }, right: { style: 'thin', color: { rgb: 'D3D3D3' } } } };
     const cellRight = { font: { name: 'Calibri', sz: 10 }, alignment: { horizontal: 'right', vertical: 'center' }, border: { top: { style: 'thin', color: { rgb: 'D3D3D3' } }, bottom: { style: 'thin', color: { rgb: 'D3D3D3' } }, left: { style: 'thin', color: { rgb: 'D3D3D3' } }, right: { style: 'thin', color: { rgb: 'D3D3D3' } } } };
-    
     const totalStyle = { font: { name: 'Calibri', sz: 10, bold: true }, alignment: { horizontal: 'right', vertical: 'center' }, border: { top: { style: 'thin' }, bottom: { style: 'double' }, left: { style: 'thin' }, right: { style: 'thin' } } };
     const totalLabelStyle = { font: { name: 'Calibri', sz: 10, bold: true }, alignment: { horizontal: 'center', vertical: 'center' }, border: { top: { style: 'thin' }, bottom: { style: 'double' }, left: { style: 'thin' }, right: { style: 'thin' } } };
 
@@ -798,69 +629,58 @@ const Members = () => {
       if (z) ws[cellRef].z = z;
     };
 
-    // Row 0: Society Name
     merges.push({ s: { r: 0, c: 0 }, e: { r: 0, c: 13 } });
     setCell(0, 0, settings.societyName || "Adiwasi Vividh Karykari Sahakari Sanstha Ilada R. N. 1425", titleStyle);
-    for(let c=1; c<14; c++) setCell(0, c, "");
+    for (let c = 1; c < 14; c++) setCell(0, c, "");
 
-    // Row 1: Document Title
     merges.push({ s: { r: 1, c: 0 }, e: { r: 1, c: 13 } });
     setCell(1, 0, "KCC Disbursement Excel Sheet", titleStyle);
-    for(let c=1; c<14; c++) setCell(1, c, "");
+    for (let c = 1; c < 14; c++) setCell(1, c, "");
 
-    // Row 2: Metadata (PACs Name, Year, Date)
     merges.push({ s: { r: 2, c: 0 }, e: { r: 2, c: 2 } });
-    setCell(2, 0, `PACs Name : ${settings.pacsName || 'Ilada'}`, metaStyle);
-    for(let c=1; c<=2; c++) setCell(2, c, "");
+    setCell(2, 0, `PACs Name : ${settings.nclSocietySubtitle || settings.societyName || 'Ilada'}`, metaStyle);
+    for (let c = 1; c <= 2; c++) setCell(2, c, "");
 
     merges.push({ s: { r: 2, c: 3 }, e: { r: 2, c: 6 } });
-    const fyYear = new Date(settings.financialYearStart || '2026-04-01').getFullYear();
-    setCell(2, 3, `Year : ${fyYear}-${String(fyYear + 1).slice(2)}`, metaStyle);
-    for(let c=4; c<=6; c++) setCell(2, c, "");
+    setCell(2, 3, `Year : ${historyBounds.fyLabel}`, metaStyle);
+    for (let c = 4; c <= 6; c++) setCell(2, c, "");
 
     merges.push({ s: { r: 2, c: 7 }, e: { r: 2, c: 13 } });
     setCell(2, 7, `Date :- ${selectedDateLabel}`, metaStyleRight);
-    for(let c=8; c<14; c++) setCell(2, c, "");
+    for (let c = 8; c < 14; c++) setCell(2, c, "");
 
-    // Row 3: Table Headers
     const headers = [
-      "Member No", "Name", "Village", "Aadhar Number", "Br. Code No.", "GL Code", 
-      "Loan Account No", "Payable Amount", "CR/DR", "Particular", "Land Area in Acre", 
+      "Member No", "Name", "Village", "Aadhar Number", "Br. Code No.", "GL Code",
+      "Loan Account No", "Payable Amount", "CR/DR", "Particular", "Land Area in Acre",
       "Shares Amount", "Principal Amount", "Mobile No."
     ];
     headers.forEach((h, c) => setCell(3, c, h, headerStyle));
 
     let currentRow = 4;
 
-    const processGroup = (groupLabel: string, items: any[]) => {
+    const processGroup = (groupLabel: string, items: typeof disbursementsOnHistoryDate) => {
       if (items.length === 0) return { payable: 0, land: 0, shares: 0, principal: 0 };
 
-      // Section Header (e.g. K.C.C.- Small)
       merges.push({ s: { r: currentRow, c: 0 }, e: { r: currentRow, c: 13 } });
       setCell(currentRow, 0, groupLabel, sectionHeaderStyle);
-      for(let c=1; c<14; c++) setCell(currentRow, c, "");
+      for (let c = 1; c < 14; c++) setCell(currentRow, c, "");
       currentRow++;
 
       let gPayable = 0, gLand = 0, gShares = 0, gPrincipal = 0;
 
       items.forEach(item => {
-        const m = members.find(x => x.id === item.memberId);
+        const m = item.memberId ? membersMap.get(item.memberId) : undefined;
         const name = m?.name || item.memberName || 'N/A';
         const village = m?.village || 'N/A';
-        const aadhar = m?.aadharCardNo || m?.aadhar || 'N/A';
+        const aadhar = m?.aadhar || 'N/A';
         const loanAcc = m?.loanAccountNo || 'N/A';
         const mobile = m?.mobile || '';
-        
-        const shareTxn = transactions.find(t => 
-          t.memberId === item.memberId && 
-          t.date === item.date && 
-          t.accountType === AccountType.SHARES && 
-          t.type === TransactionType.CREDIT
-        );
-        const sharesAmount = shareTxn ? shareTxn.amount : 0;
+
+        const sharesAmount = item.sharesAdded || 0;
         const principalAmount = item.amount || 0;
-        const payableAmount = principalAmount - sharesAmount;
-        const landAreaVal = parseFloat(m?.landArea || '0') * 2.471;
+        const payableAmount = item.netPayable;
+        // member.landArea is stored in Acres directly
+        const landAreaVal = item.landAcres;
 
         gPayable += payableAmount;
         gLand += landAreaVal;
@@ -871,12 +691,12 @@ const Members = () => {
         setCell(currentRow, 1, name, cellLeft);
         setCell(currentRow, 2, village, cellLeft);
         setCell(currentRow, 3, aadhar, cellCenter);
-        setCell(currentRow, 4, 20, cellCenter); // Br. Code No.
-        setCell(currentRow, 5, 9001, cellCenter); // GL Code
+        setCell(currentRow, 4, 20, cellCenter);
+        setCell(currentRow, 5, 9001, cellCenter);
         setCell(currentRow, 6, loanAcc, cellCenter);
         setCell(currentRow, 7, payableAmount, cellRight, '#,##,##0');
         setCell(currentRow, 8, "CR", cellCenter);
-        setCell(currentRow, 9, item.loanType === 'Medium Term' ? "MT Loan" : "KCC Lone", cellCenter);
+        setCell(currentRow, 9, item.loanType === 'Medium Term' ? "MT Loan" : "KCC Loan", cellCenter);
         setCell(currentRow, 10, parseFloat(landAreaVal.toFixed(2)), cellRight, '0.00');
         setCell(currentRow, 11, sharesAmount, cellRight, '#,##,##0');
         setCell(currentRow, 12, principalAmount, cellRight, '#,##,##0');
@@ -885,60 +705,38 @@ const Members = () => {
         currentRow++;
       });
 
-      // Group Total Row
       for (let c = 0; c < 14; c++) {
-        if (c === 7) {
-          setCell(currentRow, c, gPayable, totalStyle, '#,##,##0');
-        } else if (c === 10) {
-          setCell(currentRow, c, parseFloat(gLand.toFixed(2)), totalStyle, '0.00');
-        } else if (c === 11) {
-          setCell(currentRow, c, gShares, totalStyle, '#,##,##0');
-        } else if (c === 12) {
-          setCell(currentRow, c, gPrincipal, totalStyle, '#,##,##0');
-        } else {
-          setCell(currentRow, c, "", totalLabelStyle);
-        }
+        if (c === 7) setCell(currentRow, c, gPayable, totalStyle, '#,##,##0');
+        else if (c === 10) setCell(currentRow, c, parseFloat(gLand.toFixed(2)), totalStyle, '0.00');
+        else if (c === 11) setCell(currentRow, c, gShares, totalStyle, '#,##,##0');
+        else if (c === 12) setCell(currentRow, c, gPrincipal, totalStyle, '#,##,##0');
+        else setCell(currentRow, c, "", totalLabelStyle);
       }
       currentRow++;
 
       return { payable: gPayable, land: gLand, shares: gShares, principal: gPrincipal };
     };
 
-    // Separate K.C.C.- Small vs K.C.C.- Big
-    const smallItems = disbursementsOnHistoryDate.filter(d => {
-      const m = members.find(x => x.id === d.memberId);
-      return m?.farmerType !== 'Large Farmer';
-    });
-    const bigItems = disbursementsOnHistoryDate.filter(d => {
-      const m = members.find(x => x.id === d.memberId);
-      return m?.farmerType === 'Large Farmer';
-    });
+    const smallItems = disbursementsOnHistoryDate.filter(d => d.appliedFarmerType !== 'Large Farmer');
+    const bigItems = disbursementsOnHistoryDate.filter(d => d.appliedFarmerType === 'Large Farmer');
 
     const smallTotals = processGroup("K.C.C.- Small", smallItems);
     const bigTotals = processGroup("K.C.C.- Big", bigItems);
 
-    // Grand Total Row
     for (let c = 0; c < 14; c++) {
-      if (c === 1) {
-        setCell(currentRow, c, "Total", totalLabelStyle);
-      } else if (c === 7) {
-        setCell(currentRow, c, smallTotals.payable + bigTotals.payable, totalStyle, '#,##,##0');
-      } else if (c === 10) {
-        setCell(currentRow, c, parseFloat((smallTotals.land + bigTotals.land).toFixed(2)), totalStyle, '0.00');
-      } else if (c === 11) {
-        setCell(currentRow, c, smallTotals.shares + bigTotals.shares, totalStyle, '#,##,##0');
-      } else if (c === 12) {
-        setCell(currentRow, c, smallTotals.principal + bigTotals.principal, totalStyle, '#,##,##0');
-      } else {
-        setCell(currentRow, c, "", totalLabelStyle);
-      }
+      if (c === 1) setCell(currentRow, c, "Total", totalLabelStyle);
+      else if (c === 7) setCell(currentRow, c, smallTotals.payable + bigTotals.payable, totalStyle, '#,##,##0');
+      else if (c === 10) setCell(currentRow, c, parseFloat((smallTotals.land + bigTotals.land).toFixed(2)), totalStyle, '0.00');
+      else if (c === 11) setCell(currentRow, c, smallTotals.shares + bigTotals.shares, totalStyle, '#,##,##0');
+      else if (c === 12) setCell(currentRow, c, smallTotals.principal + bigTotals.principal, totalStyle, '#,##,##0');
+      else setCell(currentRow, c, "", totalLabelStyle);
     }
 
     ws['!merges'] = merges;
     ws['!ref'] = `A1:N${currentRow + 1}`;
     ws['!cols'] = [
-      { wch: 10 }, { wch: 25 }, { wch: 15 }, { wch: 16 }, { wch: 10 }, { wch: 10 }, 
-      { wch: 18 }, { wch: 14 }, { wch: 8 }, { wch: 12 }, { wch: 15 }, { wch: 14 }, 
+      { wch: 10 }, { wch: 25 }, { wch: 15 }, { wch: 16 }, { wch: 10 }, { wch: 10 },
+      { wch: 18 }, { wch: 14 }, { wch: 8 }, { wch: 12 }, { wch: 15 }, { wch: 14 },
       { wch: 15 }, { wch: 14 }
     ];
 
@@ -947,25 +745,15 @@ const Members = () => {
 
     const excelBuffer = XLSXStyle.write(wb, { bookType: 'xlsx', type: 'array' });
     const blob = new Blob([excelBuffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
-    downloadBlob(blob, `KCC_Disbursement_${fileSuffix}.xlsx`);
+    await downloadBlob(blob, `KCC_Disbursement_${fileSuffix}.xlsx`);
   };
 
   const handleShareHistoryList = async () => {
-    let fileSuffix = '';
-    let subtitleText = '';
-    if (historyFilterType === 'date') {
-      fileSuffix = historyDate;
-      subtitleText = historyDate;
-    } else if (historyFilterType === 'current_fy') {
-      fileSuffix = `Current_FY`;
-      subtitleText = `चालू आर्थिक वर्ष`;
-    } else {
-      fileSuffix = `Previous_FY`;
-      subtitleText = `मागील आर्थिक वर्ष`;
-    }
+    const fileSuffix = historyBounds.fileSuffix;
+    const subtitleText = historyBounds.subtitleText;
 
     const data = generateHistoryCSV(disbursementsOnHistoryDate);
-    if (!data) { alert("No disbursements to share."); return; }
+    if (!data) { showToast('शेअर करण्यासाठी कोणतेही कर्ज वाटप उपलब्ध नाही.', 'info'); return; }
 
     const wb = XLSX.utils.book_new();
     const ws = XLSX.utils.aoa_to_sheet([data.headers, ...data.rows]);
@@ -979,43 +767,53 @@ const Members = () => {
         await navigator.share({
           files: [file],
           title: `Loan Disbursements - ${fileSuffix}`,
-          text: `Here is the loan disbursement history for ${subtitleText}.`
+          text: `Loan disbursement history (${subtitleText}).`
         });
       } catch (error) { console.error('Share failed:', error); }
-    } else { alert("Sharing not supported on this device."); }
+    } else {
+      await downloadBlob(blob, `Loan_Disbursements_${fileSuffix}.xlsx`);
+    }
   };
 
   const generateDisbursementCSV = () => {
-    const idsToExport = selectedMemberIds.filter(id => disbursedLog.has(id));
+    const idsToExport = Array.from(disbursedLog);
     if (idsToExport.length === 0) return null;
 
     const headers = ["Member No", "Name", "Total Share Balance", "Shares Added", "New Loan Principal", "Loan Account No", "Loan Date", "Loan Type"];
     const rows = idsToExport.map(id => {
-      const m = members.find(x => x.id === id);
+      const m = membersMap.get(id);
       if (!m) return [];
-      const data = disbursementData[id] || {};
+      const snap = disbursedDetailsMap[id] || disbursementData[id];
       return [
-        m.memberNo, m.name, m.shareBalance, data.shareAmount || 0, m.loanPrincipal,
-        m.loanAccountNo || 'N/A', m.originalLoanDate, m.loanType
+        m.memberNo, m.name, m.shareBalance, snap?.shareAmount || 0, snap?.loanAmount || m.loanPrincipal,
+        m.loanAccountNo || 'N/A', snap?.date || m.originalLoanDate || '', snap?.loanType || m.loanType
       ];
     }).filter(row => row.length > 0);
 
     return { headers, rows };
   };
 
-  const handleExportDisbursedList = () => {
+  const handleExportDisbursedList = async () => {
     const data = generateDisbursementCSV();
-    if (!data) { alert("No disbursed members to export. Please 'Save' at least one loan."); return; }
+    if (!data) {
+      showToast("अद्याप कोणतेही नवीन कर्ज वाटप सेव्ह केलेले नाही.", 'info');
+      return;
+    }
 
     const wb = XLSX.utils.book_new();
     const ws = XLSX.utils.aoa_to_sheet([data.headers, ...data.rows]);
     XLSX.utils.book_append_sheet(wb, ws, "Disbursements");
-    XLSX.writeFile(wb, `Loan_Disbursement_${format(new Date(), 'dd-MM-yyyy')}.xlsx`);
+    const wbout = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
+    const blob = new Blob([wbout], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+    await downloadBlob(blob, `Loan_Disbursement_${format(new Date(), 'dd-MM-yyyy')}.xlsx`);
   };
 
   const handleShareDisbursedList = async () => {
     const data = generateDisbursementCSV();
-    if (!data) { alert("No disbursed members to share."); return; }
+    if (!data) {
+      showToast("शेअर करण्यासाठी सेव्ह केलेली कर्ज वाटप यादी उपलब्ध नाही.", 'info');
+      return;
+    }
 
     const wb = XLSX.utils.book_new();
     const ws = XLSX.utils.aoa_to_sheet([data.headers, ...data.rows]);
@@ -1029,10 +827,12 @@ const Members = () => {
         await navigator.share({
           files: [file],
           title: 'Loan Disbursement List',
-          text: 'Here is the list of members who received loans today.'
+          text: 'Here is the list of members who received loans.'
         });
       } catch (error) { console.error('Share failed:', error); }
-    } else { alert("Sharing not supported on this device."); }
+    } else {
+      await downloadBlob(blob, `Loan_Disbursement_${format(new Date(), 'dd-MM-yyyy')}.xlsx`);
+    }
   };
 
   // Unique Villages for Filter
@@ -1342,13 +1142,15 @@ const Members = () => {
     XLSX.writeFile(wb, "Import_Template.xlsx");
   };
 
-  const handleDownloadDisbursementTemplate = () => {
+  const handleDownloadDisbursementTemplate = async () => {
     const headers = ["MemberNo", "LandArea", "SharesAdded", "LoanAmount", "LoanType", "FarmerTypeRule"];
     const sampleRow = ["101", "1.5", "1000", "45000", "Short Term", "Small Farmer"];
     const wb = XLSX.utils.book_new();
     const ws = XLSX.utils.aoa_to_sheet([headers, sampleRow]);
     XLSX.utils.book_append_sheet(wb, ws, "New_Loan_Template");
-    XLSX.writeFile(wb, "New_Loan_Import_Template.xlsx");
+    const wbout = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
+    const blob = new Blob([wbout], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+    await downloadBlob(blob, "New_Loan_Import_Template.xlsx");
   };
 
   const parseNumberSafe = (val: string) => {
@@ -1425,12 +1227,12 @@ const Members = () => {
         const idxFarmerTypeRule = findCol(['farmertyperule', 'farmer type', 'rule', 'applied rule', 'नियम']);
 
         if (idxMemberNo === -1) {
-          alert("Import Failed: Could not find 'Member No' column.");
+          showToast("Import अपयशी: 'MemberNo' कॉलम सापडला नाही.", 'warning');
           if (e.target) e.target.value = '';
           return;
         }
 
-        const parsedRows: any[] = [];
+        const draftRows: BulkDisbursementDraftRow[] = [];
         for (let i = headerRowIndex + 1; i < rows.length; i++) {
           const values = rows[i].map(v => String(v ?? '').trim());
           if (values.length < 2) continue;
@@ -1441,7 +1243,7 @@ const Members = () => {
           const land = idxLand !== -1 ? values[idxLand] : '0.00';
           const sharesAdded = idxShares !== -1 ? parseNumberSafe(values[idxShares]) : 0;
           const loanAmount = idxLoanAmount !== -1 ? parseNumberSafe(values[idxLoanAmount]) : 0;
-          
+
           let farmerTypeRule = '';
           if (idxFarmerTypeRule !== -1 && values[idxFarmerTypeRule]) {
             const val = values[idxFarmerTypeRule].toLowerCase();
@@ -1449,52 +1251,33 @@ const Members = () => {
             else if (val.includes('large') || val.includes('big') || val.includes('मोठे')) farmerTypeRule = 'Large Farmer';
           }
 
-          let loanType = idxLoanType !== -1 ? values[idxLoanType] : 'Short Term';
-          if (loanType.toLowerCase().includes('medium') || loanType.toLowerCase().includes('m.t')) {
-            loanType = 'Medium Term';
-          } else {
-            loanType = 'Short Term';
-          }
+          let loanTypeRaw = idxLoanType !== -1 ? values[idxLoanType] : 'Short Term';
+          const loanType: 'Short Term' | 'Medium Term' =
+            loanTypeRaw.toLowerCase().includes('medium') || loanTypeRaw.toLowerCase().includes('m.t')
+              ? 'Medium Term'
+              : 'Short Term';
 
-          // Match member in current list
-          const member = members.find(m => m.memberNo === memberNo);
-          let error = '';
-          let activeLoanAmt = 0;
-          let realId = '';
-          let name = '';
-
-          if (!member) {
-            error = 'Member not found / सभासद सापडला नाही';
-          } else {
-            realId = member.id;
-            name = member.name;
-            if (member.loanPrincipal > 0) {
-              activeLoanAmt = member.loanPrincipal;
-              error = `Active loan ₹${member.loanPrincipal.toLocaleString()} / थकीत कर्ज आहे`;
-            }
-          }
-
-          parsedRows.push({
+          draftRows.push({
             id: `temp-${i}-${Date.now()}`,
-            realId,
+            realId: '',
             memberNo,
-            name,
+            name: '',
             landArea: land,
             shareAmount: sharesAdded,
             loanAmount,
             loanType,
             farmerTypeRule,
-            activeLoanAmt,
-            error
+            activeLoanAmt: 0,
+            error: ''
           });
         }
 
-        setBulkDisburseList(parsedRows);
+        setBulkDisburseList(validateBulkImportDisbursements(draftRows, members));
         setShowBulkDisburseModal(true);
 
       } catch (err) {
         console.error(err);
-        alert("Failed to parse Excel file.");
+        showToast('Excel फाईल वाचताना त्रुटी आली.', 'error');
       } finally {
         if (e.target) e.target.value = '';
       }
@@ -1503,63 +1286,28 @@ const Members = () => {
   };
 
   const revalidateBulkDisbursements = () => {
-    setBulkDisburseList(prev => 
-      prev.map(row => {
-        if (!row.realId) return row;
-        const member = members.find(m => m.id === row.realId);
-        if (!member) {
-          return { ...row, error: 'Member not found / सभासद सापडला नाही', activeLoanAmt: 0 };
-        }
-        if (member.loanPrincipal > 0) {
-          return { 
-            ...row, 
-            activeLoanAmt: member.loanPrincipal, 
-            error: `Active loan ₹${member.loanPrincipal.toLocaleString()} / थकीत कर्ज आहे` 
-          };
-        } else {
-          return { ...row, activeLoanAmt: 0, error: '' };
-        }
-      })
-    );
+    setBulkDisburseList(prev => validateBulkImportDisbursements(prev as BulkDisbursementDraftRow[], members));
   };
 
   const handleBulkRowChange = (id: string, field: string, value: any) => {
-    setBulkDisburseList(prev => prev.map(row => {
-      if (row.id === id) {
-        const updated = { ...row, [field]: value };
-        if (field === 'memberNo') {
-          const member = members.find(m => m.memberNo === value);
-          if (!member) {
-            updated.realId = '';
-            updated.name = '';
-            updated.activeLoanAmt = 0;
-            updated.error = 'Member not found / सभासद सापडला नाही';
-          } else {
-            updated.realId = member.id;
-            updated.name = member.name;
-            if (member.loanPrincipal > 0) {
-              updated.activeLoanAmt = member.loanPrincipal;
-              updated.error = `Active loan ₹${member.loanPrincipal.toLocaleString()} / थकीत कर्ज आहे`;
-            } else {
-              updated.activeLoanAmt = 0;
-              updated.error = '';
-            }
-          }
-        }
-        return updated;
-      }
-      return row;
-    }));
+    setBulkDisburseList(prev => {
+      const updatedList = (prev as BulkDisbursementDraftRow[]).map(row =>
+        row.id === id ? { ...row, [field]: value } : row
+      );
+      return validateBulkImportDisbursements(updatedList, members);
+    });
   };
 
   const handleBulkRowDelete = (id: string) => {
-    setBulkDisburseList(prev => prev.filter(row => row.id !== id));
+    setBulkDisburseList(prev => validateBulkImportDisbursements(prev.filter(row => row.id !== id), members));
   };
 
   const handleBulkDisburseSubmit = () => {
-    const hasErrors = bulkDisburseList.some(r => r.error);
+    const validated = validateBulkImportDisbursements(bulkDisburseList, members);
+    setBulkDisburseList(validated);
+    const hasErrors = validated.some(r => r.error);
     if (hasErrors) {
-      alert("Please resolve all warnings/errors or remove flagged members before submitting.");
+      showToast('कृपया सर्व लाल त्रुटी / दुबार नोंदी दुरुस्त करा किंवा काढा.', 'warning');
       return;
     }
 
@@ -1568,39 +1316,39 @@ const Members = () => {
   };
 
   const executeBulkDisburse = (mode: 'Cash' | 'Bank', bankId: string) => {
-    let count = 0;
-    let totalPrincipalDisbursed = 0;
-    let totalSharesDeducted = 0;
+    const validated = validateBulkImportDisbursements(bulkDisburseList, members);
+    if (validated.some(r => r.error)) {
+      setBulkDisburseList(validated);
+      showToast('यादीत अद्याप त्रुटी आहेत — कृपया आधी त्या दुरुस्त करा.', 'warning');
+      return;
+    }
 
-    bulkDisburseList.forEach(row => {
-      if (!row.realId || row.loanAmount <= 0) return;
-      
+    let count = 0;
+    validated.forEach((row, idx) => {
+      if (!row.realId || !Number.isFinite(Number(row.loanAmount)) || Number(row.loanAmount) <= 0) return;
+
       const customData = {
-        shareAmount: row.shareAmount,
-        loanAmount: row.loanAmount,
+        shareAmount: Number(row.shareAmount) || 0,
+        loanAmount: Number(row.loanAmount),
         date: bulkDate || format(new Date(), 'yyyy-MM-dd'),
         loanType: row.loanType,
         landArea: row.landArea,
         farmerTypeRule: row.farmerTypeRule
       };
 
-      handleSaveDisbursement(row.realId, customData, mode === 'Bank' ? bankId : undefined);
-      count++;
-      totalPrincipalDisbursed += row.loanAmount;
-      totalSharesDeducted += row.shareAmount;
+      const saved = handleSaveDisbursement(row.realId, customData, mode === 'Bank' ? bankId : undefined, idx);
+      if (saved) count++;
     });
 
-    if (mode === 'Bank' && bankId) {
-      setSocietyBanks(prev => prev.map(b => {
-        if (b.id === bankId) {
-          const netEffect = totalPrincipalDisbursed - totalSharesDeducted;
-          return { ...b, balance: b.balance - netEffect };
-        }
-        return b;
-      }));
+    if (count > 0) {
+      showToast(
+        `${count} सभासदांचे Excel कर्ज वाटप यशस्वीरित्या पूर्ण झाले! (${mode === 'Bank' ? 'बँक खात्यातून वजा' : 'रोख मधून वजा'})`,
+        'success',
+        'कर्ज वाटप पूर्ण'
+      );
+    } else {
+      showToast('वाटप करण्यासाठी वैध नोंदी आढळल्या नाहीत.', 'warning');
     }
-
-    alert(`Successfully processed loan disbursements for ${count} members! (${mode === 'Bank' ? 'बँक खात्यातून वजा' : 'रोख वजा'})`);
     setShowLoanImportModeModal(false);
     setShowBulkDisburseModal(false);
     setBulkDisburseList([]);
@@ -2299,6 +2047,29 @@ const Members = () => {
             <p className="text-sm text-slate-500 mt-2 text-right">{selectedMemberIds.length} members selected</p>
           </div>
 
+          {/* Quick Post-Disbursement Export Bar (Visible after Bulk Save clears selectedMemberIds) */}
+          {selectedMemberIds.length === 0 && disbursedLog.size > 0 && (
+            <div className="bg-emerald-50 dark:bg-emerald-900/20 p-3.5 rounded-xl border border-emerald-200 dark:border-emerald-800 flex flex-wrap items-center justify-between gap-2">
+              <div className="text-xs sm:text-sm font-bold text-emerald-800 dark:text-emerald-200">
+                ✓ या सत्रात {disbursedLog.size} सभासदांचे कर्ज वाटप जतन केले आहे — यादी एक्सपोर्ट किंवा शेअर करा:
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  onClick={handleExportDisbursedList}
+                  className="bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition shadow-sm"
+                >
+                  <FileSpreadsheet size={15} /> Export List
+                </button>
+                <button
+                  onClick={handleShareDisbursedList}
+                  className="bg-indigo-600 hover:bg-indigo-700 text-white px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition shadow-sm"
+                >
+                  <Share2 size={15} /> Share
+                </button>
+              </div>
+            </div>
+          )}
+
           {/* Disbursement Form Area */}
           {selectedMemberIds.length > 0 && (
             <div className="bg-white dark:bg-slate-800 p-4 rounded-xl shadow-lg border border-indigo-100 dark:border-slate-700">
@@ -2368,7 +2139,7 @@ const Members = () => {
                   <thead>
                     <tr className="text-slate-500 dark:text-slate-400 text-sm border-b dark:border-slate-700">
                       <th className="pb-3 pl-2">Name</th>
-                      <th className="pb-3 w-28">Land (Ha.R)</th>
+                      <th className="pb-3 w-28">Land (एकर)</th>
                       <th className="pb-3 w-32">Shares (+)</th>
                       <th className="pb-3 w-40">Loan Amount (₹)</th>
                       <th className="pb-3 w-36">Date</th>
@@ -2388,8 +2159,7 @@ const Members = () => {
                         loanType: bulkType || member.loanType || 'Short Term'
                       };
                       const ratePerAcre = settings.nclRatePerAcre || 32000;
-                      const landVal = parseFloat(data.landArea ?? member.landArea ?? '0') || 0;
-                      const maxLimit = landVal * ratePerAcre;
+                      const maxLimit = calculateMaxCropLoanLimit(data.landArea ?? member.landArea, ratePerAcre);
                       const isSaved = disbursedLog.has(id);
 
                       return (
@@ -2411,7 +2181,7 @@ const Members = () => {
                               type="number"
                               value={data.shareAmount || ''}
                               placeholder="0"
-                              onChange={e => handleDisbursementChange(id, 'shareAmount', parseFloat(e.target.value))}
+                              onChange={e => handleDisbursementChange(id, 'shareAmount', e.target.value === '' ? 0 : (parseFloat(e.target.value) || 0))}
                               className="w-full p-2 border rounded bg-slate-50 dark:bg-slate-700 outline-none focus:ring-2 focus:ring-blue-500 text-slate-800 dark:text-white"
                             />
                           </td>
@@ -2420,12 +2190,12 @@ const Members = () => {
                               type="number"
                               value={data.loanAmount || ''}
                               placeholder="Principal"
-                              onChange={e => handleDisbursementChange(id, 'loanAmount', parseFloat(e.target.value))}
-                              className={`w-full p-2 border rounded bg-slate-50 dark:bg-slate-700 outline-none focus:ring-2 focus:ring-blue-500 font-bold ${data.loanAmount > maxLimit ? 'border-red-500 focus:ring-red-500 text-red-600 dark:text-red-400' : 'text-slate-800 dark:text-white'}`}
+                              onChange={e => handleDisbursementChange(id, 'loanAmount', e.target.value === '' ? 0 : (parseFloat(e.target.value) || 0))}
+                              className={`w-full p-2 border rounded bg-slate-50 dark:bg-slate-700 outline-none focus:ring-2 focus:ring-blue-500 font-bold ${maxLimit > 0 && data.loanAmount > maxLimit ? 'border-red-500 focus:ring-red-500 text-red-600 dark:text-red-400' : 'text-slate-800 dark:text-white'}`}
                             />
                             <div className="text-[9px] mt-1 font-bold text-slate-400 dark:text-slate-500 flex flex-col gap-0.5">
                               <span>मर्यादा: ₹{maxLimit.toLocaleString()}</span>
-                              {data.loanAmount > maxLimit && (
+                              {maxLimit > 0 && data.loanAmount > maxLimit && (
                                 <span className="text-red-500 animate-pulse">⚠️ मर्यादा ओलांडली</span>
                               )}
                             </div>
@@ -2460,11 +2230,13 @@ const Members = () => {
                             </select>
                           </td>
                           <td className="py-3">
-                            <button 
-                              onClick={() => handleSingleDisburseClick(id)} 
-                              className={`px-4 py-2 rounded-lg text-sm font-bold shadow-sm transition ${isSaved ? 'bg-emerald-500 text-white hover:bg-emerald-600' : 'bg-blue-600 text-white hover:bg-blue-700'}`}
+                            <button
+                              type="button"
+                              disabled={isSaved}
+                              onClick={() => handleSingleDisburseClick(id)}
+                              className={`px-4 py-2 rounded-lg text-sm font-bold shadow-sm transition ${isSaved ? 'bg-emerald-600 text-white opacity-80 cursor-default' : 'bg-blue-600 text-white hover:bg-blue-700'}`}
                             >
-                              {isSaved ? 'Saved' : 'Save'}
+                              {isSaved ? 'Saved ✓' : 'Save'}
                             </button>
                           </td>
                         </tr>
@@ -2491,22 +2263,40 @@ const Members = () => {
                 <span className="text-sm font-bold text-slate-700 dark:text-slate-300">कालावधी प्रकार:</span>
                 <select
                   value={historyFilterType}
-                  onChange={e => setHistoryFilterType(e.target.value as any)}
+                  onChange={e => setHistoryFilterType(e.target.value as HistoryFilterType)}
                   className="p-2 border rounded-lg bg-slate-50 dark:bg-slate-900 border-slate-300 dark:border-slate-700 text-sm font-bold text-slate-800 dark:text-white outline-none focus:ring-2 focus:ring-blue-500"
                 >
                   <option value="date">विशिष्ट तारीख (Single Date)</option>
                   <option value="current_fy">चालू आर्थिक वर्ष (Current FY)</option>
                   <option value="previous_fy">मागील आर्थिक वर्ष (Previous FY)</option>
+                  <option value="custom">तारीख कालावधी निवडा (Custom Range)</option>
                 </select>
               </div>
               {historyFilterType === 'date' && (
                 <div className="flex items-center gap-2">
                   <span className="text-sm font-bold text-slate-700 dark:text-slate-300">तारीख / Date:</span>
-                  <input 
-                    type="date" 
-                    value={historyDate} 
-                    onChange={e => setHistoryDate(e.target.value)} 
-                    className="p-2 border rounded-lg bg-slate-50 dark:bg-slate-900 border-slate-300 dark:border-slate-700 text-sm font-bold text-slate-800 dark:text-white outline-none focus:ring-2 focus:ring-blue-500" 
+                  <input
+                    type="date"
+                    value={historyDate}
+                    onChange={e => setHistoryDate(e.target.value)}
+                    className="p-2 border rounded-lg bg-slate-50 dark:bg-slate-900 border-slate-300 dark:border-slate-700 text-sm font-bold text-slate-800 dark:text-white outline-none focus:ring-2 focus:ring-blue-500"
+                  />
+                </div>
+              )}
+              {historyFilterType === 'custom' && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    type="date"
+                    value={historyCustomStart}
+                    onChange={e => setHistoryCustomStart(e.target.value)}
+                    className="p-2 border rounded-lg bg-slate-50 dark:bg-slate-900 border-slate-300 dark:border-slate-700 text-xs font-bold text-slate-800 dark:text-white"
+                  />
+                  <span className="text-xs font-bold text-slate-500">ते</span>
+                  <input
+                    type="date"
+                    value={historyCustomEnd}
+                    onChange={e => setHistoryCustomEnd(e.target.value)}
+                    className="p-2 border rounded-lg bg-slate-50 dark:bg-slate-900 border-slate-300 dark:border-slate-700 text-xs font-bold text-slate-800 dark:text-white"
                   />
                 </div>
               )}
@@ -2555,9 +2345,7 @@ const Members = () => {
                     खरीप पीक कर्ज वाटप स्टेटमेंट (गोषवारा)
                   </h3>
                   <p className="text-sm text-slate-500 dark:text-slate-400 mt-0.5 font-bold">
-                    {historyFilterType === 'date' && `तारीख: ${historyDate} | हंगाम: २०२६-२७`}
-                    {historyFilterType === 'current_fy' && `कालावधी: चालू आर्थिक वर्ष | हंगाम: २०२६-२७`}
-                    {historyFilterType === 'previous_fy' && `कालावधी: मागील आर्थिक वर्ष | हंगाम: २०२५-२६`}
+                    {historyBounds.subtitleText}
                   </p>
                 </div>
                 <div className="flex justify-center sm:justify-end">
@@ -2577,7 +2365,7 @@ const Members = () => {
                       <th className="p-2.5 border border-slate-300 dark:border-slate-600 w-16">अ. क्र.</th>
                       <th className="p-2.5 border border-slate-300 dark:border-slate-600 text-left pl-4">कर्ज वाटप तपशिल</th>
                       <th className="p-2.5 border border-slate-300 dark:border-slate-600 w-24">सभासद</th>
-                      <th className="p-2.5 border border-slate-300 dark:border-slate-600 w-32">आराजी (Land)</th>
+                      <th className="p-2.5 border border-slate-300 dark:border-slate-600 w-32">क्षेत्र (एकर)</th>
                       <th className="p-2.5 border border-slate-300 dark:border-slate-600 w-36">कर्ज रक्कम (₹)</th>
                       <th className="p-2.5 border border-slate-300 dark:border-slate-600 w-36">हिस्से रक्कम (₹)</th>
                       <th className="p-2.5 border border-slate-300 dark:border-slate-600 w-36">देय रक्कम (₹)</th>
@@ -2765,21 +2553,14 @@ const Members = () => {
                   {disbursementsOnHistoryDate.length === 0 ? (
                     <tr>
                       <td colSpan={8} className="p-8 text-center text-slate-500 dark:text-slate-400 font-medium">
-                        निवडलेल्या तारखेला (`{historyDate}`) कोणतेही कर्ज वाटप सापडले नाही.
+                        {historyFilterType === 'date'
+                          ? `निवडलेल्या तारखेला (${historyDate}) कोणतेही कर्ज वाटप सापडले नाही.`
+                          : `${historyBounds.subtitleText} मध्ये कोणतेही कर्ज वाटप सापडले नाही.`}
                       </td>
                     </tr>
                   ) : disbursementsOnHistoryDate.map((item) => {
-                    const m = members.find(x => x.id === item.memberId);
+                    const m = item.memberId ? membersMap.get(item.memberId) : undefined;
                     if (!m) return null;
-
-                    // Get shares added on same date
-                    const shareTxn = transactions.find(t => 
-                      t.memberId === m.id && 
-                      t.date === item.date && 
-                      t.accountType === AccountType.SHARES && 
-                      t.type === TransactionType.CREDIT
-                    );
-                    const sharesAdded = shareTxn ? shareTxn.amount : 0;
 
                     return (
                       <tr key={item.id} className="hover:bg-slate-50 dark:hover:bg-slate-700/50">
@@ -2792,12 +2573,12 @@ const Members = () => {
                         </td>
                         <td className="p-3 text-slate-500 dark:text-slate-400">{m.village}</td>
                         <td className="p-3 font-bold text-blue-600 dark:text-blue-400">{m.loanAccountNo || 'N/A'}</td>
-                        <td className="p-3 text-right text-indigo-600 dark:text-indigo-400 font-bold">₹{(sharesAdded || 0).toLocaleString()}</td>
+                        <td className="p-3 text-right text-indigo-600 dark:text-indigo-400 font-bold">₹{(item.sharesAdded || 0).toLocaleString()}</td>
                         <td className="p-3 text-right text-emerald-600 dark:text-emerald-400 font-black">₹{item.amount.toLocaleString()}</td>
                         <td className="p-3 text-slate-500 dark:text-slate-400">{item.date}</td>
                         <td className="p-3 text-slate-600 dark:text-slate-300 font-medium">
                           <span className="px-2 py-0.5 bg-slate-100 dark:bg-slate-700 rounded text-xs">
-                            {m.loanType || 'Short Term'}
+                            {item.loanType}
                           </span>
                         </td>
                       </tr>
@@ -3142,7 +2923,7 @@ const Members = () => {
                     <tr className="bg-slate-50 dark:bg-slate-700/50 text-slate-600 dark:text-slate-300 border-b dark:border-slate-700 font-semibold text-sm">
                       <th className="p-3">Member No</th>
                       <th className="p-3">Name</th>
-                      <th className="p-3">Land (Ha.R)</th>
+                      <th className="p-3">Land (एकर / Acres)</th>
                       <th className="p-3">Shares Added (₹)</th>
                       <th className="p-3">Loan Amount (₹)</th>
                       <th className="p-3">Loan Type</th>
@@ -3178,19 +2959,21 @@ const Members = () => {
                           />
                         </td>
                         <td className="p-2">
-                          <input 
-                            type="number" 
+                          <input
+                            type="number"
+                            min="0"
                             className="w-24 p-1 border dark:border-slate-600 rounded bg-white dark:bg-slate-700 text-slate-900 dark:text-white text-right"
-                            value={row.shareAmount} 
-                            onChange={(e) => handleBulkRowChange(row.id, 'shareAmount', Number(e.target.value))}
+                            value={row.shareAmount}
+                            onChange={(e) => handleBulkRowChange(row.id, 'shareAmount', e.target.value === '' ? 0 : (Number(e.target.value) || 0))}
                           />
                         </td>
                         <td className="p-2">
-                          <input 
-                            type="number" 
+                          <input
+                            type="number"
+                            min="0"
                             className="w-28 p-1 border dark:border-slate-600 rounded bg-white dark:bg-slate-700 text-slate-900 dark:text-white text-right font-semibold"
-                            value={row.loanAmount} 
-                            onChange={(e) => handleBulkRowChange(row.id, 'loanAmount', Number(e.target.value))}
+                            value={row.loanAmount}
+                            onChange={(e) => handleBulkRowChange(row.id, 'loanAmount', e.target.value === '' ? 0 : (Number(e.target.value) || 0))}
                           />
                         </td>
                         <td className="p-2">
