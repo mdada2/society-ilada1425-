@@ -1,6 +1,6 @@
 import XLSXStyle from 'xlsx-js-style';
 import { differenceInDays } from 'date-fns';
-import { Member, Transaction, AppSettings } from '../types';
+import { Member, Transaction, AppSettings, SocietyBank } from '../types';
 import { calculateLoanInterest } from './loanCalculator';
 import { downloadBlob } from './downloadUtils';
 
@@ -180,7 +180,9 @@ const normalizeYmdDate = (value?: string | null): string => {
   return clean;
 };
 
-const parseLocalYmdDate = (value?: string | null): Date => {
+export { normalizeYmdDate };
+
+export const parseLocalYmdDate = (value?: string | null): Date => {
   const ymd = normalizeYmdDate(value);
   if (!ymd) return new Date(NaN);
   const parts = ymd.split('-');
@@ -198,21 +200,29 @@ const parseLocalYmdDate = (value?: string | null): Date => {
 export const getFinancialYearStart = (d: Date): number =>
   d.getMonth() >= 3 ? d.getFullYear() : d.getFullYear() - 1;
 
-const extractLoanPrincipalRepaid = (t: Transaction): number => {
-  const basePrin = typeof t.principalPaid === 'number'
+export const extractLoanPrincipalCashPaid = (t: Transaction): number => {
+  if (t.isGovtWaiver) return 0;
+  return typeof t.principalPaid === 'number'
     ? Math.max(0, t.principalPaid)
-    : Math.max(0, (t.amount || 0) - (t.interestPaid || 0));
-  let waivedPrin = 0;
-  if (!t.isGovtWaiver) {
-    if (t.waivedAmount && t.waivedAmount > 0) {
-      waivedPrin = t.waivedAmount;
-    } else if (t.details) {
-      const match = t.details.match(/कर्ज माफी: ₹(\d+)/);
-      if (match) waivedPrin = parseInt(match[1], 10) || 0;
-    }
-  }
-  return basePrin + waivedPrin;
+    : Math.max(0, (Number(t.amount) || 0) - (Number(t.interestPaid) || 0));
 };
+
+export const extractLoanWaiverAmount = (t: Transaction): number => {
+  if (t.isGovtWaiver) {
+    if (typeof t.waivedAmount === 'number' && t.waivedAmount > 0) return t.waivedAmount;
+    if (typeof t.principalPaid === 'number') return Math.max(0, t.principalPaid);
+    return Math.max(0, (Number(t.amount) || 0) - (Number(t.interestPaid) || 0));
+  }
+  if (t.waivedAmount && t.waivedAmount > 0) return t.waivedAmount;
+  if (t.details) {
+    const match = t.details.match(/कर्ज माफी: ₹(\d+)/);
+    if (match) return parseInt(match[1], 10) || 0;
+  }
+  return 0;
+};
+
+export const extractLoanPrincipalRepaid = (t: Transaction): number =>
+  extractLoanPrincipalCashPaid(t) + extractLoanWaiverAmount(t);
 
 interface ResolvedDemandLoanState {
   loanDateStr: string;
@@ -909,73 +919,133 @@ export const buildDemandSummarySheet = (params: {
 
 // --- Dr. P. Deshmukh Govt Scheme Computation & Builders ---
 
+const isMediumTermLoanTxn = (t: Transaction): boolean => {
+  const d = String(t.details || '').toLowerCase();
+  return d.includes('medium term') || d.includes('मध्यम') || d.includes('mt loan');
+};
+
 export const computeDeshmukhIncentiveData = (
   members: Member[],
   transactions: Transaction[],
   deshmukhFY: string
 ) => {
-  const startYear = parseInt(deshmukhFY.split('-')[0]);
+  const startYear = parseInt(deshmukhFY.split('-')[0], 10);
   const endYear = startYear + 1;
-  const startDate = new Date(`${startYear}-04-01`);
-  const endDate = new Date(`${endYear}-03-31`);
-  const deshmukCutoff = new Date(`${endYear}-06-30`);
+  const fyStartStr = `${startYear}-04-01`;
+  const fyEndStr = `${endYear}-03-31`;
+  const cutoffStr = `${endYear}-06-30`;
+
+  const startDate = parseLocalYmdDate(fyStartStr);
+  const endDate = parseLocalYmdDate(fyEndStr);
+  const deshmukCutoff = parseLocalYmdDate(cutoffStr);
 
   const allResolvedIncentiveData = members
     .map(m => {
-      const fyDebits = transactions.filter(t =>
-        t.memberId === m.id && t.type === 'Debit' && t.accountType === 'Loan' &&
-        new Date(t.date) >= startDate && new Date(t.date) <= endDate
-      );
-      const totalDisbursed = fyDebits.reduce((sum, t) => sum + t.amount, 0);
+      const fyDebitsAll = transactions
+        .filter(t => {
+          if (t.memberId !== m.id || t.type?.toLowerCase().trim() !== 'debit' || t.accountType?.toLowerCase().trim() !== 'loan') {
+            return false;
+          }
+          const d = parseLocalYmdDate(t.date);
+          return !isNaN(d.getTime()) && d >= startDate && d <= endDate;
+        })
+        .sort((a, b) => normalizeYmdDate(a.date).localeCompare(normalizeYmdDate(b.date)));
 
-      const repaymentsBeforeCutoff = transactions.filter(t =>
-        t.memberId === m.id && t.type === 'Credit' && t.accountType === 'Loan' &&
-        new Date(t.date) >= startDate && new Date(t.date) <= deshmukCutoff
-      );
-      const totalRepaidBeforeCutoff = repaymentsBeforeCutoff.reduce(
-        (sum, t) => sum + (t.principalPaid || Math.max(0, t.amount - (t.interestPaid || 0))), 0
-      );
-
-      const repaymentsAfterCutoff = transactions.filter(t =>
-        t.memberId === m.id && t.type === 'Credit' && t.accountType === 'Loan' &&
-        new Date(t.date) > deshmukCutoff
-      );
-      const totalRepaidAfterCutoff = repaymentsAfterCutoff.reduce(
-        (sum, t) => sum + (t.principalPaid || Math.max(0, t.amount - (t.interestPaid || 0))), 0
-      );
-
-      const currentLoanDateStr = m.originalLoanDate || m.lastLoanCalculationDate;
-      const currentLoanInFY = currentLoanDateStr && new Date(currentLoanDateStr) >= startDate && new Date(currentLoanDateStr) <= endDate;
-
-      if (totalDisbursed === 0 && repaymentsBeforeCutoff.length === 0 && repaymentsAfterCutoff.length === 0 && !currentLoanInFY) {
+      // Only Short-Term Crop Loans qualify for Dr. Panjabrao Deshmukh Interest Subvention
+      const fyDebits = fyDebitsAll.filter(t => !isMediumTermLoanTxn(t));
+      if (fyDebitsAll.length > 0 && fyDebits.length === 0) {
+        return null; // All FY loans were Medium Term
+      }
+      if (fyDebits.length === 0 && m.loanType === 'Medium Term') {
         return null;
       }
 
-      let loanDate = `${startYear}-04-01`;
-      if (fyDebits.length > 0) {
-        loanDate = [...fyDebits].sort((a, b) => a.date.localeCompare(b.date))[0].date;
-      } else if (currentLoanInFY) {
-        loanDate = currentLoanDateStr!;
-      } else if (repaymentsBeforeCutoff.length > 0) {
-        loanDate = [...repaymentsBeforeCutoff].sort((a, b) => a.date.localeCompare(b.date))[0].previousLoanCalculationDate || `${startYear}-04-01`;
+      const totalDisbursed = fyDebits.reduce((sum, t) => sum + (Number(t.amount) || 0), 0);
+
+      const currentLoanDateStr = normalizeYmdDate(m.originalLoanDate || m.lastLoanCalculationDate);
+      const currentLoanDateObj = parseLocalYmdDate(currentLoanDateStr);
+      const currentLoanInFY = Boolean(
+        currentLoanDateStr &&
+        !isNaN(currentLoanDateObj.getTime()) &&
+        currentLoanDateObj >= startDate &&
+        currentLoanDateObj <= endDate
+      );
+
+      // Cash/Bank prompt credits inside the FY + grace window up to June 30 of endYear (never Govt Waivers!)
+      const candidateCredits = transactions
+        .filter(t => {
+          if (t.memberId !== m.id || t.type?.toLowerCase().trim() !== 'credit' || t.accountType?.toLowerCase().trim() !== 'loan') {
+            return false;
+          }
+          if (t.isGovtWaiver) return false;
+          const d = parseLocalYmdDate(t.date);
+          return !isNaN(d.getTime()) && d >= startDate && d <= deshmukCutoff;
+        })
+        .sort((a, b) => normalizeYmdDate(a.date).localeCompare(normalizeYmdDate(b.date)));
+
+      // Legacy fallback only when we have concrete FY evidence (currentLoanInFY OR previousLoanCalculationDate in target FY)
+      const legacyCreditWithFyPrevDate = candidateCredits.find(t => {
+        if (!t.previousLoanCalculationDate) return false;
+        const prevD = parseLocalYmdDate(t.previousLoanCalculationDate);
+        return !isNaN(prevD.getTime()) && prevD >= startDate && prevD <= endDate;
+      });
+
+      if (totalDisbursed === 0 && !currentLoanInFY && !legacyCreditWithFyPrevDate) {
+        return null;
       }
 
-      let principal = totalDisbursed || (totalRepaidBeforeCutoff + totalRepaidAfterCutoff);
-      if (principal === 0 && currentLoanInFY) principal = m.loanPrincipal;
+      let loanDate = fyStartStr;
+      if (fyDebits.length > 0) {
+        loanDate = normalizeYmdDate(fyDebits[0].date);
+      } else if (currentLoanInFY) {
+        loanDate = currentLoanDateStr;
+      } else if (legacyCreditWithFyPrevDate?.previousLoanCalculationDate) {
+        loanDate = normalizeYmdDate(legacyCreditWithFyPrevDate.previousLoanCalculationDate);
+      }
+
+      const loanDateObj = parseLocalYmdDate(loanDate);
+      if (isNaN(loanDateObj.getTime()) || loanDateObj < startDate || loanDateObj > endDate) {
+        return null;
+      }
+
+      // Filter credits that belong strictly on or after this FY's loan disbursement date up to 30 June cutoff
+      const eligibleWindowCredits = candidateCredits.filter(t => {
+        const d = parseLocalYmdDate(t.date);
+        return !isNaN(d.getTime()) && d >= loanDateObj && d <= deshmukCutoff;
+      });
+
+      // Avoid picking credits from a newer next-FY loan taken in Apr-Jun (if target FY loan closed before it)
+      let principal = totalDisbursed;
+      if (principal <= 0) {
+        const paidInWindow = eligibleWindowCredits.reduce((sum, t) => sum + extractLoanPrincipalCashPaid(t), 0);
+        const outstanding = currentLoanInFY ? Math.max(0, Number(m.loanPrincipal) || 0) : 0;
+        principal = paidInWindow + outstanding;
+      }
       if (principal <= 0) return null;
 
-      const isRepaid = totalRepaidBeforeCutoff >= (principal - 5) && totalRepaidAfterCutoff === 0;
-      if (!isRepaid) return null;
-
-      let repaymentDateStr = `${endYear}-06-30`;
-      if (repaymentsBeforeCutoff.length > 0) {
-        const sorted = [...repaymentsBeforeCutoff].sort((a, b) => a.date.localeCompare(b.date));
-        repaymentDateStr = sorted[sorted.length - 1].date;
+      // Chronologically accumulate principal repayments until this FY loan reaches zero (stops before counting next-FY repayments!)
+      let cumulativeRepaid = 0;
+      let closingCreditDate = '';
+      for (const t of eligibleWindowCredits) {
+        const paid = extractLoanPrincipalCashPaid(t);
+        if (paid <= 0) continue;
+        cumulativeRepaid += paid;
+        closingCreditDate = normalizeYmdDate(t.date);
+        if (cumulativeRepaid >= principal - 5) {
+          break;
+        }
       }
 
-      const days = differenceInDays(new Date(repaymentDateStr), new Date(loanDate));
-      const productValue = principal * days;
-      const incentive = Math.round((principal * days * 0.03) / 365);
+      const isRepaidInCutoff = cumulativeRepaid >= principal - 5;
+      if (!isRepaidInCutoff || !closingCreditDate) return null;
+
+      const repaymentDateObj = parseLocalYmdDate(closingCreditDate);
+      const days = Math.max(0, differenceInDays(repaymentDateObj, loanDateObj));
+      // Dr. Panjabrao Deshmukh scheme caps eligible short-term crop loan principal at ₹3,00,000
+      const eligiblePrincipal = Math.min(300000, principal);
+      const productValue = eligiblePrincipal * days;
+      const incentive = Math.round((productValue * 0.03) / 365);
+      if (incentive <= 0) return null;
 
       return {
         realId: m.id,
@@ -983,20 +1053,18 @@ export const computeDeshmukhIncentiveData = (
         category: m.category,
         village: m.village,
         loanDate,
-        repaymentDate: repaymentDateStr,
+        repaymentDate: closingCreditDate,
         days,
-        principal,
+        principal: eligiblePrincipal,
+        actualPrincipal: principal,
+        isCapped3Lakh: principal > 300000,
         product: productValue,
         subsidy: incentive,
         bankAccount: m.bankAccountNo || 'N/A',
         ledgerPageNo: m.ledgerPageNo || ''
       };
     })
-    .filter((item): item is NonNullable<typeof item> => {
-      if (!item) return false;
-      const parsedLoanDate = new Date(item.loanDate);
-      return parsedLoanDate >= startDate && parsedLoanDate <= endDate;
-    })
+    .filter((item): item is NonNullable<typeof item> => Boolean(item))
     .sort((a, b) => compareLedgerPageAsc(a.ledgerPageNo, b.ledgerPageNo, a.name, b.name));
 
   const getCategoryLabel = (cat: string) => {
@@ -1036,15 +1104,31 @@ export const computeDeshmukhIncentiveData = (
   return { startYear, endYear, allResolvedIncentiveData, summaryData };
 };
 
+const pickPrimarySocietyBank = (societyBanks?: SocietyBank[]) => {
+  if (!societyBanks || societyBanks.length === 0) return undefined;
+  return (
+    societyBanks.find(b => String(b.accountType || '').toLowerCase() === 'kcc' || String(b.bankName || '').toLowerCase().includes('kcc')) ||
+    societyBanks[0]
+  );
+};
+
 export const buildDeshmukhDetailedSheet = (
   incentiveData: any[],
   startYear: number,
   endYear: number,
   deshmukhCategory: string,
-  fmtDateDMY: (d: string) => string
+  fmtDateDMY: (d: string) => string,
+  settings?: Partial<AppSettings>,
+  societyBanks?: SocietyBank[]
 ) => {
   const ws: any = {};
   const merges: any[] = [];
+
+  const primaryBank = pickPrimarySocietyBank(societyBanks);
+  const branchText = primaryBank?.branchName?.trim() || 'केशोरी';
+  const ifscText = primaryBank?.ifscCode?.trim() || 'UTIB0SGDC01';
+  const accountText = primaryBank?.accountNo?.trim() || '०२००३०२०००००००२';
+  const societyTitle = settings?.societyName?.trim() || 'आदिवासी विविध कार्यकारी सहकारी संस्था मर्या. ईळदा र.नं. १४२५';
 
   const getCategoryHeaderLabel = (cat: string) => {
     switch (cat) {
@@ -1077,19 +1161,19 @@ export const buildDeshmukhDetailedSheet = (
 
   ws['A1'] = { v: 'डॉ.पंजाबराव देशमुख व्याज सवलत योजना - व्याज सवलत अनुदान मागणी प्रस्ताव', t: 's', s: subtitleStyle };
   merges.push({ s: { r: 0, c: 0 }, e: { r: 0, c: 14 } });
-  ws['A2'] = { v: 'आदिवासी विविध कार्यकारी सहकारी संस्था मर्या. ईळदा र.नं. १४२५', t: 's', s: subtitleStyle };
+  ws['A2'] = { v: societyTitle, t: 's', s: subtitleStyle };
   merges.push({ s: { r: 1, c: 0 }, e: { r: 1, c: 14 } });
   ws['A3'] = { v: 'तालुका:- अर्जुनी/मोरगाव जिल्हा:- गोंदिया', t: 's', s: subtitleStyle };
   merges.push({ s: { r: 2, c: 0 }, e: { r: 2, c: 14 } });
 
-  ws['A5'] = { v: 'बँक शाखा:- केशोरी', t: 's', s: metaStyleLeft };
+  ws['A5'] = { v: `बँक शाखा:- ${branchText}`, t: 's', s: metaStyleLeft };
   merges.push({ s: { r: 4, c: 0 }, e: { r: 4, c: 3 } });
-  ws['E5'] = { v: 'IFS Code:- UTIB0SGDC01', t: 's', s: metaStyleCenter };
+  ws['E5'] = { v: `IFS Code:- ${ifscText}`, t: 's', s: metaStyleCenter };
   merges.push({ s: { r: 4, c: 4 }, e: { r: 4, c: 8 } });
-  ws['J5'] = { v: 'खाते क्र. : - ०२००३०२०००००००२', t: 's', s: metaStyleRight };
+  ws['J5'] = { v: `खाते क्र. :- ${accountText}`, t: 's', s: metaStyleRight };
   merges.push({ s: { r: 4, c: 9 }, e: { r: 4, c: 14 } });
 
-  ws['A6'] = { v: `पिक कर्ज वाटप वर्ष/कालावधी :- ०१/०४/${startYear} ते ३०/०६/${endYear}`, t: 's', s: metaStyleLeft };
+  ws['A6'] = { v: `पिक कर्ज वाटप वर्ष :- ०१/०४/${startYear} ते ३१/०३/${endYear} (परतफेड कटऑफ: ३०/०६/${endYear})`, t: 's', s: metaStyleLeft };
   merges.push({ s: { r: 5, c: 0 }, e: { r: 5, c: 9 } });
   ws['K6'] = { v: `प्रवर्ग - ${getCategoryHeaderLabel(deshmukhCategory)}`, t: 's', s: metaStyleRight };
   merges.push({ s: { r: 5, c: 10 }, e: { r: 5, c: 14 } });
@@ -1161,7 +1245,7 @@ export const buildDeshmukhDetailedSheet = (
   rowIdx++;
 
   const formattedTotal = incentiveData.length < 10 ? `०${incentiveData.length}` : String(incentiveData.length);
-  const certText = `प्रमाणित करण्यात येते कि , १) उक्त विवरणपत्राप्रमाणे नमुद ०१ ते ${formattedTotal} लाभार्थी संस्थेचे कर्जदार असुन विवरणपत्रात नमुद कर्जे ही पीक आहेत. २) सदर कर्जाची उचल दिनांक ०१/०४/${startYear} नंतर झाली आहे. ३) उचल केलेल्या पीक कर्जाची विहीत मुदतीत संपुर्ण वसुली झाली आहे व सदर शेतकरी डॉ. पंजाबराव देशमुख व्याज सवलत योजने अंतर्गत लाभास पात्र आहेत.`;
+  const certText = `प्रमाणित करण्यात येते कि , १) उक्त विवरणपत्राप्रमाणे नमुद ०१ ते ${formattedTotal} लाभार्थी संस्थेचे कर्जदार असुन विवरणपत्रात नमुद कर्जे ही अल्पमुदत पीक कर्जे आहेत (रु. ३ लाखापर्यंत). २) सदर कर्जाची उचल दिनांक ०१/०४/${startYear} ते ३१/०३/${endYear} दरम्यान झाली आहे. ३) उचल केलेल्या पीक कर्जाची ३०/०६/${endYear} या विहीत मुदतीत संपुर्ण वसुली झाली आहे व सदर शेतकरी डॉ. पंजाबराव देशमुख व्याज सवलत योजने अंतर्गत लाभास पात्र आहेत.`;
   ws[XLSXStyle.utils.encode_cell({ r: rowIdx, c: 0 })] = { v: certText, t: 's', s: certStyleBody };
   merges.push({ s: { r: rowIdx, c: 0 }, e: { r: rowIdx + 2, c: 14 } });
 
@@ -1179,10 +1263,16 @@ export const buildDeshmukhSummarySheet = (
   summaryData: any[],
   deshmukhFY: string,
   startYear: number,
-  endYear: number
+  endYear: number,
+  settings?: Partial<AppSettings>,
+  societyBanks?: SocietyBank[]
 ) => {
   const ws: any = {};
   const merges: any[] = [];
+
+  const primaryBank = pickPrimarySocietyBank(societyBanks);
+  const societyTitle = settings?.societyName?.trim() || 'आदिवासी विविध कार्यकारी सहकारी संस्था मर्यादित ईळदा र. नं. १४२५';
+  const branchText = primaryBank?.branchName?.trim() || 'केशोरी';
 
   const titleStyle = { font: { name: 'Calibri', sz: 10, bold: true }, alignment: { horizontal: 'center', vertical: 'center' } };
   const subtitleStyle = { font: { name: 'Calibri', sz: 12, bold: true }, alignment: { horizontal: 'center', vertical: 'center' } };
@@ -1199,15 +1289,15 @@ export const buildDeshmukhSummarySheet = (
   const totalStyle = { font: { name: 'Calibri', sz: 9, bold: true }, alignment: { horizontal: 'center', vertical: 'center' }, fill: { fgColor: { rgb: 'F1F5F9' } }, border: totalBorder };
   const totalStyleRight = { font: { name: 'Calibri', sz: 9, bold: true }, alignment: { horizontal: 'right', vertical: 'center' }, fill: { fgColor: { rgb: 'F1F5F9' } }, border: totalBorder };
 
-  ws['A1'] = { v: 'संस्थेचे नाव :- आदिवासी विविध कार्यकारी सहकारी संस्था मर्यादित ईळदा र. नं. १४२५', t: 's', s: subtitleStyle };
+  ws['A1'] = { v: `संस्थेचे नाव :- ${societyTitle}`, t: 's', s: subtitleStyle };
   merges.push({ s: { r: 0, c: 0 }, e: { r: 0, c: 8 } });
   ws['A2'] = { v: 'डॉ. पंजाबराव देशमुख ३% दराने पीक प्रोत्साहन व्याज सवलत योजना अनुदान मागणी प्रस्ताव', t: 's', s: subtitleStyle };
   merges.push({ s: { r: 1, c: 0 }, e: { r: 1, c: 8 } });
-  ws['A4'] = { v: 'बँकेचे व शाखेचे नाव :- केशोरी', t: 's', s: metaStyleLeft };
+  ws['A4'] = { v: `बँकेचे व शाखेचे नाव :- ${branchText}`, t: 's', s: metaStyleLeft };
   merges.push({ s: { r: 3, c: 0 }, e: { r: 3, c: 3 } });
   ws['G4'] = { v: `हंगाम वर्ष (कर्ज वाटप) :- ${deshmukhFY}`, t: 's', s: metaStyleRight };
   merges.push({ s: { r: 3, c: 6 }, e: { r: 3, c: 8 } });
-  ws['A5'] = { v: `पिक कर्ज वाटप वर्ष/कालावधी :- ०१/०४/${startYear} ते ३०/०६/${endYear}   ( एकत्रीकरण )`, t: 's', s: titleStyle };
+  ws['A5'] = { v: `पिक कर्ज वाटप वर्ष :- ०१/०४/${startYear} ते ३१/०३/${endYear} (कटऑफ: ३०/०६/${endYear}) (एकत्रीकरण)`, t: 's', s: titleStyle };
   merges.push({ s: { r: 4, c: 0 }, e: { r: 4, c: 8 } });
 
   const headers1 = ['अ. क्र.', 'प्रकार', 'पिकाचे नाव', 'सभासद संख्या', 'कर्जवाटप रक्कम', 'कर्ज परतफेड', 'प्रॉडक्ट', '३% व्याज सवलत रुपये', 'एकूण व्याज सवलत लाभाची रक्कम'];
@@ -1218,7 +1308,7 @@ export const buildDeshmukhSummarySheet = (
 
   let rowIdx = 8;
   const allDataRows = [...summaryData];
-  if (allDataRows.length > 0) {
+  if (allDataRows.length > 0 && !allDataRows.some(r => r.id === 0)) {
     const totals = allDataRows.reduce((acc, curr) => ({
       id: 0, category: 'एकूण', crop: '',
       memberCount: acc.memberCount + curr.memberCount,
@@ -1251,6 +1341,306 @@ export const buildDeshmukhSummarySheet = (
   ws['!ref'] = `A1:I${rowIdx}`;
   ws['!cols'] = [{ wch: 8 }, { wch: 25 }, { wch: 15 }, { wch: 15 }, { wch: 18 }, { wch: 18 }, { wch: 20 }, { wch: 18 }, { wch: 22 }];
   return ws;
+};
+
+// --- FY Loan Statuses & Bank Incentive Computations (Shared by Bank Incentive, Repaid FY, NPA, Voter List) ---
+
+export interface FYLoanStatusItem {
+  member: Member;
+  loanDate: string;
+  loanAmount: number;
+  remainingPrincipal: number;
+  repaymentDate: string;
+  repaymentAmount: number;
+  farmerRepaidAmount: number;
+  waiverAmount: number;
+  days: number;
+  product: number;
+  interest3: number | null;
+  interest2_5: number | null;
+  isRepaid: boolean;
+  isIncentiveEligible: boolean;
+  daysUpToCutoff: number;
+  interest6: number | null;
+}
+
+export const computeFYLoanStatuses = (
+  members: Member[],
+  transactions: Transaction[],
+  settings: Partial<AppSettings>,
+  startDateStr: string,
+  endDateStr: string,
+  isNPAMode: boolean = false
+): FYLoanStatusItem[] => {
+  const normStartDateStr = normalizeYmdDate(startDateStr);
+  const normEndDateStr = normalizeYmdDate(endDateStr);
+  const startDate = parseLocalYmdDate(normStartDateStr);
+  const endDate = parseLocalYmdDate(normEndDateStr);
+  const cutoffDate = endDate;
+  const effectiveStartDate = isNPAMode ? parseLocalYmdDate('1970-01-01') : startDate;
+
+  return members
+    .map(m => {
+      // 1. Loan Debit transactions inside [effectiveStartDate .. endDate]
+      const debitsInWindow = transactions
+        .filter(t => {
+          if (
+            t.memberId !== m.id ||
+            t.type?.toLowerCase().trim() !== 'debit' ||
+            t.accountType?.toLowerCase().trim() !== 'loan'
+          ) {
+            return false;
+          }
+          const d = parseLocalYmdDate(t.date);
+          return !isNaN(d.getTime()) && d >= effectiveStartDate && d <= endDate;
+        })
+        .sort((a, b) => normalizeYmdDate(a.date).localeCompare(normalizeYmdDate(b.date)));
+
+      const totalDebitsInFY = debitsInWindow.reduce((sum, t) => sum + (Number(t.amount) || 0), 0);
+
+      // 2. Credit transactions inside [effectiveStartDate .. endDate]
+      const creditsInWindow = transactions
+        .filter(t => {
+          if (
+            t.memberId !== m.id ||
+            t.type?.toLowerCase().trim() !== 'credit' ||
+            t.accountType?.toLowerCase().trim() !== 'loan'
+          ) {
+            return false;
+          }
+          const d = parseLocalYmdDate(t.date);
+          return !isNaN(d.getTime()) && d >= effectiveStartDate && d <= endDate;
+        })
+        .sort((a, b) => normalizeYmdDate(a.date).localeCompare(normalizeYmdDate(b.date)));
+
+      // 3. Member active/recorded loan date check
+      const currentLoanDateStr = normalizeYmdDate(m.originalLoanDate || m.lastLoanCalculationDate);
+      const currentLoanDateObj = parseLocalYmdDate(currentLoanDateStr);
+      const currentLoanInFY = Boolean(
+        currentLoanDateStr &&
+        !isNaN(currentLoanDateObj.getTime()) &&
+        currentLoanDateObj >= effectiveStartDate &&
+        currentLoanDateObj <= endDate
+      );
+
+      // Find any credit pointing via previousLoanCalculationDate into this FY
+      const creditWithFyOrigin = creditsInWindow.find(t => {
+        if (!t.previousLoanCalculationDate) return false;
+        const prevD = parseLocalYmdDate(t.previousLoanCalculationDate);
+        return !isNaN(prevD.getTime()) && prevD >= effectiveStartDate && prevD <= endDate;
+      });
+
+      if (debitsInWindow.length === 0 && !currentLoanInFY && !creditWithFyOrigin) {
+        return null;
+      }
+
+      let loanDate = normStartDateStr;
+      if (debitsInWindow.length > 0) {
+        loanDate = normalizeYmdDate(debitsInWindow[0].date);
+      } else if (currentLoanInFY) {
+        loanDate = currentLoanDateStr;
+      } else if (creditWithFyOrigin?.previousLoanCalculationDate) {
+        loanDate = normalizeYmdDate(creditWithFyOrigin.previousLoanCalculationDate);
+      }
+
+      const loanDateObj = parseLocalYmdDate(loanDate);
+      if (isNaN(loanDateObj.getTime()) || loanDateObj < effectiveStartDate || loanDateObj > endDate) {
+        return null;
+      }
+
+      // Credits on or after loanDate up to cutoffDate
+      const creditTxnsBeforeCutoff = creditsInWindow.filter(t => {
+        const d = parseLocalYmdDate(t.date);
+        return !isNaN(d.getTime()) && d >= loanDateObj && d <= cutoffDate;
+      });
+
+      const farmerPrincipalPaid = creditTxnsBeforeCutoff.reduce(
+        (sum, t) => sum + extractLoanPrincipalCashPaid(t),
+        0
+      );
+      const waivedBeforeCutoff = creditTxnsBeforeCutoff.reduce(
+        (sum, t) => sum + extractLoanWaiverAmount(t),
+        0
+      );
+      const totalRepaidBeforeCutoff = farmerPrincipalPaid + waivedBeforeCutoff;
+
+      // Determine true disbursed / original principal (NEVER invent fake ₹30,000!)
+      let loanAmount = totalDebitsInFY;
+      if (loanAmount <= 0) {
+        const outstanding = currentLoanInFY || isNPAMode ? Math.max(0, Number(m.loanPrincipal) || 0) : 0;
+        loanAmount = totalRepaidBeforeCutoff + outstanding;
+      }
+      if (loanAmount <= 0) {
+        return null;
+      }
+
+      const lastCalcObj = m.lastLoanCalculationDate ? parseLocalYmdDate(m.lastLoanCalculationDate) : null;
+      const actuallyRepaidAsOfCutoff = Boolean(
+        (Number(m.loanPrincipal) || 0) <= 0 &&
+        lastCalcObj &&
+        !isNaN(lastCalcObj.getTime()) &&
+        lastCalcObj >= loanDateObj &&
+        lastCalcObj <= cutoffDate
+      );
+
+      const isRepaid = totalRepaidBeforeCutoff >= (loanAmount - 5) || actuallyRepaidAsOfCutoff;
+
+      // Show exact repayment amount including partial repayments (never hide ₹40,000 repaid as 0!)
+      const repaymentAmount = creditTxnsBeforeCutoff.length > 0
+        ? Math.min(loanAmount, totalRepaidBeforeCutoff)
+        : (isRepaid ? loanAmount : 0);
+
+      const lastCreditDate = creditTxnsBeforeCutoff.length > 0
+        ? normalizeYmdDate(creditTxnsBeforeCutoff[creditTxnsBeforeCutoff.length - 1].date)
+        : '';
+
+      const repaymentDate = creditTxnsBeforeCutoff.length > 0
+        ? lastCreditDate
+        : (actuallyRepaidAsOfCutoff && m.lastLoanCalculationDate
+            ? normalizeYmdDate(m.lastLoanCalculationDate)
+            : '-');
+
+      // Eligible for prompt Bank Incentive (3% / 2.50%) only when fully repaid via farmer prompt payment (not pure Govt waiver write-off)
+      const isPromptRepaid = farmerPrincipalPaid >= (loanAmount - 5) ||
+        (actuallyRepaidAsOfCutoff && waivedBeforeCutoff === 0 && creditTxnsBeforeCutoff.every(t => !t.isGovtWaiver));
+      const isIncentiveEligible = isRepaid && isPromptRepaid && repaymentDate !== '-';
+
+      const days = isRepaid && repaymentDate !== '-'
+        ? Math.max(0, differenceInDays(parseLocalYmdDate(repaymentDate), loanDateObj))
+        : 0;
+
+      const productValue = isIncentiveEligible ? (loanAmount * days) : 0;
+      const interest3 = isIncentiveEligible ? Math.round((productValue * 0.03) / 365) : null;
+      const interest2_5 = isIncentiveEligible ? Math.round((productValue * 0.025) / 365) : null;
+
+      const remainingPrincipal = isRepaid ? 0 : Math.max(0, loanAmount - totalRepaidBeforeCutoff);
+
+      const lastInterestPaymentTxn = transactions
+        .filter(t => {
+          if (
+            t.memberId !== m.id ||
+            t.type?.toLowerCase().trim() !== 'credit' ||
+            t.accountType?.toLowerCase().trim() !== 'loan' ||
+            !(t.interestPaid && t.interestPaid > 0)
+          ) {
+            return false;
+          }
+          const d = parseLocalYmdDate(t.date);
+          return !isNaN(d.getTime()) && d <= cutoffDate;
+        })
+        .sort((a, b) => normalizeYmdDate(b.date).localeCompare(normalizeYmdDate(a.date)))[0];
+
+      const calculationStartDate = lastInterestPaymentTxn
+        ? normalizeYmdDate(lastInterestPaymentTxn.date)
+        : (lastCalcObj && !isNaN(lastCalcObj.getTime()) && lastCalcObj <= cutoffDate && lastCalcObj >= loanDateObj
+            ? normalizeYmdDate(m.lastLoanCalculationDate)
+            : loanDate);
+
+      const daysUpToCutoff = !isRepaid
+        ? Math.max(0, differenceInDays(cutoffDate, parseLocalYmdDate(calculationStartDate)))
+        : days;
+
+      let interest6: number | null = null;
+      if (!isRepaid) {
+        const result = calculateLoanInterest(
+          remainingPrincipal,
+          calculationStartDate,
+          normEndDateStr,
+          settings.financialYearStart,
+          settings.financialYearEnd,
+          false,
+          loanDate,
+          settings.firstYearInterestRate || 6,
+          settings.subsequentYearInterestRate || 12,
+          0
+        );
+        interest6 = result.interest;
+      }
+
+      return {
+        member: m,
+        loanDate,
+        loanAmount,
+        remainingPrincipal,
+        repaymentDate,
+        repaymentAmount,
+        farmerRepaidAmount: farmerPrincipalPaid,
+        waiverAmount: waivedBeforeCutoff,
+        days,
+        product: productValue,
+        interest3,
+        interest2_5,
+        isRepaid,
+        isIncentiveEligible,
+        daysUpToCutoff,
+        interest6
+      };
+    })
+    .filter((item): item is FYLoanStatusItem => Boolean(item));
+};
+
+export const computeBankIncentiveSummary = (
+  allIncentiveLoans: FYLoanStatusItem[],
+  activeEnd: string
+) => {
+  const limits = [
+    { title: '50,000 /- पावेतो', threshold: 50000, above: false },
+    { title: '50,000 /- चे वरील', threshold: 50000, above: true }
+  ];
+
+  const rows = limits.map((l, idx) => {
+    const filtered = allIncentiveLoans.filter(item =>
+      l.above ? item.loanAmount > l.threshold : item.loanAmount <= l.threshold
+    );
+
+    const disbursement = filtered.reduce((sum, item) => sum + item.loanAmount, 0);
+    const repayment = filtered.reduce((sum, item) => sum + item.repaymentAmount, 0);
+    const product = filtered.reduce((sum, item) => sum + item.product, 0);
+    const int3 = filtered.reduce((sum, item) => sum + (item.interest3 || 0), 0);
+    const int2_5 = filtered.reduce((sum, item) => sum + (item.interest2_5 || 0), 0);
+    const repaidCount = filtered.filter(item => item.isRepaid).length;
+    const balance = filtered.reduce((sum, item) => sum + item.remainingPrincipal, 0);
+
+    return {
+      id: idx + 1,
+      memberCount: filtered.length,
+      limit: l.title,
+      disbDate: '-',
+      disbAmount: disbursement,
+      repaidDate: activeEnd.split('-').reverse().join('.'),
+      repaidMemberCount: repaidCount,
+      repaymentAmount: repayment,
+      product,
+      interest3: int3,
+      interest2_5: int2_5,
+      balance,
+      total: repayment + balance
+    };
+  });
+
+  if (rows.length > 0) {
+    const totals = rows.reduce((acc, curr) => ({
+      id: 0,
+      memberCount: acc.memberCount + curr.memberCount,
+      limit: 'एकूण',
+      disbDate: '',
+      disbAmount: acc.disbAmount + curr.disbAmount,
+      repaidDate: '',
+      repaidMemberCount: acc.repaidMemberCount + curr.repaidMemberCount,
+      repaymentAmount: acc.repaymentAmount + curr.repaymentAmount,
+      product: acc.product + curr.product,
+      interest3: acc.interest3 + curr.interest3,
+      interest2_5: acc.interest2_5 + curr.interest2_5,
+      balance: acc.balance + curr.balance,
+      total: acc.total + curr.total
+    }), {
+      memberCount: 0, disbAmount: 0, repaidMemberCount: 0, repaymentAmount: 0,
+      product: 0, interest3: 0, interest2_5: 0, balance: 0, total: 0
+    } as any);
+    rows.push(totals);
+  }
+
+  return rows;
 };
 
 // --- NPA List & Summaries Computation & Excel Builders ---

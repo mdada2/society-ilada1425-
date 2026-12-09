@@ -51,6 +51,8 @@ import {
   computeDeshmukhIncentiveData,
   buildDeshmukhDetailedSheet,
   buildDeshmukhSummarySheet,
+  computeFYLoanStatuses,
+  computeBankIncentiveSummary,
   NPA_SUMMARY_CATEGORIES,
   NPA_TIME_PERIODS,
   computeNPAReportData,
@@ -186,7 +188,10 @@ const Reports = () => {
         : (settings.financialYearEnd || '2027-03-31'));
 
   const [repaidFilter, setRepaidFilter] = useState<'repaid' | 'outstanding'>('repaid');
-  const [deshmukhFY, setDeshmukhFY] = useState<string>('2025-26');
+  const [deshmukhFY, setDeshmukhFY] = useState<string>(() => {
+    const startYr = new Date(settings.financialYearStart || '2026-04-01').getFullYear() - 1;
+    return `${startYr}-${String(startYr + 1).slice(-2)}`;
+  });
   const [deshmukhCategory, setDeshmukhCategory] = useState<string>('ALL');
   const [npaCategoryFilter, setNpaCategoryFilter] = useState<string>('ALL');
   const [summaryViewType, setSummaryViewType] = useState<'category' | 'yearwise'>('category');
@@ -213,241 +218,8 @@ const Reports = () => {
     setActualStockDrafts({});
   }, [categoryId, activeSubTab]);
 
-  const getFYLoans = (startDateStr: string, endDateStr: string, isNPAMode = false) => {
-    const toYMD = (d?: string | null): string => {
-      if (!d) return '';
-      const s = String(d).trim();
-      if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10);
-      const parts = s.split(/[-/]/);
-      if (parts.length === 3) {
-        if (parts[0].length === 2 && parts[2].length === 4) {
-          return `${parts[2]}-${parts[1].padStart(2, '0')}-${parts[0].padStart(2, '0')}`;
-        }
-        if (parts[0].length === 4) {
-          return `${parts[0]}-${parts[1].padStart(2, '0')}-${parts[2].padStart(2, '0')}`;
-        }
-      }
-      return s;
-    };
-
-    const toDateObj = (d?: string | null): Date => {
-      const ymd = toYMD(d);
-      if (!ymd) return new Date(NaN);
-      const parts = ymd.split('-');
-      if (parts.length === 3) {
-        return new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]));
-      }
-      return new Date(ymd);
-    };
-
-    const normStartDateStr = toYMD(startDateStr);
-    const normEndDateStr = toYMD(endDateStr);
-    const startDate = toDateObj(normStartDateStr);
-    const endDate = toDateObj(normEndDateStr);
-    const cutoffDate = toDateObj(normEndDateStr);
-    const effectiveStartDate = isNPAMode ? new Date('1970-01-01') : startDate;
-    const nextFYCutoff = new Date(endDate.getTime() + 91 * 24 * 60 * 60 * 1000);
-
-    return members
-      .map(m => {
-        // 1. Check if they have a Debit transaction in the FY
-        const loanDebitInFY = transactions.find(t => 
-          t.memberId === m.id && 
-          t.type?.toLowerCase().trim() === 'debit' && 
-          t.accountType?.toLowerCase().trim() === 'loan' && 
-          toDateObj(t.date) >= effectiveStartDate && 
-          toDateObj(t.date) <= endDate
-        );
-
-        // 2. Check if they have a Credit transaction (repayment) of type Loan in the FY or early next FY (up to 3 months later)
-        const loanCreditInFY = transactions.find(t => 
-          t.memberId === m.id && 
-          t.type === 'Credit' && 
-          t.accountType === 'Loan' && 
-          toDateObj(t.date) >= effectiveStartDate && 
-          toDateObj(t.date) <= nextFYCutoff
-        );
-
-        // 3. Check if their current active loan is from the FY
-        const currentLoanDateStr = toYMD(m.originalLoanDate || m.lastLoanCalculationDate);
-        const currentLoanInFY = currentLoanDateStr && toDateObj(currentLoanDateStr) >= effectiveStartDate && toDateObj(currentLoanDateStr) <= endDate;
-
-        // If none of these match, this member had no loan in the FY
-        if (!loanDebitInFY && !loanCreditInFY && !currentLoanInFY) {
-          return null;
-        }
-
-        // Determine original loan date (normalized to YYYY-MM-DD)
-        let loanDate = normStartDateStr;
-        if (loanDebitInFY) {
-          loanDate = toYMD(loanDebitInFY.date);
-        } else if (currentLoanInFY) {
-          loanDate = currentLoanDateStr!;
-        } else if (loanCreditInFY) {
-          if (loanCreditInFY.previousLoanCalculationDate) {
-            loanDate = toYMD(loanCreditInFY.previousLoanCalculationDate);
-          } else {
-            // Reconstruct based on interest formula
-            const prin = loanCreditInFY.principalPaid || (loanCreditInFY.amount - (loanCreditInFY.interestPaid || 0)) || 30000;
-            const intr = loanCreditInFY.interestPaid || 0;
-            if (intr > 0 && prin > 0) {
-              const estDays = Math.round((intr * 365) / (prin * 0.06));
-              if (estDays > 30 && estDays < 450) {
-                const repDate = toDateObj(loanCreditInFY.date);
-                const estLoanDateObj = new Date(repDate.getTime() - estDays * 24 * 60 * 60 * 1000);
-                loanDate = format(estLoanDateObj, 'yyyy-MM-dd');
-              }
-            }
-          }
-        }
-
-        // STRICT CHECK: The loan disbursement date MUST fall within the target Financial Year!
-        const parsedLoanDate = toDateObj(loanDate);
-        if (parsedLoanDate < effectiveStartDate || parsedLoanDate > endDate) {
-          return null;
-        }
-
-        // Determine loan amount
-        let loanAmount = 0;
-        const totalDebitsInFY = transactions
-          .filter(t => t.memberId === m.id && t.type?.toLowerCase().trim() === 'debit' && t.accountType?.toLowerCase().trim() === 'loan' && toDateObj(t.date) >= effectiveStartDate && toDateObj(t.date) <= endDate)
-          .reduce((sum, t) => sum + t.amount, 0);
-
-        if (totalDebitsInFY > 0) {
-          loanAmount = totalDebitsInFY;
-        } else {
-          // Reconstruct from all repayments in the period + waived + outstanding
-          const creditTxnsInPeriod = transactions.filter(t => 
-            t.memberId === m.id && 
-            t.type?.toLowerCase() === 'credit' && 
-            t.accountType?.toLowerCase() === 'loan' && 
-            toDateObj(t.date) >= effectiveStartDate && 
-            toDateObj(t.date) <= nextFYCutoff
-          );
-          
-          const creditNet = creditTxnsInPeriod.reduce((sum, t) => 
-            sum + (t.principalPaid || Math.max(0, t.amount - (t.interestPaid || 0))), 0
-          );
-          
-          const waived = creditTxnsInPeriod.reduce((sum, t) => {
-            if (t.waivedAmount) return sum + t.waivedAmount;
-            const match = (t.details || '').match(/कर्ज माफी: ₹(\d+)/);
-            return sum + (match ? parseInt(match[1]) : 0);
-          }, 0);
-
-          const outstanding = currentLoanInFY ? Math.max(0, m.loanPrincipal) : 0;
-          
-          loanAmount = creditNet + waived + outstanding;
-
-          if (loanAmount === 0) {
-            loanAmount = currentLoanInFY ? (m.loanPrincipal || 30000) : 30000;
-          }
-        }
-
-        // Determine if they fully repaid this specific loan before cutoffDate (31-03 of that FY)
-        const loanDateObj = toDateObj(loanDate);
-        const creditTxnsBeforeCutoff = transactions.filter(t => 
-          t.memberId === m.id && 
-          t.type?.toLowerCase().trim() === 'credit' && 
-          t.accountType?.toLowerCase().trim() === 'loan' && 
-          toDateObj(t.date) >= loanDateObj && 
-          toDateObj(t.date) <= cutoffDate
-        );
-
-        const principalPaidBeforeCutoff = creditTxnsBeforeCutoff.reduce((sum, t) => 
-          sum + (t.principalPaid || Math.max(0, t.amount - (t.interestPaid || 0))), 0
-        );
-
-        const waivedBeforeCutoff = creditTxnsBeforeCutoff.reduce((sum, t) => {
-          if (t.waivedAmount) return sum + t.waivedAmount;
-          const match = (t.details || '').match(/कर्ज माफी: ₹(\d+)/);
-          return sum + (match ? parseInt(match[1]) : 0);
-        }, 0);
-
-        const totalRepaidBeforeCutoff = principalPaidBeforeCutoff + waivedBeforeCutoff;
-
-        // Fully repaid if total repaid is >= loanAmount (allowing a small 5 Rs tolerance for rounding/waivers)
-        const actuallyRepaidAsOfCutoff = m.loanPrincipal <= 0 && m.lastLoanCalculationDate && toDateObj(m.lastLoanCalculationDate) <= cutoffDate;
-        const isRepaid = totalRepaidBeforeCutoff >= (loanAmount - 5) || actuallyRepaidAsOfCutoff;
-
-        if (m.name.includes("लोथे") || m.name.includes("Lothe")) {
-          console.log("DEBUG NILESH/KUNDALIK:", { loanDate, loanAmount, loanDateObj, cutoffDate, creditTxnsBeforeCutoff, principalPaidBeforeCutoff, waivedBeforeCutoff, totalRepaidBeforeCutoff, isRepaid, actuallyRepaidAsOfCutoff });
-        }
-
-
-        // Repayment date is the date of the last installment/payment that cleared the loan
-        const sortedRepayments = [...creditTxnsBeforeCutoff].sort((a, b) => toDateObj(a.date).getTime() - toDateObj(b.date).getTime());
-        const repaymentDate = isRepaid && sortedRepayments.length > 0 ? toYMD(sortedRepayments[sortedRepayments.length - 1].date) : '-';
-        const repaymentAmount = isRepaid ? loanAmount : 0;
-
-        const days = isRepaid && repaymentDate !== '-'
-          ? differenceInDays(toDateObj(repaymentDate), toDateObj(loanDate))
-          : 0;
-
-        const productValue = isRepaid ? (loanAmount * days) : 0;
-
-        const interest3 = isRepaid ? Math.round((productValue * 0.03) / 365) : null;
-        const interest2_5 = isRepaid ? Math.round((productValue * 0.025) / 365) : null;
-
-        const remainingPrincipal = isRepaid ? 0 : Math.max(0, loanAmount - totalRepaidBeforeCutoff);
-
-        // Find the last transaction that paid interest before or on cutoffDate
-        const lastInterestPaymentTxn = transactions
-          .filter(t => 
-            t.memberId === m.id && 
-            t.type?.toLowerCase() === 'credit' && 
-            t.accountType?.toLowerCase() === 'loan' && 
-            (t.interestPaid && t.interestPaid > 0) && 
-            toDateObj(t.date) <= cutoffDate
-          )
-          .sort((a, b) => toDateObj(b.date).getTime() - toDateObj(a.date).getTime())[0];
-
-        const lastLoanCalcDateObj = m.lastLoanCalculationDate ? toDateObj(m.lastLoanCalculationDate) : null;
-        const calculationStartDate = lastInterestPaymentTxn 
-          ? toYMD(lastInterestPaymentTxn.date) 
-          : (lastLoanCalcDateObj && lastLoanCalcDateObj <= cutoffDate 
-              ? toYMD(m.lastLoanCalculationDate) 
-              : loanDate);
-
-        const daysUpToCutoff = !isRepaid
-          ? Math.max(0, differenceInDays(cutoffDate, toDateObj(calculationStartDate)))
-          : days;
-
-        let interest6 = null;
-        if (!isRepaid) {
-          const result = calculateLoanInterest(
-            remainingPrincipal,
-            calculationStartDate,
-            normEndDateStr,
-            settings.financialYearStart,
-            settings.financialYearEnd,
-            false,
-            loanDate, // Pass original loan date
-            settings.firstYearInterestRate || 6,
-            settings.subsequentYearInterestRate || 12,
-            0
-          );
-          interest6 = result.interest;
-        }
-
-        return {
-          member: m,
-          loanDate,
-          loanAmount,
-          remainingPrincipal,
-          repaymentDate,
-          repaymentAmount,
-          days: days > 0 ? days : 0,
-          product: productValue,
-          interest3,
-          interest2_5,
-          isRepaid,
-          daysUpToCutoff,
-          interest6
-        };
-      })
-      .filter(Boolean) as any[];
-  };
+  const getFYLoans = (startDateStr: string, endDateStr: string, isNPAMode = false) =>
+    computeFYLoanStatuses(members, transactions, settings, startDateStr, endDateStr, isNPAMode);
 
   // Set default subtab if category is selected but no subtab is specified
   useEffect(() => {
@@ -2041,8 +1813,8 @@ const Reports = () => {
       });
 
     const currentRange = selectedFYRange || {
-      start: settings.financialYearStart || `${currentStartYear}-04-01`,
-      end: settings.financialYearEnd || `${currentStartYear + 1}-03-31`,
+      start: activeStart,
+      end: activeEnd,
     };
     const currentVal = `${currentRange.start}_${currentRange.end}`;
 
@@ -5306,15 +5078,36 @@ const Reports = () => {
       item => deshmukhCategory === 'ALL' || item.category === deshmukhCategory
     );
 
+    const currentStartYr = new Date(settings.financialYearStart || '2026-04-01').getFullYear();
+    const deshmukhYearSet = new Set<number>([currentStartYr, currentStartYr - 1, currentStartYr - 2]);
+    transactions.forEach(t => {
+      const y = parseInt((t.date || '').slice(0, 4), 10);
+      const m = parseInt((t.date || '').slice(5, 7), 10);
+      if (Number.isFinite(y) && Number.isFinite(m)) {
+        deshmukhYearSet.add(m >= 4 ? y : y - 1);
+      }
+    });
+    const deshmukhFyOptions = Array.from(deshmukhYearSet)
+      .sort((a, b) => b - a)
+      .map(yr => `${yr}-${String(yr + 1).slice(-2)}`);
+
     const handleDeshmukhDetailedExport = async () => {
-      const ws = buildDeshmukhDetailedSheet(filteredIncentiveRaw, startYear, endYear, deshmukhCategory, fmtDateDMY);
+      const ws = buildDeshmukhDetailedSheet(
+        filteredIncentiveRaw,
+        startYear,
+        endYear,
+        deshmukhCategory,
+        fmtDateDMY,
+        settings,
+        societyBanks
+      );
       const wb = XLSXStyle.utils.book_new();
       XLSXStyle.utils.book_append_sheet(wb, ws, 'Deshmukh List');
       await saveWorkbookBlob(wb, `Dr_Panjabrao_Deshmukh_Incentive_List_${deshmukhFY}_${deshmukhCategory}.xlsx`);
     };
 
     const handleDeshmukhSummaryExport = async () => {
-      const ws = buildDeshmukhSummarySheet(summaryData, deshmukhFY, startYear, endYear);
+      const ws = buildDeshmukhSummarySheet(summaryData, deshmukhFY, startYear, endYear, settings, societyBanks);
       const wb = XLSXStyle.utils.book_new();
       XLSXStyle.utils.book_append_sheet(wb, ws, 'Deshmukh Summary');
       await saveWorkbookBlob(wb, `Dr_Panjabrao_Deshmukh_Incentive_Summary_${deshmukhFY}.xlsx`);
@@ -5322,8 +5115,16 @@ const Reports = () => {
 
     const handleDeshmukhCombinedExport = async () => {
       const wb = XLSXStyle.utils.book_new();
-      const wsList = buildDeshmukhDetailedSheet(filteredIncentiveRaw, startYear, endYear, deshmukhCategory, fmtDateDMY);
-      const wsSummary = buildDeshmukhSummarySheet(summaryData, deshmukhFY, startYear, endYear);
+      const wsList = buildDeshmukhDetailedSheet(
+        filteredIncentiveRaw,
+        startYear,
+        endYear,
+        deshmukhCategory,
+        fmtDateDMY,
+        settings,
+        societyBanks
+      );
+      const wsSummary = buildDeshmukhSummarySheet(summaryData, deshmukhFY, startYear, endYear, settings, societyBanks);
       XLSXStyle.utils.book_append_sheet(wb, wsList, 'Deshmukh_List');
       XLSXStyle.utils.book_append_sheet(wb, wsSummary, 'Deshmukh_Summary');
       await saveWorkbookBlob(wb, `Dr_Panjabrao_Deshmukh_Combined_${deshmukhFY}_${deshmukhCategory}.xlsx`);
@@ -5334,22 +5135,22 @@ const Reports = () => {
         <div className="flex items-center gap-4 flex-wrap">
           <div className="flex items-center gap-3">
             <label className="text-sm font-bold text-slate-700 dark:text-slate-200">आर्थिक वर्ष निवडा (Select FY):</label>
-            <select 
-              value={deshmukhFY} 
+            <select
+              value={deshmukhFY}
               onChange={(e) => setDeshmukhFY(e.target.value)}
               className="p-2.5 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-700 text-slate-900 dark:text-white font-bold focus:ring-2 focus:ring-blue-500 outline-none text-sm"
             >
-              <option value="2024-25">2024-25</option>
-              <option value="2025-26">2025-26</option>
-              <option value="2026-27">2026-27</option>
+              {deshmukhFyOptions.map(fy => (
+                <option key={fy} value={fy}>{fy}</option>
+              ))}
             </select>
           </div>
 
           {activeSubTab === 'Dr. P. Deshmukh Incentive' && (
             <div className="flex items-center gap-3">
               <label className="text-sm font-bold text-slate-700 dark:text-slate-200">प्रवर्ग निवडा (Category):</label>
-              <select 
-                value={deshmukhCategory} 
+              <select
+                value={deshmukhCategory}
                 onChange={(e) => setDeshmukhCategory(e.target.value)}
                 className="p-2.5 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-700 text-slate-900 dark:text-white font-bold focus:ring-2 focus:ring-blue-500 outline-none text-sm"
               >
@@ -5363,7 +5164,7 @@ const Reports = () => {
           )}
         </div>
         <span className="text-xs text-slate-500 dark:text-slate-400 font-semibold bg-emerald-100/50 dark:bg-emerald-950/30 px-3 py-1.5 rounded-lg text-emerald-800 dark:text-emerald-300 border border-emerald-200/50 dark:border-emerald-800/30">
-          कालावधी: ०१ एप्रिल {startYear} ते ३० जून {endYear} (कटऑफ तारीख: ३०-०६-{endYear})
+          वाटप: ०१/०४/{startYear} ते ३१/०३/{endYear} • कटऑफ: ३०/०६/{endYear} • रु. ३ लाखापर्यंत अल्पमुदत पीक कर्ज
         </span>
       </div>
     );
@@ -5375,6 +5176,10 @@ const Reports = () => {
         id: idx + 1
       }));
 
+      const totalPrincipalSum = filteredIncentiveRaw.reduce((s, r) => s + r.principal, 0);
+      const totalProductSum = filteredIncentiveRaw.reduce((s, r) => s + r.product, 0);
+      const totalSubsidySum = filteredIncentiveRaw.reduce((s, r) => s + (r.subsidy || 0), 0);
+
       const columns: Column<typeof incentiveData[0]>[] = [
         { header: 'अ. क्र.', accessorKey: 'id', width: '50px' },
         { header: 'खाते पान क्र.', accessorKey: 'ledgerPageNo', width: '70px', className: 'font-mono text-center' },
@@ -5384,7 +5189,7 @@ const Reports = () => {
         { header: 'कर्ज तारीख', accessorKey: 'loanDate', render: (i) => fmtDateDMY(i.loanDate) },
         { header: 'परतफेड दिनांक', accessorKey: 'repaymentDate', render: (i) => fmtDateDMY(i.repaymentDate) },
         { header: 'दिवस', accessorKey: 'days' },
-        { header: 'मुद्दल', accessorKey: 'principal', render: (i) => `${i.principal.toLocaleString()}` },
+        { header: 'मुद्दल (रु. ३ लाखापर्यंत)', accessorKey: 'principal', render: (i) => `${i.principal.toLocaleString()}` },
         { header: 'प्रॉडक्ट', accessorKey: 'product', width: '200px', className: 'text-xs font-mono text-slate-600 dark:text-slate-400' },
         {
           header: '3% व्याज सवलत रक्कम',
@@ -5418,8 +5223,26 @@ const Reports = () => {
               </button>
             </div>
           </div>
-          <div className="flex-1 flex flex-col min-h-0 p-4">
+          <div className="flex-1 flex flex-col min-h-0 p-4 gap-3">
             {fySelector}
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
+              <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-900/50 border dark:border-slate-700">
+                <div className="text-slate-500 font-bold">पात्र शेतकरी</div>
+                <div className="text-base font-black text-slate-800 dark:text-white">{filteredIncentiveRaw.length}</div>
+              </div>
+              <div className="p-2.5 rounded-xl bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800">
+                <div className="text-blue-700 dark:text-blue-300 font-bold">पात्र कर्ज / परतफेड</div>
+                <div className="text-base font-black text-blue-900 dark:text-blue-100">₹{totalPrincipalSum.toLocaleString()}</div>
+              </div>
+              <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-900/50 border dark:border-slate-700">
+                <div className="text-slate-500 font-bold">एकूण प्रॉडक्ट</div>
+                <div className="text-base font-black text-slate-800 dark:text-white">{totalProductSum.toLocaleString()}</div>
+              </div>
+              <div className="p-2.5 rounded-xl bg-emerald-50 dark:bg-emerald-900/20 border border-emerald-200 dark:border-emerald-800">
+                <div className="text-emerald-700 dark:text-emerald-300 font-bold">एकूण ३% व्याज सवलत</div>
+                <div className="text-base font-black text-emerald-800 dark:text-emerald-200">₹{totalSubsidySum.toLocaleString()}</div>
+              </div>
+            </div>
             <div className="flex-1 overflow-auto">
               <ReportTable title="" columns={columns} data={incentiveData} enableDateFilter={false} enableExport={false} enableShare={false} onRowClick={(item) => handleMemberClick(item.realId)} />
             </div>
@@ -5429,13 +5252,29 @@ const Reports = () => {
     }
 
     if (activeSubTab === 'Summary') {
+      const summaryRowsWithTotals = [...summaryData];
+      if (summaryRowsWithTotals.length > 0) {
+        const totals = summaryRowsWithTotals.reduce((acc, curr) => ({
+          id: 0,
+          category: 'एकूण',
+          crop: '',
+          memberCount: acc.memberCount + curr.memberCount,
+          disbursement: acc.disbursement + curr.disbursement,
+          repayment: acc.repayment + curr.repayment,
+          product: acc.product + curr.product,
+          subsidy: acc.subsidy + curr.subsidy,
+          totalBenefit: acc.totalBenefit + curr.totalBenefit
+        }), { memberCount: 0, disbursement: 0, repayment: 0, product: 0, subsidy: 0, totalBenefit: 0 } as any);
+        summaryRowsWithTotals.push(totals);
+      }
+
       const columns: Column<any>[] = [
         { header: 'अ. क्र.', accessorKey: 'id', render: (i) => i.id === 0 ? '' : i.id },
-        { header: 'प्रवर्ग', accessorKey: 'category', render: (i) => i.id === 0 ? <span className="font-bold">{i.category}</span> : i.category },
+        { header: 'प्रवर्ग', accessorKey: 'category', render: (i) => i.id === 0 ? <span className="font-black text-emerald-700 dark:text-emerald-400">{i.category}</span> : i.category },
         { header: 'पिकाचे नाव', accessorKey: 'crop' },
-        { header: 'सभासद संख्या', accessorKey: 'memberCount', className: 'text-center' },
-        { header: 'कर्जवाटप रक्कम', accessorKey: 'disbursement', render: (i) => i.disbursement.toLocaleString() },
-        { header: 'कर्ज परतफेड', accessorKey: 'repayment', render: (i) => i.repayment.toLocaleString() },
+        { header: 'सभासद संख्या', accessorKey: 'memberCount', className: 'text-center font-bold' },
+        { header: 'कर्जवाटप रक्कम', accessorKey: 'disbursement', render: (i) => i.disbursement.toLocaleString(), className: 'font-semibold' },
+        { header: 'कर्ज परतफेड', accessorKey: 'repayment', render: (i) => i.repayment.toLocaleString(), className: 'font-semibold' },
         { header: 'प्रॉडक्ट', accessorKey: 'product', render: (i) => i.product.toLocaleString() },
         { header: '३% व्याज सवलत रुपये', accessorKey: 'subsidy', render: (i) => i.subsidy.toLocaleString(), className: 'text-green-600 font-bold' },
         { header: 'एकूण व्याज सवलत लाभाची रक्कम', accessorKey: 'totalBenefit', render: (i) => i.totalBenefit.toLocaleString(), className: 'text-green-600 font-bold' },
@@ -5467,7 +5306,7 @@ const Reports = () => {
           <div className="flex-1 flex flex-col min-h-0 p-4">
             {fySelector}
             <div className="flex-1 overflow-auto">
-              <ReportTable title="" columns={columns} data={summaryData} enableExport={false} enableShare={false} />
+              <ReportTable title="" columns={columns} data={summaryRowsWithTotals} enableExport={false} enableShare={false} />
             </div>
           </div>
         </div>
@@ -5482,23 +5321,32 @@ const Reports = () => {
 
     if (activeSubTab === 'Within ₹50,000' || activeSubTab === 'Above ₹50,000') {
       const isAbove = activeSubTab === 'Above ₹50,000';
-      const filteredLoans = allIncentiveLoans.filter(item => {
-        return isAbove ? item.loanAmount > 50000 : item.loanAmount <= 50000;
-      });
+      const filteredLoans = allIncentiveLoans.filter(item =>
+        isAbove ? item.loanAmount > 50000 : item.loanAmount <= 50000
+      );
 
       const incentiveData = filteredLoans.map((item, idx) => ({
         id: idx + 1,
+        realId: item.member.id,
         name: item.member.name,
         loanDate: item.loanDate,
         loanAmount: item.loanAmount,
         repaymentDate: item.repaymentDate,
         repaymentAmount: item.repaymentAmount,
+        remainingPrincipal: item.remainingPrincipal,
         days: item.days,
         product: item.product,
         interest3: item.interest3,
         interest2_5: item.interest2_5,
         bankAccount: item.member.bankAccountNo || 'N/A'
       }));
+
+      const totalDisb = filteredLoans.reduce((s, i) => s + i.loanAmount, 0);
+      const totalRepaid = filteredLoans.reduce((s, i) => s + i.repaymentAmount, 0);
+      const totalRemaining = filteredLoans.reduce((s, i) => s + i.remainingPrincipal, 0);
+      const fullRepaidCnt = filteredLoans.filter(i => i.isRepaid).length;
+      const totalInt3 = filteredLoans.reduce((s, i) => s + (i.interest3 || 0), 0);
+      const totalInt25 = filteredLoans.reduce((s, i) => s + (i.interest2_5 || 0), 0);
 
       const fmtDate = (dateStr: string) => {
         if (!dateStr || dateStr === '-') return '-';
@@ -5516,6 +5364,7 @@ const Reports = () => {
         { header: 'कर्ज रक्कम', accessorKey: 'loanAmount', render: (i) => `${i.loanAmount.toLocaleString()}` },
         { header: 'परतफेड तारीख', accessorKey: 'repaymentDate', render: (i) => fmtDate(i.repaymentDate) },
         { header: 'परतफेड रक्कम', accessorKey: 'repaymentAmount', render: (i) => i.repaymentAmount > 0 ? `${i.repaymentAmount.toLocaleString()}` : '-' },
+        { header: 'बाकी मुद्दल', accessorKey: 'remainingPrincipal', render: (i) => i.remainingPrincipal > 0 ? `${i.remainingPrincipal.toLocaleString()}` : '-', className: 'text-amber-600 font-semibold' },
         { header: 'दिवस', accessorKey: 'days', render: (i) => i.days > 0 ? i.days : '-' },
         { header: 'प्रॉडक्ट', accessorKey: 'product', render: (i) => i.product > 0 ? i.product.toLocaleString() : '-' },
         { header: '3% व्याज', accessorKey: 'interest3', render: (i) => i.interest3 ? `${i.interest3.toLocaleString()}` : '-', className: 'text-blue-600 font-bold text-center' },
@@ -5523,67 +5372,41 @@ const Reports = () => {
       ];
 
       return (
-        <div className="flex flex-col gap-4 h-full">
+        <div className="flex flex-col gap-3 h-full">
           {renderFYSelector()}
-          <ReportTable title={`Bank Incentive - ${activeSubTab}`} columns={columns} data={incentiveData} enableDateFilter={false} />
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 text-xs">
+            <div className="p-2.5 rounded-xl bg-white dark:bg-slate-800 border dark:border-slate-700">
+              <div className="text-slate-500 font-bold">सभासद (पूर्ण परतफेड)</div>
+              <div className="text-sm font-black text-slate-800 dark:text-white">{filteredLoans.length} ({fullRepaidCnt} पूर्ण)</div>
+            </div>
+            <div className="p-2.5 rounded-xl bg-white dark:bg-slate-800 border dark:border-slate-700">
+              <div className="text-slate-500 font-bold">एकूण कर्जवाटप</div>
+              <div className="text-sm font-black text-slate-800 dark:text-white">₹{totalDisb.toLocaleString()}</div>
+            </div>
+            <div className="p-2.5 rounded-xl bg-emerald-50 dark:bg-emerald-900/20 border border-emerald-200 dark:border-emerald-800">
+              <div className="text-emerald-700 dark:text-emerald-300 font-bold">एकूण परतफेड</div>
+              <div className="text-sm font-black text-emerald-800 dark:text-emerald-100">₹{totalRepaid.toLocaleString()}</div>
+            </div>
+            <div className="p-2.5 rounded-xl bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800">
+              <div className="text-amber-700 dark:text-amber-300 font-bold">चालु बाकी मुद्दल</div>
+              <div className="text-sm font-black text-amber-800 dark:text-amber-100">₹{totalRemaining.toLocaleString()}</div>
+            </div>
+            <div className="p-2.5 rounded-xl bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800">
+              <div className="text-blue-700 dark:text-blue-300 font-bold">एकूण 3% व्याज</div>
+              <div className="text-sm font-black text-blue-800 dark:text-blue-100">₹{totalInt3.toLocaleString()}</div>
+            </div>
+            <div className="p-2.5 rounded-xl bg-indigo-50 dark:bg-indigo-900/20 border border-indigo-200 dark:border-indigo-800">
+              <div className="text-indigo-700 dark:text-indigo-300 font-bold">एकूण 2.50% व्याज</div>
+              <div className="text-sm font-black text-indigo-800 dark:text-indigo-100">₹{totalInt25.toLocaleString()}</div>
+            </div>
+          </div>
+          <ReportTable title={`Bank Incentive - ${activeSubTab}`} columns={columns} data={incentiveData} enableDateFilter={false} onRowClick={(item) => handleMemberClick(item.realId)} />
         </div>
       );
     }
 
     if (activeSubTab === 'Summary') {
-      const limits = [
-        { title: '50,000 /- पावेतो', threshold: 50000, above: false },
-        { title: '50,000 /- चे वरील', threshold: 50000, above: true }
-      ];
-
-      const summaryData = limits.map((l, idx) => {
-        const filtered = allIncentiveLoans.filter(item => {
-          return l.above ? item.loanAmount > l.threshold : item.loanAmount <= l.threshold;
-        });
-
-        const disbursement = filtered.reduce((sum, item) => sum + item.loanAmount, 0);
-        const repayment = filtered.reduce((sum, item) => sum + item.repaymentAmount, 0);
-        const product = filtered.reduce((sum, item) => sum + item.product, 0);
-        const int3 = filtered.reduce((sum, item) => sum + (item.interest3 || 0), 0);
-        const int2_5 = filtered.reduce((sum, item) => sum + (item.interest2_5 || 0), 0);
-        const repaidCount = filtered.filter(item => item.isRepaid).length;
-        const balance = disbursement - repayment;
-
-        return {
-          id: idx + 1,
-          memberCount: filtered.length,
-          limit: l.title,
-          disbDate: '-',
-          disbAmount: disbursement,
-          repaidDate: activeEnd.split('-').reverse().join('.'),
-          repaidMemberCount: repaidCount,
-          repaymentAmount: repayment,
-          product: product,
-          interest3: int3,
-          interest2_5: int2_5,
-          balance: balance,
-          total: repayment + balance
-        };
-      });
-
-      if (summaryData.length > 0) {
-        const totals = summaryData.reduce((acc, curr) => ({
-          id: 0,
-          memberCount: acc.memberCount + curr.memberCount,
-          limit: 'एकूण',
-          disbDate: '',
-          disbAmount: acc.disbAmount + curr.disbAmount,
-          repaidDate: '',
-          repaidMemberCount: acc.repaidMemberCount + curr.repaidMemberCount,
-          repaymentAmount: acc.repaymentAmount + curr.repaymentAmount,
-          product: acc.product + curr.product,
-          interest3: acc.interest3 + curr.interest3,
-          interest2_5: acc.interest2_5 + curr.interest2_5,
-          balance: acc.balance + curr.balance,
-          total: acc.total + curr.total
-        }), { memberCount: 0, disbAmount: 0, repaidMemberCount: 0, repaymentAmount: 0, product: 0, interest3: 0, interest2_5: 0, balance: 0, total: 0 } as any);
-        summaryData.push(totals);
-      }
+      const summaryData = computeBankIncentiveSummary(allIncentiveLoans, activeEnd);
 
       const columns: Column<any>[] = [
         { header: 'अ. क्र.', accessorKey: 'id', render: (i) => i.id === 0 ? '' : i.id },
@@ -5760,12 +5583,12 @@ const Reports = () => {
       );
       XLSXStyle.utils.book_append_sheet(
         wb,
-        buildDeshmukhDetailedSheet(filteredList, startYear, endYear, deshmukhCategory, fmtDateDMY),
+        buildDeshmukhDetailedSheet(filteredList, startYear, endYear, deshmukhCategory, fmtDateDMY, settings, societyBanks),
         'Deshmukh_List'
       );
       XLSXStyle.utils.book_append_sheet(
         wb,
-        buildDeshmukhSummarySheet(summaryData, deshmukhFY, startYear, endYear),
+        buildDeshmukhSummarySheet(summaryData, deshmukhFY, startYear, endYear, settings, societyBanks),
         'Deshmukh_Summary'
       );
       await saveWorkbookBlob(wb, `Dr_Panjabrao_Deshmukh_All_${deshmukhFY}.xlsx`);
@@ -5782,6 +5605,7 @@ const Reports = () => {
           item.loanAmount,
           fmtDateDMY(item.repaymentDate),
           item.repaymentAmount,
+          item.remainingPrincipal,
           item.days,
           item.product,
           item.interest3 || 0,
@@ -5792,20 +5616,21 @@ const Reports = () => {
           buildGenericStyledSheet({
             title,
             subtitle: `कालावधी: ${fmtDateDMY(activeStart)} ते ${fmtDateDMY(activeEnd)}`,
-            headers: ['अ. क्र.', 'सभासदांचे नाव', 'कर्ज तारीख', 'कर्ज रक्कम', 'परतफेड तारीख', 'परतफेड रक्कम', 'दिवस', 'प्रॉडक्ट', '3% व्याज', '2.50% व्याज'],
+            headers: ['अ. क्र.', 'सभासदांचे नाव', 'कर्ज तारीख', 'कर्ज रक्कम', 'परतफेड तारीख', 'परतफेड रक्कम', 'बाकी मुद्दल', 'दिवस', 'प्रॉडक्ट', '3% व्याज', '2.50% व्याज'],
             rows,
             totalsRow: [
               '', 'एकूण', '',
               list.reduce((s, i) => s + i.loanAmount, 0),
               '',
               list.reduce((s, i) => s + i.repaymentAmount, 0),
+              list.reduce((s, i) => s + i.remainingPrincipal, 0),
               '',
               list.reduce((s, i) => s + i.product, 0),
               list.reduce((s, i) => s + (i.interest3 || 0), 0),
               list.reduce((s, i) => s + (i.interest2_5 || 0), 0)
             ],
-            alignments: ['center', 'left', 'center', 'right', 'center', 'right', 'center', 'right', 'right', 'right'],
-            colWidths: [8, 28, 14, 15, 14, 15, 10, 16, 14, 14]
+            alignments: ['center', 'left', 'center', 'right', 'center', 'right', 'right', 'center', 'right', 'right', 'right'],
+            colWidths: [8, 28, 14, 15, 14, 15, 14, 10, 16, 14, 14]
           }),
           sheetName
         );
@@ -5814,21 +5639,12 @@ const Reports = () => {
       appendIncentiveBracketSheet('Within_50000', 'बँक प्रोत्साहन - ५०,००० /- पावेतो', allIncentiveLoans.filter(i => i.loanAmount <= 50000));
       appendIncentiveBracketSheet('Above_50000', 'बँक प्रोत्साहन - ५०,००० /- चे वरील', allIncentiveLoans.filter(i => i.loanAmount > 50000));
 
-      const limits = [
-        { title: '50,000 /- पावेतो', above: false },
-        { title: '50,000 /- चे वरील', above: true }
-      ];
-      const summaryRows = limits.map((l, idx) => {
-        const filtered = allIncentiveLoans.filter(item => (l.above ? item.loanAmount > 50000 : item.loanAmount <= 50000));
-        const disb = filtered.reduce((s, i) => s + i.loanAmount, 0);
-        const repay = filtered.reduce((s, i) => s + i.repaymentAmount, 0);
-        const prod = filtered.reduce((s, i) => s + i.product, 0);
-        const int3 = filtered.reduce((s, i) => s + (i.interest3 || 0), 0);
-        const int2_5 = filtered.reduce((s, i) => s + (i.interest2_5 || 0), 0);
-        const repaidCnt = filtered.filter(i => i.isRepaid).length;
-        const bal = disb - repay;
-        return [idx + 1, filtered.length, l.title, disb, fmtDateDMY(activeEnd), repaidCnt, repay, prod, int3, int2_5, bal, repay + bal];
-      });
+      const summaryRowsFull = computeBankIncentiveSummary(allIncentiveLoans, activeEnd);
+      const summaryDataRows = summaryRowsFull.filter((r: any) => r.id !== 0);
+      const summaryRows = summaryDataRows.map((r: any) => [
+        r.id, r.memberCount, r.limit, r.disbAmount, r.repaidDate,
+        r.repaidMemberCount, r.repaymentAmount, r.product, r.interest3, r.interest2_5, r.balance, r.total
+      ]);
       XLSXStyle.utils.book_append_sheet(
         wb,
         buildGenericStyledSheet({
