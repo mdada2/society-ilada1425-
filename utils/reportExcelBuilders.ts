@@ -919,6 +919,75 @@ export const buildDemandSummarySheet = (params: {
 
 // --- Dr. P. Deshmukh Govt Scheme Computation & Builders ---
 
+const MARATHI_DIGITS = ['०', '१', '२', '३', '४', '५', '६', '७', '८', '९'];
+
+export const toMarathiDigits = (value: string | number): string =>
+  String(value).replace(/\d/g, d => MARATHI_DIGITS[Number(d)] ?? d);
+
+export const formatPercentMarathi = (rate: number): string => {
+  const clean = Number.isInteger(rate) ? String(rate) : String(Number(rate.toFixed(2)));
+  return toMarathiDigits(clean);
+};
+
+export const formatLimitLabelMarathi = (limit: number, withSpaceBeforeSuffix = false): string => {
+  if (limit === 300000) {
+    return withSpaceBeforeSuffix ? 'रु. ३ लाखा ' : 'रु. ३ लाखा';
+  }
+  if (limit >= 100000 && limit % 100000 === 0) {
+    return `रु. ${toMarathiDigits(limit / 100000)} लाख${withSpaceBeforeSuffix ? ' ' : ''}`;
+  }
+  return `रु. ${toMarathiDigits(limit.toLocaleString('en-IN'))}${withSpaceBeforeSuffix ? ' ' : ''}`;
+};
+
+export interface DeshmukhSchemeConfigInput {
+  subsidyRatePercent?: number;
+  maxPrincipalLimit?: number;
+  ratesByFY?: Record<string, number>;
+  deshmukhSubsidyRate?: number;
+  deshmukhMaxPrincipalLimit?: number;
+  deshmukhRatesByFY?: Record<string, number>;
+}
+
+export const resolveDeshmukhSchemeConfig = (
+  deshmukhFY: string,
+  settings?: Partial<AppSettings> | DeshmukhSchemeConfigInput,
+  overrideOptions?: DeshmukhSchemeConfigInput
+) => {
+  const fyOverrideOverride =
+    overrideOptions?.ratesByFY?.[deshmukhFY] ?? overrideOptions?.deshmukhRatesByFY?.[deshmukhFY];
+  const fyOverrideSettings =
+    settings?.deshmukhRatesByFY?.[deshmukhFY] ?? (settings as DeshmukhSchemeConfigInput | undefined)?.ratesByFY?.[deshmukhFY];
+  const hasFYOverride =
+    (fyOverrideOverride !== undefined && Number.isFinite(Number(fyOverrideOverride))) ||
+    (fyOverrideSettings !== undefined && Number.isFinite(Number(fyOverrideSettings)));
+
+  const candidateRate =
+    overrideOptions?.subsidyRatePercent ??
+    fyOverrideOverride ??
+    fyOverrideSettings ??
+    (settings as DeshmukhSchemeConfigInput | undefined)?.deshmukhSubsidyRate ??
+    (settings as DeshmukhSchemeConfigInput | undefined)?.subsidyRatePercent ??
+    3;
+  const parsedRate = Number(candidateRate);
+  const subsidyRatePercent = Number.isFinite(parsedRate) && parsedRate >= 0 && parsedRate <= 100 ? parsedRate : 3;
+
+  const candidateLimit =
+    overrideOptions?.maxPrincipalLimit ??
+    overrideOptions?.deshmukhMaxPrincipalLimit ??
+    settings?.deshmukhMaxPrincipalLimit ??
+    (settings as DeshmukhSchemeConfigInput | undefined)?.maxPrincipalLimit ??
+    300000;
+  const parsedLimit = Number(candidateLimit);
+  const maxPrincipalLimit = Number.isFinite(parsedLimit) && parsedLimit > 0 ? parsedLimit : 300000;
+
+  return {
+    subsidyRatePercent,
+    subsidyRateDecimal: subsidyRatePercent / 100,
+    maxPrincipalLimit,
+    hasFYOverride
+  };
+};
+
 const isMediumTermLoanTxn = (t: Transaction): boolean => {
   const d = String(t.details || '').toLowerCase();
   return d.includes('medium term') || d.includes('मध्यम') || d.includes('mt loan');
@@ -927,8 +996,11 @@ const isMediumTermLoanTxn = (t: Transaction): boolean => {
 export const computeDeshmukhIncentiveData = (
   members: Member[],
   transactions: Transaction[],
-  deshmukhFY: string
+  deshmukhFY: string,
+  settings?: Partial<AppSettings> | DeshmukhSchemeConfigInput,
+  overrideOptions?: DeshmukhSchemeConfigInput
 ) => {
+  const schemeConfig = resolveDeshmukhSchemeConfig(deshmukhFY, settings, overrideOptions);
   const startYear = parseInt(deshmukhFY.split('-')[0], 10);
   const endYear = startYear + 1;
   const fyStartStr = `${startYear}-04-01`;
@@ -1041,11 +1113,11 @@ export const computeDeshmukhIncentiveData = (
 
       const repaymentDateObj = parseLocalYmdDate(closingCreditDate);
       const days = Math.max(0, differenceInDays(repaymentDateObj, loanDateObj));
-      // Dr. Panjabrao Deshmukh scheme caps eligible short-term crop loan principal at ₹3,00,000
-      const eligiblePrincipal = Math.min(300000, principal);
+      // Dr. Panjabrao Deshmukh scheme caps eligible short-term crop loan principal at configured limit (default ₹3,00,000)
+      const eligiblePrincipal = Math.min(schemeConfig.maxPrincipalLimit, principal);
       const productValue = eligiblePrincipal * days;
-      const incentive = Math.round((productValue * 0.03) / 365);
-      if (incentive <= 0) return null;
+      const incentive = Math.round((productValue * schemeConfig.subsidyRateDecimal) / 365);
+      if (productValue <= 0 || (schemeConfig.subsidyRatePercent > 0 && incentive <= 0)) return null;
 
       return {
         realId: m.id,
@@ -1057,7 +1129,8 @@ export const computeDeshmukhIncentiveData = (
         days,
         principal: eligiblePrincipal,
         actualPrincipal: principal,
-        isCapped3Lakh: principal > 300000,
+        isCapped3Lakh: principal > schemeConfig.maxPrincipalLimit,
+        isCapped: principal > schemeConfig.maxPrincipalLimit,
         product: productValue,
         subsidy: incentive,
         bankAccount: m.bankAccountNo || 'N/A',
@@ -1079,7 +1152,9 @@ export const computeDeshmukhIncentiveData = (
 
   const summaryData = ['ST', 'OBC', 'SC', 'OPEN'].map((cat, idx) => {
     const catItems = allResolvedIncentiveData.filter(item =>
-      item.category === cat && item.repaymentDate !== 'Ongoing (सुरु)' && item.subsidy > 0
+      item.category === cat &&
+      item.repaymentDate !== 'Ongoing (सुरु)' &&
+      (schemeConfig.subsidyRatePercent === 0 ? item.product > 0 : item.subsidy > 0)
     );
     let disbursement = 0, repayment = 0, totalProduct = 0, incentive = 0;
     catItems.forEach(item => {
@@ -1101,7 +1176,15 @@ export const computeDeshmukhIncentiveData = (
     };
   }).filter(item => item.memberCount > 0);
 
-  return { startYear, endYear, allResolvedIncentiveData, summaryData };
+  return {
+    startYear,
+    endYear,
+    subsidyRatePercent: schemeConfig.subsidyRatePercent,
+    maxPrincipalLimit: schemeConfig.maxPrincipalLimit,
+    hasFYOverride: schemeConfig.hasFYOverride,
+    allResolvedIncentiveData,
+    summaryData
+  };
 };
 
 const pickPrimarySocietyBank = (societyBanks?: SocietyBank[]) => {
@@ -1119,10 +1202,16 @@ export const buildDeshmukhDetailedSheet = (
   deshmukhCategory: string,
   fmtDateDMY: (d: string) => string,
   settings?: Partial<AppSettings>,
-  societyBanks?: SocietyBank[]
+  societyBanks?: SocietyBank[],
+  overrideOptions?: DeshmukhSchemeConfigInput
 ) => {
   const ws: any = {};
   const merges: any[] = [];
+  const fyKey = `${startYear}-${String(endYear).slice(-2)}`;
+  const { subsidyRatePercent, maxPrincipalLimit } = resolveDeshmukhSchemeConfig(fyKey, settings, overrideOptions);
+  const limitWithSpace = formatLimitLabelMarathi(maxPrincipalLimit, true);
+  const limitCompact = formatLimitLabelMarathi(maxPrincipalLimit, false);
+  const ratePhrase = subsidyRatePercent === 3 ? 'तीन टक्के' : `${formatPercentMarathi(subsidyRatePercent)}%`;
 
   const primaryBank = pickPrimarySocietyBank(societyBanks);
   const branchText = primaryBank?.branchName?.trim() || 'केशोरी';
@@ -1178,7 +1267,7 @@ export const buildDeshmukhDetailedSheet = (
   ws['K6'] = { v: `प्रवर्ग - ${getCategoryHeaderLabel(deshmukhCategory)}`, t: 's', s: metaStyleRight };
   merges.push({ s: { r: 5, c: 10 }, e: { r: 5, c: 14 } });
 
-  const row8 = ['अ.क्र.', 'खाते पान क्र.', 'शेतकऱ्याचे पूर्ण नाव', 'जात', 'गाव', 'पिकाचे नाव', 'पीक कर्ज उचल (रु. ३ लाखा पर्यंत)', '', 'कर्ज वसुली', '', '', 'कर्ज वाटप दिवस उचल तारखेपासून वसूल तारखे पर्यंत', 'प्रॉडक्ट', 'वार्षिक तीन टक्के दराने व्याज सवलतीची रक्कम', 'बचत खात्याचा तपशील (बँक शाखा. IFSC, खाते क्र.)'];
+  const row8 = ['अ.क्र.', 'खाते पान क्र.', 'शेतकऱ्याचे पूर्ण नाव', 'जात', 'गाव', 'पिकाचे नाव', `पीक कर्ज उचल (${limitWithSpace}पर्यंत)`, '', 'कर्ज वसुली', '', '', 'कर्ज वाटप दिवस उचल तारखेपासून वसूल तारखे पर्यंत', 'प्रॉडक्ट', `वार्षिक ${ratePhrase} दराने व्याज सवलतीची रक्कम`, 'बचत खात्याचा तपशील (बँक शाखा. IFSC, खाते क्र.)'];
   row8.forEach((val, colIdx) => { ws[XLSXStyle.utils.encode_cell({ r: 7, c: colIdx })] = { v: val, t: 's', s: headerStyle }; });
 
   const row9 = ['', '', '', '', '', '', 'दिनांक', 'रक्कम', 'दिनांक', 'रक्कम', 'व्याज', '', '', '', ''];
@@ -1245,7 +1334,7 @@ export const buildDeshmukhDetailedSheet = (
   rowIdx++;
 
   const formattedTotal = incentiveData.length < 10 ? `०${incentiveData.length}` : String(incentiveData.length);
-  const certText = `प्रमाणित करण्यात येते कि , १) उक्त विवरणपत्राप्रमाणे नमुद ०१ ते ${formattedTotal} लाभार्थी संस्थेचे कर्जदार असुन विवरणपत्रात नमुद कर्जे ही अल्पमुदत पीक कर्जे आहेत (रु. ३ लाखापर्यंत). २) सदर कर्जाची उचल दिनांक ०१/०४/${startYear} ते ३१/०३/${endYear} दरम्यान झाली आहे. ३) उचल केलेल्या पीक कर्जाची ३०/०६/${endYear} या विहीत मुदतीत संपुर्ण वसुली झाली आहे व सदर शेतकरी डॉ. पंजाबराव देशमुख व्याज सवलत योजने अंतर्गत लाभास पात्र आहेत.`;
+  const certText = `प्रमाणित करण्यात येते कि , १) उक्त विवरणपत्राप्रमाणे नमुद ०१ ते ${formattedTotal} लाभार्थी संस्थेचे कर्जदार असुन विवरणपत्रात नमुद कर्जे ही अल्पमुदत पीक कर्जे आहेत (${limitCompact}पर्यंत). २) सदर कर्जाची उचल दिनांक ०१/०४/${startYear} ते ३१/०३/${endYear} दरम्यान झाली आहे. ३) उचल केलेल्या पीक कर्जाची ३०/०६/${endYear} या विहीत मुदतीत संपुर्ण वसुली झाली आहे व सदर शेतकरी डॉ. पंजाबराव देशमुख व्याज सवलत योजने अंतर्गत लाभास पात्र आहेत.`;
   ws[XLSXStyle.utils.encode_cell({ r: rowIdx, c: 0 })] = { v: certText, t: 's', s: certStyleBody };
   merges.push({ s: { r: rowIdx, c: 0 }, e: { r: rowIdx + 2, c: 14 } });
 
@@ -1265,10 +1354,13 @@ export const buildDeshmukhSummarySheet = (
   startYear: number,
   endYear: number,
   settings?: Partial<AppSettings>,
-  societyBanks?: SocietyBank[]
+  societyBanks?: SocietyBank[],
+  overrideOptions?: DeshmukhSchemeConfigInput
 ) => {
   const ws: any = {};
   const merges: any[] = [];
+  const { subsidyRatePercent } = resolveDeshmukhSchemeConfig(deshmukhFY, settings, overrideOptions);
+  const rateMr = formatPercentMarathi(subsidyRatePercent);
 
   const primaryBank = pickPrimarySocietyBank(societyBanks);
   const societyTitle = settings?.societyName?.trim() || 'आदिवासी विविध कार्यकारी सहकारी संस्था मर्यादित ईळदा र. नं. १४२५';
@@ -1291,7 +1383,7 @@ export const buildDeshmukhSummarySheet = (
 
   ws['A1'] = { v: `संस्थेचे नाव :- ${societyTitle}`, t: 's', s: subtitleStyle };
   merges.push({ s: { r: 0, c: 0 }, e: { r: 0, c: 8 } });
-  ws['A2'] = { v: 'डॉ. पंजाबराव देशमुख ३% दराने पीक प्रोत्साहन व्याज सवलत योजना अनुदान मागणी प्रस्ताव', t: 's', s: subtitleStyle };
+  ws['A2'] = { v: `डॉ. पंजाबराव देशमुख ${rateMr}% दराने पीक प्रोत्साहन व्याज सवलत योजना अनुदान मागणी प्रस्ताव`, t: 's', s: subtitleStyle };
   merges.push({ s: { r: 1, c: 0 }, e: { r: 1, c: 8 } });
   ws['A4'] = { v: `बँकेचे व शाखेचे नाव :- ${branchText}`, t: 's', s: metaStyleLeft };
   merges.push({ s: { r: 3, c: 0 }, e: { r: 3, c: 3 } });
@@ -1300,7 +1392,7 @@ export const buildDeshmukhSummarySheet = (
   ws['A5'] = { v: `पिक कर्ज वाटप वर्ष :- ०१/०४/${startYear} ते ३१/०३/${endYear} (कटऑफ: ३०/०६/${endYear}) (एकत्रीकरण)`, t: 's', s: titleStyle };
   merges.push({ s: { r: 4, c: 0 }, e: { r: 4, c: 8 } });
 
-  const headers1 = ['अ. क्र.', 'प्रकार', 'पिकाचे नाव', 'सभासद संख्या', 'कर्जवाटप रक्कम', 'कर्ज परतफेड', 'प्रॉडक्ट', '३% व्याज सवलत रुपये', 'एकूण व्याज सवलत लाभाची रक्कम'];
+  const headers1 = ['अ. क्र.', 'प्रकार', 'पिकाचे नाव', 'सभासद संख्या', 'कर्जवाटप रक्कम', 'कर्ज परतफेड', 'प्रॉडक्ट', `${rateMr}% व्याज सवलत रुपये`, 'एकूण व्याज सवलत लाभाची रक्कम'];
   headers1.forEach((val, colIdx) => { ws[XLSXStyle.utils.encode_cell({ r: 6, c: colIdx })] = { v: val, t: 's', s: headerStyle }; });
   for (let colIdx = 0; colIdx < 9; colIdx++) {
     ws[XLSXStyle.utils.encode_cell({ r: 7, c: colIdx })] = { v: colIdx + 1, t: 'n', s: headerStyle };

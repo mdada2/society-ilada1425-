@@ -552,6 +552,9 @@ export interface AppSettings {
   firstYearInterestRate?: number;      // Interest rate for first financial year (default: 6%)
   subsequentYearInterestRate?: number; // Interest rate for subsequent years (default: 12%)
   interestRatesLocked?: boolean;       // Lock to prevent accidental changes to interest rates
+  deshmukhSubsidyRate?: number;        // Default Dr. P. Deshmukh interest subvention rate % (default: 3%)
+  deshmukhMaxPrincipalLimit?: number;  // Default eligible crop loan cap for Dr. P. Deshmukh scheme (default: 300000)
+  deshmukhRatesByFY?: Record<string, number>; // FY-specific subsidy rate overrides e.g. { "2026-27": 4 }
   nclRatePerAcre?: number;             // Loan rate per acre (default e.g. 32000)
   nclRevenueCircleDefault?: string;    // Default revenue circle name (e.g. "कनेरी")
   nclBankName?: string;                // Bank title line for NCL Register & Excel

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import * as XLSX from 'xlsx';
 import XLSXStyle from 'xlsx-js-style';
 import {
@@ -16,7 +16,9 @@ import {
   Info,
   MessageSquare,
   Upload,
-  FileSpreadsheet
+  FileSpreadsheet,
+  Check,
+  RotateCcw
 } from 'lucide-react';
 import ReportTable, { Column } from '../components/ReportTable';
 import { useApp } from '../context/AppContext';
@@ -51,6 +53,9 @@ import {
   computeDeshmukhIncentiveData,
   buildDeshmukhDetailedSheet,
   buildDeshmukhSummarySheet,
+  resolveDeshmukhSchemeConfig,
+  formatPercentMarathi,
+  formatLimitLabelMarathi,
   computeFYLoanStatuses,
   computeBankIncentiveSummary,
   NPA_SUMMARY_CATEGORIES,
@@ -134,11 +139,11 @@ const REPORT_CATEGORIES: ReportCategory[] = [
 
 const Reports = () => {
   const {
-    members, transactions, deleteTransaction, settings, updateMembers, setTransactions,
+    members, transactions, deleteTransaction, settings, updateSettings, updateMembers, setTransactions,
     societyBanks, setSocietyBanks, staffSalaries, paddySocietyBills, paddyPurchases, dispatches, inventoryAdjustments,
     paddySeasons, updatePaddySeason
   } = useApp();
-  const { showConfirm } = useDialog();
+  const { showConfirm, showToast } = useDialog();
   const navigate = useNavigate();
   const { categoryId, subTab, '*': splatSubTab } = useParams<{ categoryId: CategoryId; subTab?: string; '*': string }>();
 
@@ -192,6 +197,24 @@ const Reports = () => {
     const startYr = new Date(settings.financialYearStart || '2026-04-01').getFullYear() - 1;
     return `${startYr}-${String(startYr + 1).slice(-2)}`;
   });
+  const hasUserSelectedDeshmukhFYRef = useRef(false);
+  useEffect(() => {
+    if (!hasUserSelectedDeshmukhFYRef.current) {
+      const startYr = new Date(settings.financialYearStart || '2026-04-01').getFullYear() - 1;
+      setDeshmukhFY(`${startYr}-${String(startYr + 1).slice(-2)}`);
+    }
+  }, [settings.financialYearStart]);
+
+  const savedDeshmukhConfig = resolveDeshmukhSchemeConfig(deshmukhFY, settings);
+  const [deshmukhRateDraft, setDeshmukhRateDraft] = useState<string>(String(savedDeshmukhConfig.subsidyRatePercent));
+  useEffect(() => {
+    setDeshmukhRateDraft(String(savedDeshmukhConfig.subsidyRatePercent));
+  }, [deshmukhFY, savedDeshmukhConfig.subsidyRatePercent]);
+
+  const parsedDeshmukhDraft = parseFloat(deshmukhRateDraft);
+  const isDeshmukhDraftValid = Number.isFinite(parsedDeshmukhDraft) && parsedDeshmukhDraft >= 0 && parsedDeshmukhDraft <= 100;
+  const activeDeshmukhOverride = isDeshmukhDraftValid ? { subsidyRatePercent: parsedDeshmukhDraft } : undefined;
+  const isDeshmukhRateDirty = isDeshmukhDraftValid && parsedDeshmukhDraft !== savedDeshmukhConfig.subsidyRatePercent;
   const [deshmukhCategory, setDeshmukhCategory] = useState<string>('ALL');
   const [npaCategoryFilter, setNpaCategoryFilter] = useState<string>('ALL');
   const [summaryViewType, setSummaryViewType] = useState<'category' | 'yearwise'>('category');
@@ -5068,11 +5091,23 @@ const Reports = () => {
   };
 
   const renderSchemes = () => {
-    const { startYear, endYear, allResolvedIncentiveData, summaryData } = computeDeshmukhIncentiveData(
+    const {
+      startYear,
+      endYear,
+      subsidyRatePercent,
+      maxPrincipalLimit,
+      allResolvedIncentiveData,
+      summaryData
+    } = computeDeshmukhIncentiveData(
       members,
       transactions,
-      deshmukhFY
+      deshmukhFY,
+      settings,
+      activeDeshmukhOverride
     );
+
+    const rateMr = formatPercentMarathi(subsidyRatePercent);
+    const limitLabel = formatLimitLabelMarathi(maxPrincipalLimit);
 
     const filteredIncentiveRaw = allResolvedIncentiveData.filter(
       item => deshmukhCategory === 'ALL' || item.category === deshmukhCategory
@@ -5091,6 +5126,26 @@ const Reports = () => {
       .sort((a, b) => b - a)
       .map(yr => `${yr}-${String(yr + 1).slice(-2)}`);
 
+    const handleSaveDeshmukhFYRate = () => {
+      if (!isDeshmukhDraftValid) {
+        showToast('कृपया 0 ते 100 च्या दरम्यान वैध व्याज सवलत दर टाका.', 'warning', 'अवैध सवलत दर');
+        return;
+      }
+      const nextRatesByFY = { ...(settings.deshmukhRatesByFY || {}) };
+      nextRatesByFY[deshmukhFY] = parsedDeshmukhDraft;
+      updateSettings({ deshmukhRatesByFY: nextRatesByFY });
+      showToast(`${deshmukhFY} साठी व्याज सवलत दर ${parsedDeshmukhDraft}% जतन केला!`, 'success', 'FY दर जतन');
+    };
+
+    const handleResetDeshmukhFYRate = () => {
+      const nextRatesByFY = { ...(settings.deshmukhRatesByFY || {}) };
+      delete nextRatesByFY[deshmukhFY];
+      const defaultRate = settings.deshmukhSubsidyRate ?? 3;
+      updateSettings({ deshmukhRatesByFY: nextRatesByFY });
+      setDeshmukhRateDraft(String(defaultRate));
+      showToast(`${deshmukhFY} साठी डिफॉल्ट ${defaultRate}% दर पुन्हा लागू केला.`, 'info', 'डिफॉल्ट दर लागू');
+    };
+
     const handleDeshmukhDetailedExport = async () => {
       const ws = buildDeshmukhDetailedSheet(
         filteredIncentiveRaw,
@@ -5099,7 +5154,8 @@ const Reports = () => {
         deshmukhCategory,
         fmtDateDMY,
         settings,
-        societyBanks
+        societyBanks,
+        activeDeshmukhOverride
       );
       const wb = XLSXStyle.utils.book_new();
       XLSXStyle.utils.book_append_sheet(wb, ws, 'Deshmukh List');
@@ -5107,7 +5163,7 @@ const Reports = () => {
     };
 
     const handleDeshmukhSummaryExport = async () => {
-      const ws = buildDeshmukhSummarySheet(summaryData, deshmukhFY, startYear, endYear, settings, societyBanks);
+      const ws = buildDeshmukhSummarySheet(summaryData, deshmukhFY, startYear, endYear, settings, societyBanks, activeDeshmukhOverride);
       const wb = XLSXStyle.utils.book_new();
       XLSXStyle.utils.book_append_sheet(wb, ws, 'Deshmukh Summary');
       await saveWorkbookBlob(wb, `Dr_Panjabrao_Deshmukh_Incentive_Summary_${deshmukhFY}.xlsx`);
@@ -5122,9 +5178,10 @@ const Reports = () => {
         deshmukhCategory,
         fmtDateDMY,
         settings,
-        societyBanks
+        societyBanks,
+        activeDeshmukhOverride
       );
-      const wsSummary = buildDeshmukhSummarySheet(summaryData, deshmukhFY, startYear, endYear, settings, societyBanks);
+      const wsSummary = buildDeshmukhSummarySheet(summaryData, deshmukhFY, startYear, endYear, settings, societyBanks, activeDeshmukhOverride);
       XLSXStyle.utils.book_append_sheet(wb, wsList, 'Deshmukh_List');
       XLSXStyle.utils.book_append_sheet(wb, wsSummary, 'Deshmukh_Summary');
       await saveWorkbookBlob(wb, `Dr_Panjabrao_Deshmukh_Combined_${deshmukhFY}_${deshmukhCategory}.xlsx`);
@@ -5137,7 +5194,10 @@ const Reports = () => {
             <label className="text-sm font-bold text-slate-700 dark:text-slate-200">आर्थिक वर्ष निवडा (Select FY):</label>
             <select
               value={deshmukhFY}
-              onChange={(e) => setDeshmukhFY(e.target.value)}
+              onChange={(e) => {
+                hasUserSelectedDeshmukhFYRef.current = true;
+                setDeshmukhFY(e.target.value);
+              }}
               className="p-2.5 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-700 text-slate-900 dark:text-white font-bold focus:ring-2 focus:ring-blue-500 outline-none text-sm"
             >
               {deshmukhFyOptions.map(fy => (
@@ -5162,9 +5222,45 @@ const Reports = () => {
               </select>
             </div>
           )}
+
+          <div className="flex items-center gap-2 flex-wrap bg-white dark:bg-slate-700/70 px-3 py-1.5 rounded-xl border border-emerald-200 dark:border-emerald-800">
+            <label className="text-xs font-bold text-slate-700 dark:text-slate-200 whitespace-nowrap">
+              सवलत दर (%):
+            </label>
+            <input
+              type="number"
+              min="0"
+              max="100"
+              step="0.25"
+              value={deshmukhRateDraft}
+              onChange={(e) => setDeshmukhRateDraft(e.target.value)}
+              aria-label="Deshmukh Subsidy Rate Percent"
+              className="w-20 p-1.5 rounded-lg border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white font-black text-center text-sm focus:ring-2 focus:ring-emerald-500 outline-none"
+            />
+            {isDeshmukhRateDirty && (
+              <button
+                type="button"
+                onClick={handleSaveDeshmukhFYRate}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition shadow-sm"
+                title={`${deshmukhFY} साठी ${parsedDeshmukhDraft}% दर सेव्ह करा`}
+              >
+                <Check size={13} /> {deshmukhFY} साठी जतन करा
+              </button>
+            )}
+            {savedDeshmukhConfig.hasFYOverride && (
+              <button
+                type="button"
+                onClick={handleResetDeshmukhFYRate}
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-100 dark:bg-slate-600 hover:bg-slate-200 dark:hover:bg-slate-500 text-slate-700 dark:text-slate-100 text-[11px] font-bold transition"
+                title={`डिफॉल्ट (${settings.deshmukhSubsidyRate ?? 3}%) वर परत आणा`}
+              >
+                <RotateCcw size={12} /> डिफॉल्ट ({settings.deshmukhSubsidyRate ?? 3}%)
+              </button>
+            )}
+          </div>
         </div>
         <span className="text-xs text-slate-500 dark:text-slate-400 font-semibold bg-emerald-100/50 dark:bg-emerald-950/30 px-3 py-1.5 rounded-lg text-emerald-800 dark:text-emerald-300 border border-emerald-200/50 dark:border-emerald-800/30">
-          वाटप: ०१/०४/{startYear} ते ३१/०३/{endYear} • कटऑफ: ३०/०६/{endYear} • रु. ३ लाखापर्यंत अल्पमुदत पीक कर्ज
+          वाटप: ०१/०४/{startYear} ते ३१/०३/{endYear} • कटऑफ: ३०/०६/{endYear} • {limitLabel}पर्यंत अल्पमुदत पीक कर्ज • {rateMr}% दर
         </span>
       </div>
     );
@@ -5189,12 +5285,12 @@ const Reports = () => {
         { header: 'कर्ज तारीख', accessorKey: 'loanDate', render: (i) => fmtDateDMY(i.loanDate) },
         { header: 'परतफेड दिनांक', accessorKey: 'repaymentDate', render: (i) => fmtDateDMY(i.repaymentDate) },
         { header: 'दिवस', accessorKey: 'days' },
-        { header: 'मुद्दल (रु. ३ लाखापर्यंत)', accessorKey: 'principal', render: (i) => `${i.principal.toLocaleString()}` },
+        { header: `मुद्दल (${limitLabel}पर्यंत)`, accessorKey: 'principal', render: (i) => `${i.principal.toLocaleString()}` },
         { header: 'प्रॉडक्ट', accessorKey: 'product', width: '200px', className: 'text-xs font-mono text-slate-600 dark:text-slate-400' },
         {
-          header: '3% व्याज सवलत रक्कम',
+          header: `${subsidyRatePercent}% व्याज सवलत रक्कम`,
           accessorKey: 'subsidy',
-          render: (i) => i.subsidy ? `${i.subsidy.toLocaleString()}` : '',
+          render: (i) => i.subsidy !== undefined && i.subsidy !== null ? `${i.subsidy.toLocaleString()}` : '',
           className: 'font-bold text-green-600 text-center'
         },
         { header: 'बँक खाते', accessorKey: 'bankAccount', className: 'font-mono text-xs' },
@@ -5239,7 +5335,7 @@ const Reports = () => {
                 <div className="text-base font-black text-slate-800 dark:text-white">{totalProductSum.toLocaleString()}</div>
               </div>
               <div className="p-2.5 rounded-xl bg-emerald-50 dark:bg-emerald-900/20 border border-emerald-200 dark:border-emerald-800">
-                <div className="text-emerald-700 dark:text-emerald-300 font-bold">एकूण ३% व्याज सवलत</div>
+                <div className="text-emerald-700 dark:text-emerald-300 font-bold">एकूण {rateMr}% व्याज सवलत</div>
                 <div className="text-base font-black text-emerald-800 dark:text-emerald-200">₹{totalSubsidySum.toLocaleString()}</div>
               </div>
             </div>
@@ -5276,7 +5372,7 @@ const Reports = () => {
         { header: 'कर्जवाटप रक्कम', accessorKey: 'disbursement', render: (i) => i.disbursement.toLocaleString(), className: 'font-semibold' },
         { header: 'कर्ज परतफेड', accessorKey: 'repayment', render: (i) => i.repayment.toLocaleString(), className: 'font-semibold' },
         { header: 'प्रॉडक्ट', accessorKey: 'product', render: (i) => i.product.toLocaleString() },
-        { header: '३% व्याज सवलत रुपये', accessorKey: 'subsidy', render: (i) => i.subsidy.toLocaleString(), className: 'text-green-600 font-bold' },
+        { header: `${rateMr}% व्याज सवलत रुपये`, accessorKey: 'subsidy', render: (i) => i.subsidy.toLocaleString(), className: 'text-green-600 font-bold' },
         { header: 'एकूण व्याज सवलत लाभाची रक्कम', accessorKey: 'totalBenefit', render: (i) => i.totalBenefit.toLocaleString(), className: 'text-green-600 font-bold' },
       ];
 
@@ -5576,19 +5672,21 @@ const Reports = () => {
       const { startYear, endYear, allResolvedIncentiveData, summaryData } = computeDeshmukhIncentiveData(
         members,
         transactions,
-        deshmukhFY
+        deshmukhFY,
+        settings,
+        activeDeshmukhOverride
       );
       const filteredList = allResolvedIncentiveData.filter(
         item => deshmukhCategory === 'ALL' || item.category === deshmukhCategory
       );
       XLSXStyle.utils.book_append_sheet(
         wb,
-        buildDeshmukhDetailedSheet(filteredList, startYear, endYear, deshmukhCategory, fmtDateDMY, settings, societyBanks),
+        buildDeshmukhDetailedSheet(filteredList, startYear, endYear, deshmukhCategory, fmtDateDMY, settings, societyBanks, activeDeshmukhOverride),
         'Deshmukh_List'
       );
       XLSXStyle.utils.book_append_sheet(
         wb,
-        buildDeshmukhSummarySheet(summaryData, deshmukhFY, startYear, endYear, settings, societyBanks),
+        buildDeshmukhSummarySheet(summaryData, deshmukhFY, startYear, endYear, settings, societyBanks, activeDeshmukhOverride),
         'Deshmukh_Summary'
       );
       await saveWorkbookBlob(wb, `Dr_Panjabrao_Deshmukh_All_${deshmukhFY}.xlsx`);

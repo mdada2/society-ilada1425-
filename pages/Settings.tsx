@@ -127,6 +127,11 @@ const Settings = () => {
     const [firstYearRateInput, setFirstYearRateInput] = useState<string>(String(savedFirstRate));
     const [subsequentRateInput, setSubsequentRateInput] = useState<string>(String(savedSubsequentRate));
 
+    const savedDeshmukhRate = settings.deshmukhSubsidyRate ?? 3;
+    const savedDeshmukhLimit = settings.deshmukhMaxPrincipalLimit ?? 300000;
+    const [deshmukhRateInput, setDeshmukhRateInput] = useState<string>(String(savedDeshmukhRate));
+    const [deshmukhLimitInput, setDeshmukhLimitInput] = useState<string>(String(savedDeshmukhLimit));
+
     useEffect(() => {
         setFirstYearRateInput(String(savedFirstRate));
     }, [savedFirstRate]);
@@ -134,6 +139,14 @@ const Settings = () => {
     useEffect(() => {
         setSubsequentRateInput(String(savedSubsequentRate));
     }, [savedSubsequentRate]);
+
+    useEffect(() => {
+        setDeshmukhRateInput(String(savedDeshmukhRate));
+    }, [savedDeshmukhRate]);
+
+    useEffect(() => {
+        setDeshmukhLimitInput(String(savedDeshmukhLimit));
+    }, [savedDeshmukhLimit]);
 
     const metrics = getStorageMetrics();
     const totalPct = Math.min(100, Math.round((metrics.totalUsed / metrics.totalLimit) * 100));
@@ -266,6 +279,69 @@ const Settings = () => {
             });
             showToast(`व्याज दर (${firstVal}% / ${subVal}%) जतन केले!`, 'success', 'व्याज धोरण अपडेट');
         }
+    };
+
+    const isDeshmukhDirty =
+        parseFloat(deshmukhRateInput) !== savedDeshmukhRate ||
+        parseInt(deshmukhLimitInput, 10) !== savedDeshmukhLimit;
+
+    const handleSaveDeshmukhSettings = async () => {
+        const rateVal = parseFloat(deshmukhRateInput);
+        const limitVal = parseInt(deshmukhLimitInput, 10);
+        if (!Number.isFinite(rateVal) || rateVal < 0 || rateVal > 100) {
+            showToast('डॉ. देशमुख व्याज सवलत दर 0 ते 100% च्या दरम्यान असावा.', 'warning', 'अवैध सवलत दर');
+            return;
+        }
+        if (!Number.isFinite(limitVal) || limitVal < 1000) {
+            showToast('कमाल पात्र कर्ज मर्यादा किमान ₹1,000 असावी.', 'warning', 'अवैध कर्ज मर्यादा');
+            return;
+        }
+
+        const confirmed = await showConfirm({
+            title: 'Save Govt Scheme Subsidy Rules?',
+            titleMr: 'डॉ. देशमुख व्याज सवलत नियम जतन करायचे?',
+            message: `Set default subsidy rate to ${rateVal}% and principal limit to ₹${limitVal.toLocaleString('en-IN')}? FY-specific rates remain preserved.`,
+            messageMr: `डिफॉल्ट व्याज सवलत दर ${rateVal}% व कमाल पात्र मुद्दल मर्यादा ₹${limitVal.toLocaleString('en-IN')} करायची? आधी सेव्ह केलेले वर्षनिहाय विशेष दर सुरक्षित राहतील.`,
+            icon: '🌾',
+            confirmText: 'Save Rules',
+            confirmTextMr: 'नियम सेव्ह करा',
+            confirmColor: 'green'
+        });
+
+        if (confirmed) {
+            updateSettings({
+                deshmukhSubsidyRate: rateVal,
+                deshmukhMaxPrincipalLimit: limitVal,
+            });
+            showToast(`Govt Schemes धोरण (${rateVal}% / ₹${limitVal.toLocaleString('en-IN')}) जतन केले!`, 'success', 'योजना नियम अपडेट');
+        }
+    };
+
+    const handleResetDeshmukhDefaults = async () => {
+        const confirmed = await showConfirm({
+            title: 'Reset to Official 3% / ₹3,00,000?',
+            titleMr: 'अधिकृत ३% दर व ₹३ लाख मर्यादेवर आणायचे?',
+            message: 'Restore default rate 3% and principal cap ₹3,00,000.',
+            messageMr: 'डिफॉल्ट दर 3% व कमाल पात्र मुद्दल ₹3,00,000 पुन्हा सेट करायचे?',
+            icon: '♻️',
+            confirmText: 'Reset Default',
+            confirmTextMr: 'डिफॉल्ट लागू करा',
+            confirmColor: 'blue'
+        });
+        if (confirmed) {
+            updateSettings({
+                deshmukhSubsidyRate: 3,
+                deshmukhMaxPrincipalLimit: 300000,
+            });
+            showToast('डिफॉल्ट 3% व ₹3,00,000 मर्यादा जतन केली!', 'success');
+        }
+    };
+
+    const handleRemoveDeshmukhFYOverride = (fyKey: string) => {
+        const nextMap = { ...(settings.deshmukhRatesByFY || {}) };
+        delete nextMap[fyKey];
+        updateSettings({ deshmukhRatesByFY: nextMap });
+        showToast(`${fyKey} साठीचा विशेष सवलत दर काढला (आता डिफॉल्ट ${savedDeshmukhRate}% लागू राहील).`, 'info', 'FY दर रीसेट');
     };
 
     const toggleAutoBackup = () => {
@@ -1006,6 +1082,106 @@ const Settings = () => {
                                             )}
                                         </div>
                                     </div>
+                                </div>
+                            </div>
+
+                            {/* Govt Scheme (Dr. P. Deshmukh) Subsidy Policy Card */}
+                            <div className="bg-white dark:bg-slate-800 p-5 rounded-2xl shadow-sm border border-slate-200/80 dark:border-slate-700 space-y-4">
+                                <div className="flex flex-wrap items-center justify-between gap-3">
+                                    <div>
+                                        <h3 className="font-bold text-base md:text-lg flex items-center gap-2 text-slate-800 dark:text-white">
+                                            <Sliders size={20} className="text-emerald-600" />
+                                            डॉ. पंजाबराव देशमुख व्याज सवलत धोरण (Govt Schemes)
+                                        </h3>
+                                        <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                                            डिफॉल्ट व्याज सवलत दर व पात्र कर्ज मर्यादा ठरवा (वर्षागणिक वेगळा दर Reports मध्येही बदलता येतो)
+                                        </p>
+                                    </div>
+                                    <button
+                                        type="button"
+                                        onClick={handleResetDeshmukhDefaults}
+                                        className="px-3 py-1.5 rounded-xl text-xs font-bold bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-600 transition"
+                                    >
+                                        डिफॉल्ट (3% / ₹3 लाख)
+                                    </button>
+                                </div>
+
+                                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                    <div className="p-4 rounded-xl border bg-emerald-50/70 dark:bg-emerald-900/20 border-emerald-200 dark:border-emerald-800">
+                                        <label className="block text-sm font-bold mb-0.5 text-slate-700 dark:text-slate-200">
+                                            डिफॉल्ट व्याज सवलत दर (%)
+                                        </label>
+                                        <p className="text-[10px] text-slate-500 mb-2">Dr. P. Deshmukh Subsidy Rate (Default: 3%)</p>
+                                        <input
+                                            type="number"
+                                            min="0"
+                                            max="100"
+                                            step="0.25"
+                                            value={deshmukhRateInput}
+                                            onChange={e => setDeshmukhRateInput(e.target.value)}
+                                            className="w-full min-w-0 p-2.5 border dark:border-slate-600 rounded-xl text-center text-xl font-black bg-white dark:bg-slate-700 text-slate-900 dark:text-white"
+                                        />
+                                    </div>
+
+                                    <div className="p-4 rounded-xl border bg-teal-50/70 dark:bg-teal-900/20 border-teal-200 dark:border-teal-800">
+                                        <label className="block text-sm font-bold mb-0.5 text-slate-700 dark:text-slate-200">
+                                            कमाल पात्र पीक कर्ज मर्यादा (₹)
+                                        </label>
+                                        <p className="text-[10px] text-slate-500 mb-2">Max Eligible Principal Limit (Default: ₹3,00,000)</p>
+                                        <input
+                                            type="number"
+                                            min="1000"
+                                            step="10000"
+                                            value={deshmukhLimitInput}
+                                            onChange={e => setDeshmukhLimitInput(e.target.value)}
+                                            className="w-full min-w-0 p-2.5 border dark:border-slate-600 rounded-xl text-center text-xl font-black bg-white dark:bg-slate-700 text-slate-900 dark:text-white"
+                                        />
+                                    </div>
+                                </div>
+
+                                {settings.deshmukhRatesByFY && Object.keys(settings.deshmukhRatesByFY).length > 0 && (
+                                    <div className="p-3 bg-slate-50 dark:bg-slate-900/50 rounded-xl border border-slate-200 dark:border-slate-700 space-y-2">
+                                        <p className="text-xs font-bold text-slate-700 dark:text-slate-200">
+                                            आर्थिक वर्षनिहाय विशेष सवलत दर (FY Overrides):
+                                        </p>
+                                        <div className="flex flex-wrap gap-2">
+                                            {Object.entries(settings.deshmukhRatesByFY)
+                                                .sort(([a], [b]) => b.localeCompare(a))
+                                                .map(([fy, rate]) => (
+                                                    <span
+                                                        key={fy}
+                                                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-100 dark:bg-emerald-900/40 text-emerald-800 dark:text-emerald-200 text-xs font-bold border border-emerald-200 dark:border-emerald-800"
+                                                    >
+                                                        <span>{fy}: {rate}%</span>
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => handleRemoveDeshmukhFYOverride(fy)}
+                                                            className="px-1 rounded hover:bg-emerald-200 dark:hover:bg-emerald-800 text-emerald-900 dark:text-emerald-100"
+                                                            title={`${fy} विशेष दर काढून डिफॉल्टवर आणा`}
+                                                        >
+                                                            ✕
+                                                        </button>
+                                                    </span>
+                                                ))}
+                                        </div>
+                                    </div>
+                                )}
+
+                                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                                    <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                                        जुनी आर्थिक वर्षे सुरक्षित राहण्यासाठी रिपोर्टमधूनही स्वतंत्र FY दर सेव्ह करता येतो.
+                                    </span>
+                                    <button
+                                        type="button"
+                                        onClick={handleSaveDeshmukhSettings}
+                                        className={`px-4 py-2 rounded-xl text-xs font-bold transition shadow-sm flex items-center gap-1.5 ${
+                                            isDeshmukhDirty
+                                                ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                                                : 'bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-200'
+                                        }`}
+                                    >
+                                        <Check size={14} /> योजना नियम सेव्ह करा
+                                    </button>
                                 </div>
                             </div>
                         </>

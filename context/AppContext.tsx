@@ -265,6 +265,9 @@ export const defaultSettings: AppSettings = {
     godownCapacity: 10000,
     shedCapacity: 5000
   },
+  deshmukhSubsidyRate: 3,
+  deshmukhMaxPrincipalLimit: 300000,
+  deshmukhRatesByFY: {},
   nclRatePerAcre: 32000,
   nclRevenueCircleDefault: 'कनेरी',
   nclBankName: 'दि गोंदिया डिस्ट्रिक्ट सेंट्रल को-ऑपरेटिव्ह बँक लि., गोंदिया',
