@@ -111,14 +111,23 @@ const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose, onOpenSearch }) => {
         className={`w-64 bg-ios-gray-950 dark:bg-black text-white h-[100dvh] flex flex-col fixed left-0 top-0 z-[70] border-r border-ios-gray-800 transition-transform duration-300 print:hidden no-print ${isOpen ? 'translate-x-0' : '-translate-x-full md:translate-x-0'}`}
         style={{ paddingTop: 'env(safe-area-inset-top, 0px)' }}
       >
-        <div className="px-4 py-3 border-b border-ios-gray-800 flex justify-between items-center shrink-0">
-          <div>
-            <h1 className="text-xl font-bold text-ios-blue leading-tight">Society Ilada</h1>
-            <p className="text-[11px] text-ios-gray-400 leading-tight mt-0.5">Management System</p>
+        <div className="px-4 py-3 border-b border-ios-gray-800 flex items-center justify-between gap-2 shrink-0">
+          <div className="min-w-0">
+            <h1 className="text-xl font-bold text-ios-blue leading-tight truncate">Society Ilada</h1>
+            <p className="text-[11px] text-ios-gray-400 leading-tight mt-0.5 truncate">Management System</p>
           </div>
-          <button onClick={onClose} className="md:hidden p-1 text-ios-gray-400 hover:text-white ios-touch">
-            <X size={20} />
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            <div className="w-11 h-11 rounded-full overflow-hidden ring-2 ring-ios-blue/40 bg-amber-50 shadow-md shrink-0">
+              <img
+                src="./icon-512.png"
+                alt="Society Ilada Logo"
+                className="w-full h-full object-cover scale-[1.03]"
+              />
+            </div>
+            <button onClick={onClose} className="md:hidden p-1 text-ios-gray-400 hover:text-white ios-touch" aria-label="Close sidebar">
+              <X size={20} />
+            </button>
+          </div>
         </div>
 
         {/* Global Quick Search Trigger (Admin only) */}

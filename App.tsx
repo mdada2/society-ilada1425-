@@ -317,7 +317,16 @@ const MainLayout = () => {
       <Sidebar isOpen={isSidebarOpen} onClose={() => setIsSidebarOpen(false)} onOpenSearch={() => setIsGlobalSearchOpen(true)} />
       <div className="flex-1 min-w-0 md:ml-64 flex flex-col w-full transition-all duration-300 print:ml-0 print:w-full overflow-x-hidden pt-16 md:pt-0">
         <div className="md:hidden flex items-center justify-between bg-slate-900 text-white fixed top-0 left-0 right-0 z-50 shadow-md no-print h-16 px-4 w-full" style={{ paddingTop: 'env(safe-area-inset-top, 0px)' }}>
-          <div className="font-bold text-base text-blue-400">Society Ilada</div>
+          <div className="flex items-center gap-2 min-w-0">
+            <div className="w-8 h-8 rounded-full overflow-hidden ring-1 ring-blue-400/50 bg-amber-50 shrink-0 shadow">
+              <img
+                src="./icon-512.png"
+                alt="Society Ilada Logo"
+                className="w-full h-full object-cover scale-[1.03]"
+              />
+            </div>
+            <div className="font-bold text-base text-blue-400 truncate">Society Ilada</div>
+          </div>
           <div className="flex items-center gap-2">
             {currentAccess.isAdmin && (
               <button
