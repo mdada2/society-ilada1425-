@@ -1,1424 +1,2330 @@
-import React, { useState, useRef, useCallback } from 'react';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
+import * as XLSX from 'xlsx';
+import {
+  Activity,
+  AlertTriangle,
+  ArrowRight,
+  Calculator,
+  CheckCircle2,
+  Copy,
+  Database,
+  ExternalLink,
+  FileCheck2,
+  FileSpreadsheet,
+  GitMerge,
+  Info,
+  Landmark,
+  Layers,
+  Loader2,
+  MessageSquare,
+  RotateCcw,
+  Scissors,
+  Search,
+  ShieldAlert,
+  ShieldCheck,
+  Trash2,
+  Upload,
+  Wrench,
+} from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { useDialog } from '../context/DialogContext';
-import * as XLSX from 'xlsx';
-import { differenceInDays } from 'date-fns';
+import { downloadBlob } from '../utils/downloadUtils';
 import {
-  Wrench,
-  Upload,
-  FileSpreadsheet,
-  Play,
-  Download,
-  X,
-  CheckCircle2,
-  AlertCircle,
-  Info,
-  ChevronDown,
-  ChevronUp,
-  Loader2,
-  BarChart3,
-  Layers,
-} from 'lucide-react';
+  analyzeDataHealth,
+  buildNoticeRecipients,
+  BulkCleanupPreview,
+  CleanupAction,
+  consolidateExcelRows,
+  ConsolidatedOutputRow,
+  ConsolidatorRawRow,
+  HealthCategory,
+  mergeTwoExcelSheets,
+  MergeExcelResult,
+  NoticeAudience,
+  previewBulkCleanup,
+  previewLoanBankLinks,
+  simulateAnnualLoanAndDividend,
+  splitActiveAndArchived,
+  splitExcelRowsByColumn,
+} from '../utils/toolsUtils';
 
-// ─── Types ────────────────────────────────────────────────────────────────────
+type ToolsTabId = 'health' | 'simulator' | 'excel' | 'cleanup' | 'notices';
+type ExcelModeId = 'consolidate' | 'merge' | 'split';
 
-interface RawRow {
-  colA: string;
-  colB: string;
-  colC: string;
-  colD: string;
-  colE: string;
-  colF: string;
-  colK: number;
-  colL: number;
-  [key: string]: any;
-}
-
-interface ConsolidatedRow {
-  colA: string;
-  colB: string;
-  colC: string;
-  colD: string;
-  colE: string;
-  colF: string;
-  totalK: number;
-  totalL: number;
-  count: number;
-}
-
-// ─── Helpers ──────────────────────────────────────────────────────────────────
-
-const toNum = (val: any): number => {
-  const n = parseFloat(String(val ?? '').replace(/,/g, ''));
-  return isNaN(n) ? 0 : n;
+const toNum = (val: unknown): number => {
+  if (val === null || val === undefined || val === '') return 0;
+  const n = Number(String(val).replace(/,/g, '').trim());
+  return Number.isFinite(n) ? n : 0;
 };
 
-const fmtNum = (n: number) =>
-  n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const exportXlsxWorkbook = async (wb: XLSX.WorkBook, filename: string) => {
+  const wbOut = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
+  const blob = new Blob([wbOut], {
+    type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  });
+  await downloadBlob(blob, filename);
+};
 
-// ─── Component ────────────────────────────────────────────────────────────────
+const DEFAULT_TEMPLATES: Record<NoticeAudience, string> = {
+  loan_defaulters:
+    'सप्रेम नमस्कार {name} (सभासद क्र. {memberNo}, गाव: {village}), {societyName} मार्फत कळविण्यात येते की आपले पीक कर्ज मुद्दल ₹{principal} व व्याज ₹{interest} (एकूण ₹{totalDue}) बाकी आहे. कृपया लवकरात लवकर रक्कम भरून सहकार्य करावे.',
+  paddy_farmers:
+    'नमस्कार {name} (गाव: {village}), {societyName} धान खरेदी केंद्रावर आपले {tokens} टोकन ({bags} पोती / {weightQtl} Qtl) नोंदवले आहेत. देय प्रलंबित रक्कम ₹{totalDue} आहे. अधिक माहितीसाठी केंद्राशी संपर्क साधा.',
+  all_active_members:
+    'सप्रेम नमस्कार {name} (सभासद क्र. {memberNo}, गाव: {village}), {societyName} कडून आपणास सर्वसाधारण सूचना / बैठकीस उपस्थित राहण्याचे निमंत्रण देत आहोत. धन्यवाद!',
+};
 
-const Tools: React.FC = () => {
-  const { transactions, setTransactions, societyBanks, setSocietyBanks } = useApp();
+const PLACEHOLDER_CHIPS = [
+  '{name}',
+  '{memberNo}',
+  '{village}',
+  '{principal}',
+  '{interest}',
+  '{totalDue}',
+  '{tokens}',
+  '{bags}',
+  '{weightQtl}',
+  '{societyName}',
+];
+
+export const Tools: React.FC = () => {
+  const {
+    members,
+    transactions,
+    archivedTransactions,
+    paddyFarmerProfiles,
+    paddyTokens,
+    getActiveSeason,
+    societyBanks,
+    settings,
+    setTransactions,
+    setSocietyBanks,
+  } = useApp();
   const { showConfirm, showToast } = useDialog();
-  const [selectedTargetBankId, setSelectedTargetBankId] = useState('');
-  const [isLinking, setIsLinking] = useState(false);
 
-  // --- App State Destructuring ---
-  const { members, setMembers, settings } = useApp();
+  const [activeTab, setActiveTab] = useState<ToolsTabId>('health');
+  const activeSeason = getActiveSeason();
 
-  // --- Crop Loan Simulator State ---
-  const [sim1stYearRate, setSim1stYearRate] = useState<number>(settings.firstYearInterestRate || 6);
-  const [simSubsequentRate, setSimSubsequentRate] = useState<number>(settings.subsequentYearInterestRate || 12);
-  const [simDate, setSimDate] = useState<string>(() => new Date().toISOString().split('T')[0]);
-  const [simResult, setSimResult] = useState<{
-    memberCount: number;
-    totalPrincipal: number;
-    currentInterest: number;
-    simulatedInterest: number;
-    difference: number;
-  } | null>(null);
-  const [isSimulating, setIsSimulating] = useState(false);
+  const { activeTransactions } = useMemo(
+    () => splitActiveAndArchived(transactions, archivedTransactions),
+    [transactions, archivedTransactions]
+  );
 
-  // --- Bulk Cleanup State ---
-  const [cleanupAction, setCleanupAction] = useState<'empty' | 'date' | 'duplicate'>('empty');
-  const [cleanupDate, setCleanupDate] = useState<string>('');
-  const [isCleaning, setIsCleaning] = useState(false);
-  const [cleanupLog, setCleanupLog] = useState<string[]>([]);
+  // ── Tab 1: Data Health ────────────────────────────────────────────────────
+  const healthReport = useMemo(
+    () =>
+      analyzeDataHealth({
+        members,
+        transactions,
+        archivedTransactions,
+        paddyFarmerProfiles,
+        paddyTokens,
+      }),
+    [members, transactions, archivedTransactions, paddyFarmerProfiles, paddyTokens]
+  );
 
-  // --- Simulator Calculation Handler ---
-  const handleRunSimulation = () => {
-    setIsSimulating(true);
-    setSimResult(null);
+  const [healthFilter, setHealthFilter] = useState<'ALL' | HealthCategory>('ALL');
+  const [healthShowAll, setHealthShowAll] = useState(false);
 
-    setTimeout(() => {
-      let memberCount = 0;
-      let totalPrincipal = 0;
-      let currentInterest = 0;
-      let simulatedInterest = 0;
+  const filteredHealthFindings = useMemo(() => {
+    if (healthFilter === 'ALL') return healthReport.findings;
+    return healthReport.findings.filter((f) => f.category === healthFilter);
+  }, [healthReport.findings, healthFilter]);
 
-      const targetYear = new Date(simDate).getFullYear();
+  const visibleHealthFindings = healthShowAll
+    ? filteredHealthFindings
+    : filteredHealthFindings.slice(0, 40);
 
-      members.forEach(m => {
-        // Find most recent loan disbursement transaction before or equal to simDate
-        const loanTx = transactions
-          .filter(t => t.memberId === m.id && t.type === 'Debit' && t.accountType === 'Loan' && t.date <= simDate)
-          .sort((a, b) => b.date.localeCompare(a.date))[0];
+  const handleExportHealthReport = async () => {
+    if (healthReport.findings.length === 0) {
+      showToast('कोणतीही त्रुटी नाही — सर्व डेटा निरोगी आहे!', 'info');
+      return;
+    }
+    const wb = XLSX.utils.book_new();
+    const rows = healthReport.findings.map((f, idx) => [
+      idx + 1,
+      f.severity === 'critical' ? 'गंभीर (Critical)' : f.severity === 'warning' ? 'लक्ष द्या (Warning)' : 'माहिती (Info)',
+      f.category,
+      f.title,
+      f.memberNo || '',
+      f.village || '',
+      f.amount ?? '',
+      f.details,
+    ]);
+    const ws = XLSX.utils.aoa_to_sheet([
+      ['अ.क्र.', 'पातळी', 'वर्ग', 'शीर्षक', 'सभासद क्र.', 'गाव', 'रक्कम (₹)', 'सविस्तर माहिती'],
+      ...rows,
+    ]);
+    ws['!cols'] = [
+      { wch: 8 },
+      { wch: 18 },
+      { wch: 22 },
+      { wch: 36 },
+      { wch: 14 },
+      { wch: 16 },
+      { wch: 14 },
+      { wch: 60 },
+    ];
+    XLSX.utils.book_append_sheet(wb, ws, 'Data Health Report');
+    await exportXlsxWorkbook(wb, `Data_Health_Report_${new Date().toISOString().split('T')[0]}.xlsx`);
+  };
 
-        let principal = 0;
-        let loanDateStr = '';
-        let loanType = m.loanType || 'Short Term';
+  // ── Tab 2: Annual Loan Interest & Dividend Simulator ─────────────────────
+  const savedFirstYearRate = settings.firstYearInterestRate ?? 6;
+  const savedSubsequentRate = settings.subsequentYearInterestRate ?? 12;
+  const fyStartStr = settings.financialYearStart || '2026-04-01';
+  const fyEndStr = settings.financialYearEnd || '2027-03-31';
 
-        if (loanTx) {
-          principal = loanTx.amount;
-          loanDateStr = loanTx.date;
-          if (loanTx.loanType) loanType = loanTx.loanType;
-        } else if (m.loanPrincipal > 0) {
-          principal = m.loanPrincipal;
-          loanDateStr = m.originalLoanDate || '2025-04-01';
-        } else {
-          return; // No loan
-        }
+  const [simAsOfDate, setSimAsOfDate] = useState<string>(fyEndStr);
+  const [simFirstRateInput, setSimFirstRateInput] = useState<number>(savedFirstYearRate);
+  const [simSubRateInput, setSimSubRateInput] = useState<number>(savedSubsequentRate);
+  const [simDividendPctInput, setSimDividendPctInput] = useState<number>(8);
+  const [simTableMode, setSimTableMode] = useState<'loan' | 'dividend'>('loan');
+  const [simSearch, setSimSearch] = useState('');
 
-        // Calculate repayments up to simDate
-        const repayments = transactions.filter(t =>
-          t.memberId === m.id &&
-          t.type === 'Credit' &&
-          t.accountType === 'Loan' &&
-          t.date >= loanDateStr &&
-          t.date <= simDate
+  const simResult = useMemo(
+    () =>
+      simulateAnnualLoanAndDividend({
+        members,
+        asOfDate: simAsOfDate || fyEndStr,
+        fyStartStr,
+        fyEndStr,
+        currentFirstYearRate: savedFirstYearRate,
+        currentSubsequentRate: savedSubsequentRate,
+        simFirstYearRate: Number.isFinite(simFirstRateInput) ? simFirstRateInput : savedFirstYearRate,
+        simSubsequentRate: Number.isFinite(simSubRateInput) ? simSubRateInput : savedSubsequentRate,
+        dividendRatePct: Number.isFinite(simDividendPctInput) ? simDividendPctInput : 0,
+        hideFirstYearInterest: true,
+      }),
+    [
+      members,
+      simAsOfDate,
+      fyStartStr,
+      fyEndStr,
+      savedFirstYearRate,
+      savedSubsequentRate,
+      simFirstRateInput,
+      simSubRateInput,
+      simDividendPctInput,
+    ]
+  );
+
+  const filteredSimRows = useMemo(() => {
+    const q = simSearch.trim().toLowerCase();
+    if (simTableMode === 'loan') {
+      return !q
+        ? simResult.borrowerRows
+        : simResult.borrowerRows.filter(
+            (r) =>
+              r.name.toLowerCase().includes(q) ||
+              r.memberNo.toLowerCase().includes(q) ||
+              r.village.toLowerCase().includes(q)
+          );
+    }
+    return !q
+      ? simResult.dividendRows
+      : simResult.dividendRows.filter(
+          (r) =>
+            r.name.toLowerCase().includes(q) ||
+            r.memberNo.toLowerCase().includes(q) ||
+            r.village.toLowerCase().includes(q)
         );
-        const totalRepaid = repayments.reduce((sum, r) => sum + r.amount, 0);
-        const remainingPrincipal = Math.max(0, principal - totalRepaid);
+  }, [simResult, simTableMode, simSearch]);
 
-        if (remainingPrincipal <= 0) return; // paid off
+  const handleExportSimulation = async () => {
+    const wb = XLSX.utils.book_new();
+    const loanSheet = XLSX.utils.aoa_to_sheet([
+      [
+        'सभासद क्र.',
+        'नाव',
+        'गाव',
+        'कर्ज मुद्दल (₹)',
+        'आधीचे बुक केलेले व्याज (₹)',
+        'मूळ कर्ज दिनांक',
+        'शेवटची गणना दिनांक',
+        `चालू दर (${savedFirstYearRate}%/${savedSubsequentRate}%) व्याज (₹)`,
+        `नवीन दर (${simFirstRateInput}%/${simSubRateInput}%) व्याज (₹)`,
+        'फरक (₹)',
+      ],
+      ...simResult.borrowerRows.map((r) => [
+        r.memberNo,
+        r.name,
+        r.village,
+        r.principal,
+        r.bookedInterest,
+        r.originalLoanDate || '-',
+        r.lastCalcDate,
+        r.currentInterest,
+        r.simulatedInterest,
+        r.interestDiff,
+      ]),
+    ]);
+    loanSheet['!cols'] = [
+      { wch: 12 },
+      { wch: 28 },
+      { wch: 16 },
+      { wch: 15 },
+      { wch: 18 },
+      { wch: 14 },
+      { wch: 16 },
+      { wch: 22 },
+      { wch: 22 },
+      { wch: 14 },
+    ];
+    XLSX.utils.book_append_sheet(wb, loanSheet, 'Loan Interest Sim');
 
-        memberCount++;
-        totalPrincipal += remainingPrincipal;
+    const divSheet = XLSX.utils.aoa_to_sheet([
+      ['सभासद क्र.', 'नाव', 'गाव', 'शेअर भांडवल (₹)', `लाभांश @ ${simDividendPctInput}% (₹)`],
+      ...simResult.dividendRows.map((d) => [d.memberNo, d.name, d.village, d.shareBalance, d.dividendAmount]),
+    ]);
+    divSheet['!cols'] = [{ wch: 12 }, { wch: 28 }, { wch: 16 }, { wch: 18 }, { wch: 18 }];
+    XLSX.utils.book_append_sheet(wb, divSheet, 'Dividend Sim');
 
-        const isShortTerm = loanType === 'Short Term';
-        const isCurrentFYLoan = new Date(loanDateStr) >= new Date(`${targetYear}-04-01`);
-        const days = Math.max(0, differenceInDays(new Date(simDate), new Date(loanDateStr)));
-
-        // 1. Current rates logic (with Damdupat cap: interest <= principal)
-        const currentRate = isShortTerm ? (settings.firstYearInterestRate || 6) : (settings.subsequentYearInterestRate || 12);
-        const rawCurrentInt = isCurrentFYLoan ? 0 : Math.round((remainingPrincipal * days * currentRate) / 36500);
-        const currentInt = Math.min(rawCurrentInt, remainingPrincipal);
-        currentInterest += currentInt;
-
-        // 2. Simulated rates logic (with Damdupat cap: interest <= principal)
-        const simRate = isShortTerm ? sim1stYearRate : simSubsequentRate;
-        const rawSimInt = isCurrentFYLoan ? 0 : Math.round((remainingPrincipal * days * simRate) / 36500);
-        const simInt = Math.min(rawSimInt, remainingPrincipal);
-        simulatedInterest += simInt;
-      });
-
-      setSimResult({
-        memberCount,
-        totalPrincipal,
-        currentInterest,
-        simulatedInterest,
-        difference: simulatedInterest - currentInterest
-      });
-      setIsSimulating(false);
-    }, 800);
+    await exportXlsxWorkbook(wb, `Annual_Closing_DryRun_${simAsOfDate || 'sim'}.xlsx`);
   };
 
-  // --- Bulk Cleanup Handler ---
-  const handleRunCleanup = async () => {
-    if (cleanupAction === 'date' && !cleanupDate) {
-      showToast("कृपया तारीख निवडा!", 'warning');
-      return;
-    }
+  // ── Tab 3: Excel Tools (Consolidator + Merger + Column Splitter) ─────────
+  const [excelMode, setExcelMode] = useState<ExcelModeId>('consolidate');
 
-    const confirmMsg = cleanupAction === 'empty'
-      ? "तुम्हाला खात्री आहे का की तुम्ही सर्व शून्य रकमेचे किंवा अवैध रिकामे व्यवहार हटवू इच्छिता?"
-      : cleanupAction === 'date'
-      ? `तुम्हाला खात्री आहे का की तुम्ही ${cleanupDate.split('-').reverse().join('-')} पूर्वीचे सर्व व्यवहार हटवू इच्छिता?`
-      : "तुम्हाला खात्री आहे का की तुम्ही दुबार व्यवहार शोधून (Duplicate transactions) ते एकत्र करू इच्छिता?";
-
-    const confirmed = await showConfirm({
-      title: 'Confirm Bulk Data Cleanup',
-      titleMr: 'बल्क डेटा स्वच्छता खात्री करा',
-      message: 'This action updates or deletes matching transactions.',
-      messageMr: confirmMsg,
-      icon: '🧹',
-      confirmText: 'Proceed Cleanup',
-      confirmTextMr: 'होय, स्वच्छ करा',
-      cancelText: 'Cancel',
-      cancelTextMr: 'रद्द करा',
-      confirmColor: 'red',
-    });
-    if (!confirmed) return;
-
-    setIsCleaning(true);
-    setCleanupLog([]);
-
-    setTimeout(() => {
-      const logs: string[] = [];
-      let updatedTxns = [...transactions];
-      let removedCount = 0;
-      let bankAdjustment = 0;
-
-      if (cleanupAction === 'empty') {
-        const initialCount = updatedTxns.length;
-        updatedTxns = updatedTxns.filter(t => t.amount > 0 && t.memberName);
-        removedCount = initialCount - updatedTxns.length;
-        logs.push(`अवैध / शून्य रकमेचे ${removedCount} व्यवहार यशस्वीरित्या हटवले.`);
-      } 
-      else if (cleanupAction === 'date') {
-        const initialCount = updatedTxns.length;
-        // Identify bank adjustments for deleted transactions
-        const toDelete = updatedTxns.filter(t => t.date < cleanupDate);
-        toDelete.forEach(t => {
-          if (t.bankId) {
-            // Revert balance adjustments
-            if (t.type === 'Credit') bankAdjustment -= t.amount;
-            else bankAdjustment += t.amount;
-          }
-        });
-
-        updatedTxns = updatedTxns.filter(t => t.date >= cleanupDate);
-        removedCount = initialCount - updatedTxns.length;
-        logs.push(`${cleanupDate.split('-').reverse().join('-')} पूर्वीचे ${removedCount} व्यवहार हटवले.`);
-        if (bankAdjustment !== 0) {
-          logs.push(`बँक खात्यांमध्ये ₹${bankAdjustment.toLocaleString()} चा ताळमेळ दुरुस्त केला.`);
-        }
-      } 
-      else if (cleanupAction === 'duplicate') {
-        const seen = new Set<string>();
-        const uniqueTxns: typeof transactions = [];
-        let dupCount = 0;
-
-        updatedTxns.forEach(t => {
-          // Generate unique signature for transaction comparison
-          const sig = `${t.memberId || 'gen'}-${t.date}-${t.amount}-${t.type}-${t.accountType}`;
-          if (seen.has(sig)) {
-            dupCount++;
-            // Revert bank balance
-            if (t.bankId) {
-              if (t.type === 'Credit') bankAdjustment -= t.amount;
-              else bankAdjustment += t.amount;
-            }
-          } else {
-            seen.add(sig);
-            uniqueTxns.push(t);
-          }
-        });
-
-        updatedTxns = uniqueTxns;
-        removedCount = dupCount;
-        logs.push(`एकूण ${removedCount} दुबार व्यवहार (Duplicates) यशस्वीरित्या स्वच्छ केले.`);
-        if (bankAdjustment !== 0) {
-          logs.push(`दुबार व्यवहारांमुळे बँकांमधील अतिरिक्त फरक ₹${bankAdjustment.toLocaleString()} काढला.`);
-        }
-      }
-
-      // Save transactions
-      setTransactions(updatedTxns);
-
-      // Save bank adjustment if any
-      if (bankAdjustment !== 0 && societyBanks.length > 0) {
-        setSocietyBanks(prev => prev.map(b => ({
-          ...b,
-          balance: b.balance + bankAdjustment
-        })));
-      }
-
-      setCleanupLog(logs);
-      setIsCleaning(false);
-      showToast("स्वच्छता मोहीम यशस्वीरित्या पूर्ण झाली!", 'success', 'स्वच्छता पूर्ण');
-    }, 1000);
-  };
-
-  const handleLinkLoansToBank = async () => {
-    if (!selectedTargetBankId) {
-      showToast("कृपया बँक खाते निवडा!", 'warning');
-      return;
-    }
-    const bank = societyBanks.find(b => b.id === selectedTargetBankId);
-    if (!bank) return;
-
-    const confirmed = await showConfirm({
-      title: 'Link Loans to Bank Account',
-      titleMr: 'कर्ज व्यवहार बँक खात्याशी जोडा',
-      message: 'Unlinked loan disbursements will be mapped to this bank account.',
-      messageMr: `तुम्हाला खात्री आहे का की तुम्ही सर्व बँक खात्याशी न जोडलेले कर्ज वाटप व्यवहार (Loan Disbursements) "${bank.bankName} - A/c ${bank.accountNo}" या बँक खात्याशी जोडू इच्छिता? यामुळे रोख शिल्लक (Cash In Hand) पूर्ववत होईल.`,
-      icon: '🏦',
-      confirmText: 'Link Loans',
-      confirmTextMr: 'होय, लिंक करा',
-      cancelText: 'Cancel',
-      cancelTextMr: 'रद्द करा',
-      confirmColor: 'blue',
-    });
-    if (!confirmed) {
-      return;
-    }
-
-    setIsLinking(true);
-
-    setTimeout(() => {
-      let count = 0;
-      let totalAmount = 0;
-
-      const updatedTransactions = transactions.map(t => {
-        if (t.accountType === 'Loan' && t.type === 'Debit' && !t.bankId) {
-          count++;
-          totalAmount += t.amount;
-          return {
-            ...t,
-            bankId: selectedTargetBankId,
-            details: `${t.details} (ऑटो-लिंक: ${bank.bankName} A/c ${bank.accountNo})`.trim()
-          };
-        }
-        return t;
-      });
-
-      if (count === 0) {
-        alert("कोणतेही बँक खात्याशी न जोडलेले कर्ज वाटप व्यवहार आढळले नाहीत.");
-        setIsLinking(false);
-        return;
-      }
-
-      setTransactions(updatedTransactions);
-
-      setSocietyBanks(prev => prev.map(b => {
-        if (b.id === selectedTargetBankId) {
-          return { ...b, balance: b.balance - totalAmount };
-        }
-        return b;
-      }));
-
-      alert(`यशस्वीरित्या ${count} कर्ज वाटप व्यवहार (एकूण ₹${totalAmount.toLocaleString()}) बँक खात्याशी जोडले गेले आहेत. डॅशबोर्ड तपासा!`);
-      setIsLinking(false);
-    }, 1000);
-  };
-
-  const [file, setFile] = useState<File | null>(null);
-  const [workbook, setWorkbook] = useState<XLSX.WorkBook | null>(null);
-  const [rawRows, setRawRows] = useState<RawRow[]>([]);
-  const [headers, setHeaders] = useState<string[]>([]);
-  const [consolidated, setConsolidated] = useState<ConsolidatedRow[]>([]);
-  const [colKName, setColKName] = useState('Col K');
-  const [colLName, setColLName] = useState('Col L');
-  const [colCName, setColCName] = useState('Col C');
-  const [colDName, setColDName] = useState('Col D');
-  const [colEName, setColEName] = useState('Col E');
-  const [colFName, setColFName] = useState('Col F');
-  const [status, setStatus] = useState<'idle' | 'reading' | 'done' | 'error'>('idle');
-  const [errorMsg, setErrorMsg] = useState('');
-  const [isDragging, setIsDragging] = useState(false);
-  const [showPreview, setShowPreview] = useState(false);
-  const [downloading, setDownloading] = useState(false);
+  // 3A: Consolidator
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const [consFile, setConsFile] = useState<File | null>(null);
+  const [consWorkbook, setConsWorkbook] = useState<XLSX.WorkBook | null>(null);
+  const [consHeaders, setConsHeaders] = useState<string[]>([]);
+  const [consRawRows, setConsRawRows] = useState<ConsolidatorRawRow[]>([]);
+  const [consRows, setConsRows] = useState<ConsolidatedOutputRow[]>([]);
+  const [consUnitMode, setConsUnitMode] = useState<'currency' | 'number'>('currency');
+  const [consError, setConsError] = useState('');
+  const [consBusy, setConsBusy] = useState(false);
 
-  // ── Two-File Merger state ─────────────────────────────────────────────────
-  const [mFile1, setMFile1] = useState<File | null>(null);
-  const [mFile2, setMFile2] = useState<File | null>(null);
-  const [mHeaders1, setMHeaders1] = useState<string[]>([]);
-  const [mHeaders2, setMHeaders2] = useState<string[]>([]);
-  const [mRows1, setMRows1] = useState<any[][]>([]);
-  const [mRows2, setMRows2] = useState<any[][]>([]);
-  const [mergedRows, setMergedRows] = useState<any[][]>([]);
-  const [mergedHeaders, setMergedHeaders] = useState<string[]>([]);
-  const [mergeStatus, setMergeStatus] = useState<'idle' | 'reading1' | 'reading2' | 'done' | 'error'>('idle');
-  const [mergeError, setMergeError] = useState('');
-  const [mergeDownloading, setMergeDownloading] = useState(false);
-  const [mFile1Name, setMFile1Name] = useState('');
-  const [keyColCount, setKeyColCount] = useState(2); // default: A+B as key
-  const [mFile2Name, setMFile2Name] = useState('');
-  const fileInput1Ref = useRef<HTMLInputElement>(null);
-  const fileInput2Ref = useRef<HTMLInputElement>(null);
-
-  // ── File reading ────────────────────────────────────────────────────────────
-
-  const readFile = useCallback((f: File) => {
-    setStatus('reading');
-    setErrorMsg('');
-    setConsolidated([]);
-    setRawRows([]);
-    setHeaders([]);
-
+  const handleConsolidatorUpload = useCallback((f: File | null) => {
+    if (!f) return;
+    if (!f.name.match(/\.(xlsx|xls|csv)$/i)) {
+      setConsError('कृपया फक्त .xlsx, .xls किंवा .csv फाईल निवडा.');
+      return;
+    }
+    setConsError('');
+    setConsFile(f);
+    setConsRows([]);
+    setConsBusy(true);
     const reader = new FileReader();
-    reader.onload = (e) => {
+    reader.onload = (evt) => {
       try {
-        const data = new Uint8Array(e.target!.result as ArrayBuffer);
+        const data = evt.target?.result;
         const wb = XLSX.read(data, { type: 'array' });
-        const ws = wb.Sheets[wb.SheetNames[0]];
+        const sheetName = wb.SheetNames[0];
+        const ws = wb.Sheets[sheetName];
         const json: any[][] = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '' });
-
         if (json.length < 2) {
-          setErrorMsg('File मध्ये कमीत कमी 2 rows असणे आवश्यक आहे (header + data).');
-          setStatus('error');
+          setConsError('फाईलमध्ये किमान 1 हेडर ओळ व 1 डेटा ओळ असणे आवश्यक आहे.');
+          setConsBusy(false);
           return;
         }
-
-        const hdr: string[] = (json[0] as any[]).map((h) => String(h ?? ''));
-        setHeaders(hdr);
-
-        // Detect column names from header row
-        setColCName(hdr[2] || 'Col C');
-        setColDName(hdr[3] || 'Col D');
-        setColEName(hdr[4] || 'Col E');
-        setColFName(hdr[5] || 'Col F');
-        setColKName(hdr[10] || 'Col K');
-        setColLName(hdr[11] || 'Col L');
-
-        const rows: RawRow[] = json.slice(1).map((row: any[]) => ({
-          colA: String(row[0] ?? '').trim(),
-          colB: String(row[1] ?? '').trim(),
-          colC: String(row[2] ?? '').trim(),
-          colD: String(row[3] ?? '').trim(),
-          colE: String(row[4] ?? '').trim(),
-          colF: String(row[5] ?? '').trim(),
-          colK: toNum(row[10]),
-          colL: toNum(row[11]),
-          _raw: row,
-        }));
-
-        setRawRows(rows);
-        setWorkbook(wb);
-        setStatus('idle');
+        const hdr = (json[0] as any[]).map((h) => String(h ?? ''));
+        setConsHeaders(hdr);
+        const rows: ConsolidatorRawRow[] = json
+          .slice(1)
+          .filter((r) => r.some((c) => String(c ?? '').trim() !== ''))
+          .map((row) => ({
+            colA: String(row[0] ?? '').trim(),
+            colB: String(row[1] ?? '').trim(),
+            colC: String(row[2] ?? '').trim(),
+            colD: String(row[3] ?? '').trim(),
+            colE: String(row[4] ?? '').trim(),
+            colF: String(row[5] ?? '').trim(),
+            colK: toNum(row[10]),
+            colL: toNum(row[11]),
+          }));
+        setConsRawRows(rows);
+        setConsWorkbook(wb);
+        setConsRows(consolidateExcelRows(rows));
       } catch (err: any) {
-        setErrorMsg('File वाचताना error आला: ' + (err.message ?? String(err)));
-        setStatus('error');
+        setConsError('फाईल वाचताना त्रुटी: ' + (err?.message || String(err)));
+      } finally {
+        setConsBusy(false);
       }
     };
     reader.readAsArrayBuffer(f);
   }, []);
 
-  const handleFileChange = (f: File | null) => {
-    if (!f) return;
-    if (!f.name.match(/\.(xlsx|xls|csv)$/i)) {
-      setErrorMsg('कृपया फक्त .xlsx, .xls किंवा .csv file upload करा.');
-      setStatus('error');
-      return;
-    }
-    setFile(f);
-    setStatus('reading');
-    readFile(f);
+  const formatConsVal = (n: number) => {
+    const formatted = n.toLocaleString('en-IN', { maximumFractionDigits: 2 });
+    return consUnitMode === 'currency' ? `₹${formatted}` : formatted;
   };
 
-  // Drag & Drop
-  const onDrop = (e: React.DragEvent) => {
-    e.preventDefault();
-    setIsDragging(false);
-    const f = e.dataTransfer.files[0];
-    if (f) handleFileChange(f);
-  };
-
-  // ── Process ─────────────────────────────────────────────────────────────────
-
-  const processData = () => {
-    if (!rawRows.length) return;
-
-    const map = new Map<string, ConsolidatedRow>();
-
-    rawRows.forEach((row) => {
-      const key = `${row.colA}|||${row.colB}`;
-      if (map.has(key)) {
-        const existing = map.get(key)!;
-        existing.totalK += row.colK;
-        existing.totalL += row.colL;
-        existing.count += 1;
-        // C,D,E,F: fill blank values from later rows if first was empty
-        if (!existing.colC && row.colC) existing.colC = row.colC;
-        if (!existing.colD && row.colD) existing.colD = row.colD;
-        if (!existing.colE && row.colE) existing.colE = row.colE;
-        if (!existing.colF && row.colF) existing.colF = row.colF;
-      } else {
-        map.set(key, {
-          colA: row.colA,
-          colB: row.colB,
-          colC: row.colC,
-          colD: row.colD,
-          colE: row.colE,
-          colF: row.colF,
-          totalK: row.colK,
-          totalL: row.colL,
-          count: 1,
-        });
-      }
-    });
-
-    setConsolidated(Array.from(map.values()));
-    setStatus('done');
-  };
-
-  // ── Download ─────────────────────────────────────────────────────────────────
-
-  const downloadUpdated = () => {
-    if (!workbook || !consolidated.length) return;
-    setDownloading(true);
-
+  const handleDownloadConsolidated = async () => {
+    if (!consWorkbook || !consRows.length) return;
+    setConsBusy(true);
     try {
-      // Build new sheet data (A, B, C, D, E, F, K, L, Total, Count)
+      const colC = consHeaders[2] || 'Col C';
+      const colD = consHeaders[3] || 'Col D';
+      const colE = consHeaders[4] || 'Col E';
+      const colF = consHeaders[5] || 'Col F';
+      const colK = consHeaders[10] || 'Col K';
+      const colL = consHeaders[11] || 'Col L';
+
       const sheetData: any[][] = [
         [
-          'Col A', 'Col B',
-          colCName, colDName, colEName, colFName,
-          colKName + ' (बेरीज)', colLName + ' (बेरीज)',
-          'एकूण (K+L)', 'Records'
+          consHeaders[0] || 'Col A',
+          consHeaders[1] || 'Col B',
+          colC,
+          colD,
+          colE,
+          colF,
+          `${colK} (एकूण)`,
+          `${colL} (एकूण)`,
+          'एकूण (K+L)',
+          'Records',
         ],
-        ...consolidated.map((r) => [
-          r.colA, r.colB,
-          r.colC, r.colD, r.colE, r.colF,
-          r.totalK, r.totalL,
-          r.totalK + r.totalL, r.count
+        ...consRows.map((r) => [
+          r.colA,
+          r.colB,
+          r.colC,
+          r.colD,
+          r.colE,
+          r.colF,
+          r.totalK,
+          r.totalL,
+          r.totalK + r.totalL,
+          r.count,
         ]),
       ];
 
       const newWS = XLSX.utils.aoa_to_sheet(sheetData);
-
-      // Column widths
       newWS['!cols'] = [
-        { wch: 25 }, { wch: 25 },
-        { wch: 20 }, { wch: 20 }, { wch: 20 }, { wch: 20 },
-        { wch: 18 }, { wch: 18 }, { wch: 18 }, { wch: 12 },
+        { wch: 24 },
+        { wch: 24 },
+        { wch: 18 },
+        { wch: 18 },
+        { wch: 18 },
+        { wch: 18 },
+        { wch: 16 },
+        { wch: 16 },
+        { wch: 16 },
+        { wch: 10 },
       ];
 
-      // Remove old "Consolidated" sheet if it exists, then add fresh one
-      const existingIdx = workbook.SheetNames.indexOf('Consolidated');
+      const existingIdx = consWorkbook.SheetNames.indexOf('Consolidated');
       if (existingIdx !== -1) {
-        workbook.SheetNames.splice(existingIdx, 1);
-        delete workbook.Sheets['Consolidated'];
+        consWorkbook.SheetNames.splice(existingIdx, 1);
+        delete consWorkbook.Sheets['Consolidated'];
       }
-
-      XLSX.utils.book_append_sheet(workbook, newWS, 'Consolidated');
-
-      const outName = file
-        ? file.name.replace(/\.(xlsx|xls|csv)$/i, '') + '_Consolidated.xlsx'
+      XLSX.utils.book_append_sheet(consWorkbook, newWS, 'Consolidated');
+      const outName = consFile
+        ? consFile.name.replace(/\.(xlsx|xls|csv)$/i, '') + '_Consolidated.xlsx'
         : 'Consolidated.xlsx';
-
-      XLSX.writeFile(workbook, outName);
+      await exportXlsxWorkbook(consWorkbook, outName);
+      showToast('Consolidated Excel फाईल तयार झाली!', 'success');
     } catch (err: any) {
-      setErrorMsg('Download करताना error: ' + (err.message ?? String(err)));
-      setStatus('error');
+      setConsError('Download त्रुटी: ' + (err?.message || String(err)));
     } finally {
-      setDownloading(false);
+      setConsBusy(false);
     }
   };
 
-  // ── Reset ───────────────────────────────────────────────────────────────────
+  // 3B: Two-File Merger
+  const mergeInput1Ref = useRef<HTMLInputElement>(null);
+  const mergeInput2Ref = useRef<HTMLInputElement>(null);
+  const [mFile1Name, setMFile1Name] = useState('');
+  const [mFile2Name, setMFile2Name] = useState('');
+  const [mHeaders1, setMHeaders1] = useState<string[]>([]);
+  const [mHeaders2, setMHeaders2] = useState<string[]>([]);
+  const [mRows1, setMRows1] = useState<any[][]>([]);
+  const [mRows2, setMRows2] = useState<any[][]>([]);
+  const [keyColCount, setKeyColCount] = useState<number>(2);
+  const [mergeResult, setMergeResult] = useState<MergeExcelResult | null>(null);
+  const [mergeError, setMergeError] = useState('');
 
-  const reset = () => {
-    setFile(null);
-    setWorkbook(null);
-    setRawRows([]);
-    setHeaders([]);
-    setConsolidated([]);
-    setStatus('idle');
-    setErrorMsg('');
-    setShowPreview(false);
-    if (fileInputRef.current) fileInputRef.current.value = '';
-  };
-
-  // ── Two-File Merger logic ─────────────────────────────────────────────────
-
-  const readMergeFile = (f: File, num: 1 | 2) => {
+  const handleMergeUpload = (f: File | null, num: 1 | 2) => {
+    if (!f) return;
+    if (!f.name.match(/\.(xlsx|xls|csv)$/i)) {
+      setMergeError('कृपया फक्त .xlsx, .xls किंवा .csv फाईल अपलोड करा.');
+      return;
+    }
+    setMergeError('');
+    setMergeResult(null);
     const reader = new FileReader();
-    reader.onload = (e) => {
+    reader.onload = (evt) => {
       try {
-        const data = new Uint8Array(e.target!.result as ArrayBuffer);
-        const wb = XLSX.read(data, { type: 'array' });
+        const wb = XLSX.read(evt.target?.result, { type: 'array' });
         const ws = wb.Sheets[wb.SheetNames[0]];
         const json: any[][] = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '' });
-        if (json.length < 2) { setMergeError('File मध्ये कमीत कमी 2 rows असणे आवश्यक आहे.'); setMergeStatus('error'); return; }
-        const hdr = (json[0] as any[]).map((h: any) => String(h ?? ''));
-        const rows = json.slice(1) as any[][];
-        if (num === 1) { setMHeaders1(hdr); setMRows1(rows); setMFile1Name(f.name); }
-        else { setMHeaders2(hdr); setMRows2(rows); setMFile2Name(f.name); }
-        setMergeStatus('idle');
-      } catch (err: any) { setMergeError('File वाचताना error: ' + (err.message ?? '')); setMergeStatus('error'); }
+        if (json.length < 2) {
+          setMergeError(`File ${num} मध्ये डेटा रिकामा आहे.`);
+          return;
+        }
+        const hdrs = json[0].map((h) => String(h ?? ''));
+        const rows = json.slice(1).filter((r) => r.some((c) => String(c ?? '').trim() !== ''));
+        if (num === 1) {
+          setMFile1Name(f.name);
+          setMHeaders1(hdrs);
+          setMRows1(rows);
+        } else {
+          setMFile2Name(f.name);
+          setMHeaders2(hdrs);
+          setMRows2(rows);
+        }
+      } catch (err: any) {
+        setMergeError(`File ${num} वाचताना त्रुटी: ` + (err?.message || String(err)));
+      }
     };
     reader.readAsArrayBuffer(f);
   };
 
-  const handleMergeFile = (f: File | null, num: 1 | 2) => {
+  const handleRunMerge = () => {
+    if (!mRows1.length || !mRows2.length) {
+      setMergeError('कृपया दोन्ही Excel फाईल्स अपलोड करा.');
+      return;
+    }
+    setMergeError('');
+    const res = mergeTwoExcelSheets({
+      headers1: mHeaders1,
+      rows1: mRows1,
+      headers2: mHeaders2,
+      rows2: mRows2,
+      keyColCount,
+    });
+    setMergeResult(res);
+    showToast(`मर्ज पूर्ण! एकूण ${res.rows.length} ओळी तयार झाल्या.`, 'success');
+  };
+
+  const handleDownloadMerged = async () => {
+    if (!mergeResult || !mergeResult.rows.length) return;
+    const wb = XLSX.utils.book_new();
+    const ws = XLSX.utils.aoa_to_sheet([mergeResult.headers, ...mergeResult.rows]);
+    ws['!cols'] = mergeResult.headers.map(() => ({ wch: 20 }));
+    XLSX.utils.book_append_sheet(wb, ws, 'Merged');
+    const outName = (mFile1Name.replace(/\.(xlsx|xls|csv)$/i, '') || 'File1') + '_Merged.xlsx';
+    await exportXlsxWorkbook(wb, outName);
+  };
+
+  // 3C: Column / Village Splitter (New!)
+  const splitInputRef = useRef<HTMLInputElement>(null);
+  const [splitFileName, setSplitFileName] = useState('');
+  const [splitHeaders, setSplitHeaders] = useState<string[]>([]);
+  const [splitRows, setSplitRows] = useState<any[][]>([]);
+  const [splitColIdx, setSplitColIdx] = useState<number>(0);
+  const [splitError, setSplitError] = useState('');
+
+  const handleSplitUpload = (f: File | null) => {
     if (!f) return;
-    if (!f.name.match(/\.(xlsx|xls|csv)$/i)) { setMergeError('कृपया .xlsx, .xls किंवा .csv file upload करा.'); setMergeStatus('error'); return; }
-    setMergeError('');
-    setMergeStatus(num === 1 ? 'reading1' : 'reading2');
-    if (num === 1) setMFile1(f); else setMFile2(f);
-    readMergeFile(f, num);
+    if (!f.name.match(/\.(xlsx|xls|csv)$/i)) {
+      setSplitError('कृपया फक्त .xlsx, .xls किंवा .csv फाईल निवडा.');
+      return;
+    }
+    setSplitError('');
+    const reader = new FileReader();
+    reader.onload = (evt) => {
+      try {
+        const wb = XLSX.read(evt.target?.result, { type: 'array' });
+        const ws = wb.Sheets[wb.SheetNames[0]];
+        const json: any[][] = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '' });
+        if (json.length < 2) {
+          setSplitError('फाईलमध्ये हेडर व डेटा ओळी आवश्यक आहेत.');
+          return;
+        }
+        const hdrs = json[0].map((h, i) => String(h ?? '').trim() || `Col ${i + 1}`);
+        const rows = json.slice(1).filter((r) => r.some((c) => String(c ?? '').trim() !== ''));
+        setSplitFileName(f.name);
+        setSplitHeaders(hdrs);
+        setSplitRows(rows);
+        const villageIdx = hdrs.findIndex((h) => /village|गाव|hangam|हंगाम|season|center/i.test(h));
+        setSplitColIdx(villageIdx >= 0 ? villageIdx : 0);
+      } catch (err: any) {
+        setSplitError('फाईल वाचताना त्रुटी: ' + (err?.message || String(err)));
+      }
+    };
+    reader.readAsArrayBuffer(f);
   };
 
-  const buildKey = (row: any[], kc: number) =>
-    row.slice(0, kc).map((v: any) => String(v ?? '').trim().toLowerCase()).join('|||');
+  const splitPreview = useMemo(() => {
+    if (!splitHeaders.length || !splitRows.length) return null;
+    return splitExcelRowsByColumn(splitHeaders, splitRows, splitColIdx);
+  }, [splitHeaders, splitRows, splitColIdx]);
 
-  const mergeFiles = () => {
-    if (!mRows1.length || !mRows2.length) { setMergeError('कृपया दोन्ही files upload करा.'); setMergeStatus('error'); return; }
-    setMergeError('');
+  const handleDownloadSplitWorkbook = async () => {
+    if (!splitPreview || !splitPreview.groups.length) return;
+    const wb = XLSX.utils.book_new();
+    const summaryRows = splitPreview.groups.map((g, i) => [
+      i + 1,
+      g.groupValue,
+      g.sheetName,
+      g.rowCount,
+    ]);
+    const summaryWs = XLSX.utils.aoa_to_sheet([
+      ['अ.क्र.', `${splitHeaders[splitColIdx] || 'Group'} नाव`, 'शीट नाव', 'एकूण नोंदी'],
+      ...summaryRows,
+      ['', 'एकूण', '', splitPreview.totalRows],
+    ]);
+    summaryWs['!cols'] = [{ wch: 8 }, { wch: 28 }, { wch: 26 }, { wch: 14 }];
+    XLSX.utils.book_append_sheet(wb, summaryWs, 'Summary');
 
-    const kc = keyColCount;
+    for (const grp of splitPreview.groups) {
+      const ws = XLSX.utils.aoa_to_sheet([splitHeaders, ...grp.rows]);
+      ws['!cols'] = splitHeaders.map(() => ({ wch: 20 }));
+      XLSX.utils.book_append_sheet(wb, ws, grp.sheetName);
+    }
 
-    // Extra columns from each file (after the key columns)
-    const extra1Hdrs = mHeaders1.slice(kc);
-    const extra2Hdrs = mHeaders2.slice(kc);
-
-    // Columns only in File2 (not already in File1 extras)
-    const onlyIn2 = extra2Hdrs.filter(h => !extra1Hdrs.includes(h));
-    // Columns in both: mark them clearly
-    const extra1Final = extra1Hdrs.map(h => extra2Hdrs.includes(h) ? h + ' (File1)' : h);
-    // For columns in both, add (File2) suffix; for File2-only, use as-is
-    const extra2Final = [
-      ...extra2Hdrs.filter(h => extra1Hdrs.includes(h)).map(h => h + ' (File2)'),
-      ...onlyIn2,
-    ];
-
-    const finalHdrs = [...mHeaders1.slice(0, kc), ...extra1Final, ...extra2Final];
-    setMergedHeaders(finalHdrs);
-
-    // Build lookup from File2
-    const map2 = new Map<string, any[]>();
-    mRows2.forEach(row => {
-      const extraRow2 = [
-        ...extra2Hdrs.filter(h => extra1Hdrs.includes(h)).map(h => row[mHeaders2.indexOf(h)]),
-        ...onlyIn2.map(h => row[mHeaders2.indexOf(h)]),
-      ];
-      map2.set(buildKey(row, kc), extraRow2);
-    });
-
-    const blank1 = extra1Final.map(() => '');
-    const blank2 = extra2Final.map(() => '');
-    const merged: any[][] = [];
-    const matchedKeys = new Set<string>();
-
-    mRows1.forEach(row => {
-      const key = buildKey(row, kc);
-      matchedKeys.add(key);
-      merged.push([...row.slice(0, kc), ...row.slice(kc), ...(map2.get(key) ?? blank2)]);
-    });
-
-    mRows2.forEach(row => {
-      if (!matchedKeys.has(buildKey(row, kc)))
-        merged.push([...row.slice(0, kc), ...blank1,
-          ...extra2Hdrs.filter(h => extra1Hdrs.includes(h)).map(h => row[mHeaders2.indexOf(h)]),
-          ...onlyIn2.map(h => row[mHeaders2.indexOf(h)])]);
-    });
-
-    setMergedRows(merged);
-    setMergeStatus('done');
+    const outName = (splitFileName.replace(/\.(xlsx|xls|csv)$/i, '') || 'Split') + '_ByGroup.xlsx';
+    await exportXlsxWorkbook(wb, outName);
+    showToast(`${splitPreview.groups.length} शीट्ससह Excel फाईल तयार झाली!`, 'success');
   };
 
-  const downloadMerged = () => {
-    if (!mergedRows.length) return;
-    setMergeDownloading(true);
+  // ── Tab 4: Safe Data Cleanup & Loan Linker ────────────────────────────────
+  const [selectedTargetBankId, setSelectedTargetBankId] = useState<string>(societyBanks[0]?.id || '');
+  const [linkStartDate, setLinkStartDate] = useState<string>('');
+  const [linkEndDate, setLinkEndDate] = useState<string>('');
+  const [isLinking, setIsLinking] = useState(false);
+
+  const effectiveBankId = useMemo(() => {
+    if (selectedTargetBankId && societyBanks.some((b) => b.id === selectedTargetBankId)) {
+      return selectedTargetBankId;
+    }
+    return societyBanks[0]?.id || '';
+  }, [selectedTargetBankId, societyBanks]);
+
+  const loanLinkPreview = useMemo(
+    () =>
+      previewLoanBankLinks({
+        transactions,
+        archivedTransactions,
+        societyBanks,
+        targetBankId: effectiveBankId,
+        startDate: linkStartDate,
+        endDate: linkEndDate,
+      }),
+    [transactions, archivedTransactions, societyBanks, effectiveBankId, linkStartDate, linkEndDate]
+  );
+
+  const handleExecuteLoanLink = async () => {
+    if (!effectiveBankId || !loanLinkPreview.targetBank) {
+      showToast('कृपया लक्ष्य बँक खाते निवडा!', 'warning');
+      return;
+    }
+    if (loanLinkPreview.matchedCount === 0) {
+      showToast('निवडलेल्या कालावधीत बँक खात्याशी न जोडलेले कोणतेही सक्रिय कर्ज वाटप व्यवहार नाहीत.', 'info');
+      return;
+    }
+
+    const bank = loanLinkPreview.targetBank;
+    const confirmed = await showConfirm({
+      title: 'Link Unlinked Loans to Bank',
+      titleMr: 'कर्ज वाटप व्यवहार बँक खात्याशी जोडायचे?',
+      message: `Link ${loanLinkPreview.matchedCount} loan disbursements (₹${loanLinkPreview.totalAmount.toLocaleString()}) to ${bank.bankName}?`,
+      messageMr: `फक्त सक्रिय ${loanLinkPreview.matchedCount} कर्ज वाटप व्यवहार (एकूण ₹${loanLinkPreview.totalAmount.toLocaleString()}) "${bank.bankName} - A/c ${bank.accountNo}" या खात्याशी जोडले जातील. मागील वर्षाचे ${archivedTransactions.length} आर्काइव्ह व्यवहार जसेच्या तसे सुरक्षित राहतील.`,
+      icon: '🏦',
+      confirmText: 'Link Now',
+      confirmTextMr: 'होय, लिंक करा',
+      confirmColor: 'blue',
+    });
+    if (!confirmed) return;
+
+    setIsLinking(true);
     try {
-      const wb = XLSX.utils.book_new();
-      const ws = XLSX.utils.aoa_to_sheet([mergedHeaders, ...mergedRows]);
-      ws['!cols'] = mergedHeaders.map(() => ({ wch: 20 }));
-      XLSX.utils.book_append_sheet(wb, ws, 'Merged');
-      XLSX.writeFile(wb, (mFile1Name.replace(/\.(xlsx|xls|csv)$/i, '') || 'File1') + '_Merged.xlsx');
-    } catch (err: any) { setMergeError('Download error: ' + (err.message ?? '')); }
-    finally { setMergeDownloading(false); }
+      setTransactions(loanLinkPreview.nextActiveTransactions);
+      setSocietyBanks(loanLinkPreview.nextBanks);
+      showToast(
+        `${loanLinkPreview.matchedCount} कर्ज वाटप व्यवहार (₹${loanLinkPreview.totalAmount.toLocaleString()}) ${bank.bankName} शी जोडले!`,
+        'success',
+        'लिंक पूर्ण'
+      );
+    } finally {
+      setIsLinking(false);
+    }
   };
 
-  const resetMerger = () => {
-    setMFile1(null); setMFile2(null);
-    setMHeaders1([]); setMHeaders2([]); setMRows1([]); setMRows2([]);
-    setMergedRows([]); setMergedHeaders([]);
-    setMergeStatus('idle'); setMergeError(''); setMFile1Name(''); setMFile2Name('');
-    if (fileInput1Ref.current) fileInput1Ref.current.value = '';
-    if (fileInput2Ref.current) fileInput2Ref.current.value = '';
+  const [cleanupAction, setCleanupAction] = useState<CleanupAction>('duplicates');
+  const [cutoffDate, setCutoffDate] = useState<string>('');
+  const [activeCleanupPreview, setActiveCleanupPreview] = useState<BulkCleanupPreview | null>(null);
+  const [cleanupResultMsg, setCleanupResultMsg] = useState<string[]>([]);
+  const [isCleaning, setIsCleaning] = useState(false);
+
+  const handleRunCleanupPreview = () => {
+    if (cleanupAction === 'old' && !cutoffDate) {
+      showToast('कृपया जुने व्यवहार तपासण्यासाठी दिनांक निवडा.', 'warning');
+      return;
+    }
+    const preview = previewBulkCleanup({
+      transactions,
+      archivedTransactions,
+      societyBanks,
+      action: cleanupAction,
+      cutoffDate,
+    });
+    setActiveCleanupPreview(preview);
+    if (preview.removedCount === 0) {
+      showToast('निवडलेल्या प्रकारात कोणताही खराब / दुबार सक्रिय व्यवहार सापडला नाही.', 'info', 'डेटा स्वच्छ आहे');
+    }
   };
 
-  // ── Stats ────────────────────────────────────────────────────────────────────
+  const handleExecuteCleanup = async () => {
+    if (!activeCleanupPreview || activeCleanupPreview.removedCount === 0) return;
 
-  const totalDuplicates = rawRows.length - consolidated.length;
-  const grandK = consolidated.reduce((s, r) => s + r.totalK, 0);
-  const grandL = consolidated.reduce((s, r) => s + r.totalL, 0);
+    const freshPreview = previewBulkCleanup({
+      transactions,
+      archivedTransactions,
+      societyBanks,
+      action: activeCleanupPreview.action,
+      cutoffDate,
+    });
 
-  // ── Render ───────────────────────────────────────────────────────────────────
+    if (freshPreview.removedCount === 0) {
+      setActiveCleanupPreview(freshPreview);
+      showToast('कोणतेही व्यवहार बाकी नाहीत.', 'info');
+      return;
+    }
+
+    const confirmed = await showConfirm({
+      title: 'Confirm Safe Cleanup',
+      titleMr: `${freshPreview.removedCount} व्यवहार कायमचे हटवायचे?`,
+      message: `Remove ${freshPreview.removedCount} active transactions? Archived data stays untouched.`,
+      messageMr: `प्रिव्ह्यूमधील ${freshPreview.removedCount} सक्रिय व्यवहार हटवले जातील व संबंधित ${freshPreview.bankDeltas.length} बँक खात्यांची शिल्लक अचूकपणे अद्ययावत होईल. (${archivedTransactions.length} आर्काइव्ह व्यवहार सुरक्षित राहतील)`,
+      icon: '⚠️',
+      confirmText: 'Delete Selected',
+      confirmTextMr: 'होय, स्वच्छ करा',
+      confirmColor: 'red',
+    });
+    if (!confirmed) return;
+
+    setIsCleaning(true);
+    try {
+      setTransactions(freshPreview.nextActiveTransactions);
+      if (freshPreview.bankDeltas.length > 0) {
+        setSocietyBanks(freshPreview.nextBanks);
+      }
+
+      const logLines = [
+        `${freshPreview.removedCount} सक्रिय व्यवहार यशस्वीरित्या हटवले (${freshPreview.action}).`,
+        ...freshPreview.bankDeltas.map(
+          (bd) =>
+            `बँक "${bd.bankName}" (A/c ${bd.accountNo}) फरक: ${bd.delta >= 0 ? '+' : ''}₹${bd.delta.toLocaleString()} -> नवीन शिल्लक ₹${bd.newBalance.toLocaleString()}`
+        ),
+        `संरक्षित आर्काइव्ह नोंदी: ${freshPreview.archivedProtectedCount} (कोणताही बदल नाही).`,
+      ];
+      setCleanupResultMsg(logLines);
+      setActiveCleanupPreview(null);
+      showToast('डेटा स्वच्छता सुरक्षितपणे पूर्ण झाली!', 'success', 'स्वच्छता पूर्ण');
+    } finally {
+      setIsCleaning(false);
+    }
+  };
+
+  // ── Tab 5: Bulk Notice & WhatsApp Generator ───────────────────────────────
+  const [noticeAudience, setNoticeAudience] = useState<NoticeAudience>('loan_defaulters');
+  const [noticeVillage, setNoticeVillage] = useState<string>('ALL');
+  const [noticeMinAmount, setNoticeMinAmount] = useState<number>(0);
+  const [noticeSearch, setNoticeSearch] = useState<string>('');
+  const [noticeTemplate, setNoticeTemplate] = useState<string>(DEFAULT_TEMPLATES.loan_defaulters);
+  const [noticeShowAll, setNoticeShowAll] = useState(false);
+
+  const handleAudienceChange = (aud: NoticeAudience) => {
+    setNoticeAudience(aud);
+    setNoticeTemplate(DEFAULT_TEMPLATES[aud]);
+    setNoticeVillage('ALL');
+    setNoticeShowAll(false);
+  };
+
+  const availableNoticeVillages = useMemo(() => {
+    const vSet = new Set<string>();
+    if (noticeAudience === 'paddy_farmers') {
+      paddyFarmerProfiles.forEach((p) => {
+        if (!activeSeason || p.season === activeSeason.code) {
+          if (p.village) vSet.add(p.village);
+        }
+      });
+    } else {
+      members.forEach((m) => {
+        if (m.isActive !== false && m.village) vSet.add(m.village);
+      });
+    }
+    return Array.from(vSet).sort();
+  }, [noticeAudience, members, paddyFarmerProfiles, activeSeason]);
+
+  const allNoticeRecipients = useMemo(
+    () =>
+      buildNoticeRecipients({
+        members,
+        paddyFarmerProfiles,
+        paddyTokens,
+        activeSeason: activeSeason?.code || '',
+        audience: noticeAudience,
+        villageFilter: noticeVillage,
+        minAmount: noticeMinAmount,
+        societyName: settings.societyName || 'आदिवासी विविध कार्यकारी सहकारी संस्था',
+        template: noticeTemplate,
+      }),
+    [
+      members,
+      paddyFarmerProfiles,
+      paddyTokens,
+      activeSeason,
+      noticeAudience,
+      noticeVillage,
+      noticeMinAmount,
+      settings.societyName,
+      noticeTemplate,
+    ]
+  );
+
+  const filteredRecipients = useMemo(() => {
+    const q = noticeSearch.trim().toLowerCase();
+    if (!q) return allNoticeRecipients;
+    return allNoticeRecipients.filter(
+      (r) =>
+        r.name.toLowerCase().includes(q) ||
+        r.memberNo.toLowerCase().includes(q) ||
+        r.village.toLowerCase().includes(q) ||
+        r.mobile.includes(q)
+    );
+  }, [allNoticeRecipients, noticeSearch]);
+
+  const visibleRecipients = noticeShowAll ? filteredRecipients : filteredRecipients.slice(0, 40);
+
+  const handleCopyNotice = async (msg: string, name: string) => {
+    try {
+      await navigator.clipboard.writeText(msg);
+      showToast(`${name} यांचा संदेश कॉपी केला!`, 'success');
+    } catch {
+      showToast('संदेश कॉपी करताना अडचण आली.', 'warning');
+    }
+  };
+
+  const handleExportNoticesExcel = async () => {
+    if (!filteredRecipients.length) {
+      showToast('एक्सपोर्ट करण्यासाठी कोणतेही सभासद निवडलेले नाहीत.', 'info');
+      return;
+    }
+    const wb = XLSX.utils.book_new();
+    const ws = XLSX.utils.aoa_to_sheet([
+      ['अ.क्र.', 'सभासद/शेतकरी क्र.', 'नाव', 'गाव', 'मोबाईल क्र.', 'रक्कम (₹)', 'तयार संदेश'],
+      ...filteredRecipients.map((r, i) => [
+        i + 1,
+        r.memberNo,
+        r.name,
+        r.village,
+        r.mobile,
+        r.totalDue,
+        r.message,
+      ]),
+    ]);
+    ws['!cols'] = [
+      { wch: 8 },
+      { wch: 16 },
+      { wch: 26 },
+      { wch: 16 },
+      { wch: 15 },
+      { wch: 14 },
+      { wch: 70 },
+    ];
+    XLSX.utils.book_append_sheet(wb, ws, 'Notices & Messages');
+    await exportXlsxWorkbook(wb, `Society_Notices_${noticeAudience}.xlsx`);
+  };
+
+  // ── Navigation Tabs Config (Matches Settings.tsx UX) ─────────────────────
+  const navTabs: {
+    id: ToolsTabId;
+    label: string;
+    sublabel: string;
+    icon: React.ReactNode;
+    badge?: string;
+    badgeColor?: string;
+  }[] = [
+    {
+      id: 'health',
+      label: 'डेटा आरोग्य व ताळमेळ',
+      sublabel: 'गहाळ तारखा, निगेटिव्ह व दुबार',
+      icon: <ShieldCheck size={17} />,
+      badge:
+        healthReport.countsBySeverity.critical > 0
+          ? `${healthReport.countsBySeverity.critical}`
+          : healthReport.findings.length > 0
+          ? `${healthReport.findings.length}`
+          : 'OK',
+      badgeColor:
+        healthReport.countsBySeverity.critical > 0
+          ? 'bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-300'
+          : healthReport.findings.length > 0
+          ? 'bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300'
+          : 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300',
+    },
+    {
+      id: 'simulator',
+      label: 'वार्षिक व्याज Dry-Run',
+      sublabel: 'खरे व्याज व लाभांश अंदाज',
+      icon: <Calculator size={17} />,
+    },
+    {
+      id: 'excel',
+      label: 'Excel टूल्स (3-in-1)',
+      sublabel: 'बेरीज, मर्ज व गावनिहाय विभाजन',
+      icon: <FileSpreadsheet size={17} />,
+    },
+    {
+      id: 'cleanup',
+      label: 'डेटा दुरुस्ती व लिंक',
+      sublabel: 'प्रिव्ह्यूसह सुरक्षित स्वच्छता',
+      icon: <Database size={17} />,
+      badge:
+        healthReport.unlinkedLoanDebitCount > 0
+          ? `${healthReport.unlinkedLoanDebitCount}`
+          : undefined,
+      badgeColor: 'bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300',
+    },
+    {
+      id: 'notices',
+      label: 'सूचना व WhatsApp',
+      sublabel: 'थकबाकीदार व शेतकरी संदेश',
+      icon: <MessageSquare size={17} />,
+    },
+  ];
+
+  const grandK = consRows.reduce((s, r) => s + r.totalK, 0);
+  const grandL = consRows.reduce((s, r) => s + r.totalL, 0);
+  const totalMergedDupRows = consRawRows.length - consRows.length;
 
   return (
-    <div className="p-4 md:p-6 max-w-6xl mx-auto space-y-6 pb-24 md:pb-6">
-
-      {/* ── Header ── */}
-      <div className="flex items-center gap-3 mb-2">
-        <div className="bg-gradient-to-br from-violet-600 to-indigo-600 p-3 rounded-2xl shadow-lg">
-          <Wrench size={26} className="text-white" />
+    <div className="w-full min-w-0 max-w-5xl mx-auto px-3 py-4 sm:p-5 md:p-6 relative pb-24 space-y-4 overflow-x-hidden">
+      {/* Header Banner */}
+      <div className="bg-white dark:bg-slate-800 rounded-2xl p-4 md:p-5 shadow-sm border border-slate-200/80 dark:border-slate-700 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="min-w-0">
+          <h2 className="text-xl md:text-2xl font-extrabold text-slate-800 dark:text-white flex items-center gap-2">
+            <Wrench className="text-blue-600 dark:text-blue-400 shrink-0" size={22} />
+            <span className="truncate">स्मार्ट टूल्स (Tools &amp; Utilities)</span>
+          </h2>
+          <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+            डेटा आरोग्य तपासणी, वार्षिक व्याज व लाभांश Dry-Run, Excel 3-in-1 टूल्स, सुरक्षित दुरुस्ती व WhatsApp सूचना
+          </p>
         </div>
-        <div>
-          <h1 className="text-2xl font-bold text-slate-800 dark:text-white">Tools</h1>
-          <p className="text-sm text-slate-500 dark:text-slate-400">Excel Data Processing Utilities</p>
-        </div>
-      </div>
-
-      {/* ── Tool Card ── */}
-      <div className="bg-white dark:bg-slate-800 rounded-2xl shadow-md border border-slate-200 dark:border-slate-700 overflow-hidden">
-
-        {/* Card Header */}
-        <div className="bg-gradient-to-r from-violet-600 to-indigo-600 px-4 py-3 md:px-6 md:py-4 flex items-center gap-3">
-          <Layers size={20} className="text-white/90 shrink-0" />
-          <div className="min-w-0">
-            <h2 className="text-white font-bold text-base md:text-lg">Excel Duplicate Consolidator</h2>
-            <p className="text-violet-200 text-xs mt-0.5 leading-relaxed">
-              Col A+B = Key &middot; C,D,E,F = माहिती &middot; K+L = बेरीज
-            </p>
-          </div>
-        </div>
-
-        <div className="p-3 md:p-6 space-y-4">
-
-          {/* ── How it works info ── */}
-          <div className="flex gap-3 bg-indigo-50 dark:bg-indigo-900/30 border border-indigo-200 dark:border-indigo-700 rounded-xl p-3 md:p-4">
-            <Info size={16} className="text-indigo-500 shrink-0 mt-0.5" />
-            <div className="text-xs md:text-sm text-indigo-800 dark:text-indigo-300 space-y-0.5">
-              <p className="font-semibold text-sm">हे Tool काय करते?</p>
-              <ul className="list-disc list-inside space-y-0.5 text-indigo-700 dark:text-indigo-400">
-                <li>Col <strong>A + B</strong> — Unique Key (duplicates शोधतो)</li>
-                <li>Col <strong>C, D, E, F</strong> — माहिती (पहिल्या record मधून)</li>
-                <li>Col <strong>K व L</strong> — numeric values बेरीज करतो</li>
-                <li>Duplicates वगळून एकच unique record ठेवतो</li>
-                <li>"Consolidated" नावाची नवीन sheet तयार करतो</li>
-              </ul>
-            </div>
-          </div>
-
-          {/* ── Upload Zone ── */}
-          {!file ? (
-            <div
-              onDragOver={(e) => { e.preventDefault(); setIsDragging(true); }}
-              onDragLeave={() => setIsDragging(false)}
-              onDrop={onDrop}
-              onClick={() => fileInputRef.current?.click()}
-              className={`border-2 border-dashed rounded-xl p-10 flex flex-col items-center justify-center gap-3 cursor-pointer transition-all duration-200
-                ${isDragging
-                  ? 'border-violet-500 bg-violet-50 dark:bg-violet-900/20 scale-[1.01]'
-                  : 'border-slate-300 dark:border-slate-600 hover:border-violet-400 hover:bg-violet-50 dark:hover:bg-violet-900/10'
-                }`}
-            >
-              <div className={`p-4 rounded-full transition-all duration-200 ${isDragging ? 'bg-violet-100 dark:bg-violet-800' : 'bg-slate-100 dark:bg-slate-700'}`}>
-                <Upload size={32} className={isDragging ? 'text-violet-600' : 'text-slate-400'} />
-              </div>
-              <div className="text-center">
-                <p className="font-semibold text-slate-700 dark:text-slate-200">
-                  {isDragging ? 'इथे सोडा!' : 'Excel File Upload करा'}
-                </p>
-                <p className="text-sm text-slate-400 mt-1">
-                  Drag &amp; Drop करा किंवा <span className="text-violet-600 font-medium">Browse</span> करा
-                </p>
-                <p className="text-xs text-slate-400 mt-1">.xlsx, .xls, .csv supported</p>
-              </div>
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept=".xlsx,.xls,.csv"
-                className="hidden"
-                onChange={(e) => handleFileChange(e.target.files?.[0] ?? null)}
-              />
-            </div>
-          ) : (
-            /* ── File Selected ── */
-            <div className="flex items-center gap-4 bg-slate-50 dark:bg-slate-700/50 border border-slate-200 dark:border-slate-600 rounded-xl p-4">
-              <div className="bg-green-100 dark:bg-green-900/40 p-3 rounded-xl">
-                <FileSpreadsheet size={28} className="text-green-600 dark:text-green-400" />
-              </div>
-              <div className="flex-1 min-w-0">
-                <p className="font-semibold text-slate-800 dark:text-white text-xs md:text-sm break-all whitespace-normal leading-tight">{file.name}</p>
-                <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                  {(file.size / 1024).toFixed(1)} KB
-                  {rawRows.length > 0 && ` · ${rawRows.length} rows`}
-                </p>
-              </div>
-              <button
-                onClick={reset}
-                className="p-2 text-slate-400 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-900/20 rounded-lg transition"
-                title="Remove file"
-              >
-                <X size={20} />
-              </button>
-            </div>
-          )}
-
-          {/* ── Status Messages ── */}
-          {status === 'reading' && (
-            <div className="flex items-center gap-3 text-violet-600 dark:text-violet-400 bg-violet-50 dark:bg-violet-900/20 rounded-xl p-4">
-              <Loader2 size={20} className="animate-spin shrink-0" />
-              <span className="text-sm font-medium">File वाचत आहे...</span>
-            </div>
-          )}
-
-          {status === 'error' && (
-            <div className="flex items-center gap-3 text-red-600 dark:text-red-400 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-xl p-4">
-              <AlertCircle size={20} className="shrink-0" />
-              <span className="text-sm">{errorMsg}</span>
-            </div>
-          )}
-
-          {/* ── Preview Toggle ── */}
-          {rawRows.length > 0 && status !== 'reading' && (
-            <button
-              onClick={() => setShowPreview(!showPreview)}
-              className="flex items-center gap-2 text-sm text-indigo-600 dark:text-indigo-400 hover:text-indigo-800 dark:hover:text-indigo-300 font-medium transition"
-            >
-              {showPreview ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
-              {showPreview ? 'Preview लपवा' : `Original Data Preview (${rawRows.length} rows)`}
-            </button>
-          )}
-
-          {/* ── Preview Table ── */}
-          {showPreview && rawRows.length > 0 && (
-            <div className="overflow-auto max-h-60 rounded-xl border border-slate-200 dark:border-slate-700 shadow-inner">
-              <table className="w-full min-w-[800px] text-xs">
-                <thead className="bg-slate-100 dark:bg-slate-700 sticky top-0">
-                  <tr>
-                    {['#', 'Col A', 'Col B', colCName, colDName, colEName, colFName, colKName, colLName].map((h) => (
-                      <th key={h} className="px-3 py-2 text-left font-semibold text-slate-600 dark:text-slate-300 whitespace-nowrap">
-                        {h}
-                      </th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {rawRows.slice(0, 20).map((row, i) => (
-                    <tr key={i} className="border-t border-slate-100 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700/50">
-                      <td className="px-3 py-1.5 text-slate-400">{i + 1}</td>
-                      <td className="px-3 py-1.5 text-slate-700 dark:text-slate-300 font-medium">{row.colA}</td>
-                      <td className="px-3 py-1.5 text-slate-700 dark:text-slate-300">{row.colB}</td>
-                      <td className="px-3 py-1.5 text-slate-600 dark:text-slate-400">{row.colC}</td>
-                      <td className="px-3 py-1.5 text-slate-600 dark:text-slate-400">{row.colD}</td>
-                      <td className="px-3 py-1.5 text-slate-600 dark:text-slate-400">{row.colE}</td>
-                      <td className="px-3 py-1.5 text-slate-600 dark:text-slate-400">{row.colF}</td>
-                      <td className="px-3 py-1.5 text-slate-700 dark:text-slate-300 text-right">{fmtNum(row.colK)}</td>
-                      <td className="px-3 py-1.5 text-slate-700 dark:text-slate-300 text-right">{fmtNum(row.colL)}</td>
-                    </tr>
-                  ))}
-                  {rawRows.length > 20 && (
-                    <tr>
-                      <td colSpan={9} className="px-3 py-2 text-center text-slate-400 italic">
-                        ... आणखी {rawRows.length - 20} rows
-                      </td>
-                    </tr>
-                  )}
-                </tbody>
-              </table>
-            </div>
-          )}
-
-          {/* ── Action Buttons ── */}
-          {rawRows.length > 0 && status !== 'reading' && (
-            <div className="flex flex-col sm:flex-row gap-3 pt-2">
-              <button
-                onClick={processData}
-                className="flex items-center justify-center gap-2 bg-gradient-to-r from-violet-600 to-indigo-600 text-white px-6 py-3 rounded-xl font-semibold shadow-md hover:opacity-90 transition-all duration-200 active:scale-95 w-full sm:w-auto"
-              >
-                <Play size={18} />
-                Process &amp; Consolidate
-              </button>
-
-              {consolidated.length > 0 && (
-                <button
-                  onClick={downloadUpdated}
-                  disabled={downloading}
-                  className="flex items-center justify-center gap-2 bg-gradient-to-r from-emerald-500 to-teal-600 text-white px-6 py-3 rounded-xl font-semibold shadow-md hover:opacity-90 transition-all duration-200 active:scale-95 disabled:opacity-60 w-full sm:w-auto"
-                >
-                  {downloading ? <Loader2 size={18} className="animate-spin" /> : <Download size={18} />}
-                  Updated Excel Download करा
-                </button>
-              )}
-            </div>
-          )}
-        </div>
-      </div>
-
-      {/* ── Results ── */}
-      {status === 'done' && consolidated.length > 0 && (
-        <div className="bg-white dark:bg-slate-800 rounded-2xl shadow-md border border-slate-200 dark:border-slate-700 overflow-hidden">
-
-          {/* Results Header */}
-          <div className="bg-gradient-to-r from-emerald-500 to-teal-600 px-6 py-4 flex items-center gap-3">
-            <CheckCircle2 size={22} className="text-white" />
-            <div>
-              <h2 className="text-white font-bold text-lg">Consolidated Results</h2>
-              <p className="text-emerald-100 text-xs mt-0.5">एकत्रित केलेला डेटा</p>
-            </div>
-          </div>
-
-          {/* Stats Cards */}
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-3 p-3 md:p-6 pb-3">
-            <StatCard
-              icon={<BarChart3 size={20} className="text-violet-500" />}
-              label="एकूण Rows (Original)"
-              value={rawRows.length}
-              bg="bg-violet-50 dark:bg-violet-900/20"
-            />
-            <StatCard
-              icon={<Layers size={20} className="text-indigo-500" />}
-              label="Unique Records"
-              value={consolidated.length}
-              bg="bg-indigo-50 dark:bg-indigo-900/20"
-            />
-            <StatCard
-              icon={<CheckCircle2 size={20} className="text-emerald-500" />}
-              label="Duplicates काढले"
-              value={totalDuplicates}
-              bg="bg-emerald-50 dark:bg-emerald-900/20"
-            />
-            <StatCard
-              icon={<BarChart3 size={20} className="text-amber-500" />}
-              label="Grand Total K+L"
-              value={'₹' + fmtNum(grandK + grandL)}
-              bg="bg-amber-50 dark:bg-amber-900/20"
-              isText
-            />
-          </div>
-
-          {/* Consolidated Table */}
-          <div className="px-6 pb-6">
-            <div className="overflow-auto rounded-xl border border-slate-200 dark:border-slate-700 shadow-inner">
-              <table className="w-full min-w-[1000px] text-sm">
-                <thead className="bg-slate-100 dark:bg-slate-700 sticky top-0">
-                  <tr>
-                    <th className="px-4 py-3 text-left font-semibold text-slate-600 dark:text-slate-300 whitespace-nowrap">#</th>
-                    <th className="px-4 py-3 text-left font-semibold text-slate-600 dark:text-slate-300 whitespace-nowrap">Col A</th>
-                    <th className="px-4 py-3 text-left font-semibold text-slate-600 dark:text-slate-300 whitespace-nowrap">Col B</th>
-                    <th className="px-4 py-3 text-left font-semibold text-sky-600 dark:text-sky-400 whitespace-nowrap">{colCName}</th>
-                    <th className="px-4 py-3 text-left font-semibold text-sky-600 dark:text-sky-400 whitespace-nowrap">{colDName}</th>
-                    <th className="px-4 py-3 text-left font-semibold text-sky-600 dark:text-sky-400 whitespace-nowrap">{colEName}</th>
-                    <th className="px-4 py-3 text-left font-semibold text-sky-600 dark:text-sky-400 whitespace-nowrap">{colFName}</th>
-                    <th className="px-4 py-3 text-right font-semibold text-violet-600 dark:text-violet-400 whitespace-nowrap">{colKName} बेरीज</th>
-                    <th className="px-4 py-3 text-right font-semibold text-indigo-600 dark:text-indigo-400 whitespace-nowrap">{colLName} बेरीज</th>
-                    <th className="px-4 py-3 text-right font-semibold text-emerald-600 dark:text-emerald-400 whitespace-nowrap">एकूण (K+L)</th>
-                    <th className="px-4 py-3 text-center font-semibold text-slate-500 dark:text-slate-400 whitespace-nowrap">Records</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {consolidated.map((row, i) => (
-                    <tr
-                      key={i}
-                      className={`border-t border-slate-100 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700/40 transition-colors
-                        ${row.count > 1 ? 'bg-amber-50/50 dark:bg-amber-900/10' : ''}`}
-                    >
-                      <td className="px-4 py-3 text-slate-400 text-xs">{i + 1}</td>
-                      <td className="px-4 py-3 font-semibold text-slate-800 dark:text-white whitespace-nowrap">{row.colA}</td>
-                      <td className="px-4 py-3 text-slate-600 dark:text-slate-300 whitespace-nowrap">{row.colB}</td>
-                      <td className="px-4 py-3 text-sky-700 dark:text-sky-300 text-sm">{row.colC}</td>
-                      <td className="px-4 py-3 text-sky-700 dark:text-sky-300 text-sm">{row.colD}</td>
-                      <td className="px-4 py-3 text-sky-700 dark:text-sky-300 text-sm">{row.colE}</td>
-                      <td className="px-4 py-3 text-sky-700 dark:text-sky-300 text-sm">{row.colF}</td>
-                      <td className="px-4 py-3 text-right text-violet-700 dark:text-violet-300 font-medium">{fmtNum(row.totalK)}</td>
-                      <td className="px-4 py-3 text-right text-indigo-700 dark:text-indigo-300 font-medium">{fmtNum(row.totalL)}</td>
-                      <td className="px-4 py-3 text-right font-bold text-emerald-700 dark:text-emerald-400">{fmtNum(row.totalK + row.totalL)}</td>
-                      <td className="px-4 py-3 text-center">
-                        {row.count > 1 ? (
-                          <span className="bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-400 text-xs font-bold px-2 py-0.5 rounded-full">
-                            {row.count} merged
-                          </span>
-                        ) : (
-                          <span className="text-slate-400 text-xs">1</span>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-                {/* Grand Total Footer */}
-                <tfoot className="bg-slate-100 dark:bg-slate-700 border-t-2 border-slate-300 dark:border-slate-500">
-                  <tr>
-                    <td colSpan={7} className="px-4 py-3 font-bold text-slate-700 dark:text-slate-200 text-right">
-                      Grand Total →
-                    </td>
-                    <td className="px-4 py-3 text-right font-bold text-violet-700 dark:text-violet-300">{fmtNum(grandK)}</td>
-                    <td className="px-4 py-3 text-right font-bold text-indigo-700 dark:text-indigo-300">{fmtNum(grandL)}</td>
-                    <td className="px-4 py-3 text-right font-bold text-emerald-700 dark:text-emerald-400 text-base">{fmtNum(grandK + grandL)}</td>
-                    <td className="px-4 py-3 text-center text-xs text-slate-500">{rawRows.length} rows</td>
-                  </tr>
-                </tfoot>
-              </table>
-            </div>
-          </div>
-        </div>
-      )}
-      {/* ════ Two-File Merger Card ════ */}
-      <div className="bg-white dark:bg-slate-800 rounded-2xl shadow-md border border-slate-200 dark:border-slate-700 overflow-hidden">
-
-        {/* Card Header */}
-        <div className="bg-gradient-to-r from-rose-500 to-pink-600 px-4 py-3 md:px-6 md:py-4 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
-            <Layers size={20} className="text-white/90 shrink-0" />
-            <div className="min-w-0">
-              <h2 className="text-white font-bold text-base md:text-lg">Two-File Merger</h2>
-              <p className="text-rose-100 text-xs mt-0.5 leading-relaxed">
-                Col A-F ने match &middot; G+ columns एकत्र करा
-              </p>
-            </div>
-          </div>
-          {(mFile1 || mFile2) && (
-            <button onClick={resetMerger} className="text-white/70 hover:text-white transition text-xs flex items-center gap-1">
-              <X size={14} /> Reset
-            </button>
-          )}
-        </div>
-
-        <div className="p-3 md:p-6 space-y-4">
-
-          {/* Info */}
-          <div className="flex gap-3 bg-rose-50 dark:bg-rose-900/20 border border-rose-200 dark:border-rose-800 rounded-xl p-3 md:p-4">
-            <Info size={16} className="text-rose-500 shrink-0 mt-0.5" />
-            <div className="text-xs md:text-sm text-rose-800 dark:text-rose-300 space-y-1">
-              <p className="font-semibold text-sm">हे Tool काय करते?</p>
-              <ul className="list-disc list-inside space-y-0.5 text-rose-700 dark:text-rose-400">
-                <li>दोन Excel files upload करा</li>
-                <li>निवडलेल्या columns (A-F) ने rows match करतो</li>
-                <li>उरलेले columns (G+) दोन्ही files मधून एकत्र करतो</li>
-                <li>Matched → एकाच row मध्ये सर्व माहिती</li>
-                <li>Unmatched → blank columns सह येतो</li>
-              </ul>
-            </div>
-          </div>
-
-          {/* Key Column Count Selector */}
-          <div className="bg-slate-50 dark:bg-slate-700/50 border border-slate-200 dark:border-slate-600 rounded-xl p-4">
-            <p className="text-sm font-semibold text-slate-700 dark:text-slate-200 mb-3 flex items-center gap-2">
-              <span className="bg-rose-100 dark:bg-rose-900/40 text-rose-600 dark:text-rose-400 text-xs font-bold px-2 py-0.5 rounded-full">Key</span>
-              Matching साठी किती columns वापरायचे?
-            </p>
-            <div className="grid grid-cols-3 gap-2">
-              {[1, 2, 3, 4, 5, 6].map(n => (
-                <button
-                  key={n}
-                  onClick={() => setKeyColCount(n)}
-                  className={`py-2 px-3 rounded-lg text-sm font-semibold border transition-all text-center ${
-                    keyColCount === n
-                      ? 'bg-rose-500 text-white border-rose-500 shadow-md'
-                      : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-300 dark:border-slate-600 hover:border-rose-400'
-                  }`}
-                >
-                  {n === 1 ? 'A only' : n === 2 ? 'A + B' : n === 3 ? 'A+B+C' : n === 4 ? 'A → D' : n === 5 ? 'A → E' : 'A → F'}
-                </button>
-              ))}
-            </div>
-            <p className="text-xs text-slate-400 mt-2">
-              सध्या: पहिले <strong className="text-rose-500">{keyColCount}</strong> column{keyColCount > 1 ? 's' : ''} (
-              {['A', 'A & B', 'A, B & C', 'A ते D', 'A ते E', 'A ते F'][keyColCount - 1]}) key म्हणून वापरले जातील.
-              बाकीचे columns दोन्ही files मधून एकत्र केले जातील.
-            </p>
-          </div>
-
-          {/* Two Upload Boxes */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-
-            {/* File 1 */}
-            <div>
-              <p className="text-sm font-semibold text-slate-600 dark:text-slate-300 mb-2 flex items-center gap-2">
-                <span className="bg-rose-100 dark:bg-rose-900/40 text-rose-600 dark:text-rose-400 text-xs font-bold px-2 py-0.5 rounded-full">File 1</span>
-                पहिली Excel File
-              </p>
-              {!mFile1 ? (
-                <div
-                  onClick={() => fileInput1Ref.current?.click()}
-                  className="border-2 border-dashed border-slate-300 dark:border-slate-600 hover:border-rose-400 hover:bg-rose-50 dark:hover:bg-rose-900/10 rounded-xl p-6 flex flex-col items-center gap-2 cursor-pointer transition-all"
-                >
-                  <Upload size={24} className="text-slate-400" />
-                  <p className="text-sm text-slate-500 dark:text-slate-400">Browse करा</p>
-                  <p className="text-xs text-slate-400">.xlsx, .xls, .csv</p>
-                  <input ref={fileInput1Ref} type="file" accept=".xlsx,.xls,.csv" className="hidden"
-                    onChange={e => handleMergeFile(e.target.files?.[0] ?? null, 1)} />
-                </div>
-              ) : (
-                <div className="flex items-center gap-3 bg-rose-50 dark:bg-rose-900/20 border border-rose-200 dark:border-rose-700 rounded-xl p-3">
-                  <FileSpreadsheet size={22} className="text-rose-500 shrink-0" />
-                  <div className="flex-1 min-w-0">
-                    <p className="text-xs md:text-sm font-semibold text-slate-800 dark:text-white break-all whitespace-normal leading-tight">{mFile1.name}</p>
-                    <p className="text-xs text-slate-500 mt-1">{mRows1.length} rows · {mHeaders1.slice(keyColCount).length} extra cols</p>
-                  </div>
-                  <button onClick={() => { setMFile1(null); setMRows1([]); setMHeaders1([]); if (fileInput1Ref.current) fileInput1Ref.current.value = ''; }}
-                    className="text-slate-400 hover:text-red-500 transition"><X size={16} /></button>
-                </div>
-              )}
-            </div>
-
-            {/* File 2 */}
-            <div>
-              <p className="text-sm font-semibold text-slate-600 dark:text-slate-300 mb-2 flex items-center gap-2">
-                <span className="bg-pink-100 dark:bg-pink-900/40 text-pink-600 dark:text-pink-400 text-xs font-bold px-2 py-0.5 rounded-full">File 2</span>
-                दुसरी Excel File
-              </p>
-              {!mFile2 ? (
-                <div
-                  onClick={() => fileInput2Ref.current?.click()}
-                  className="border-2 border-dashed border-slate-300 dark:border-slate-600 hover:border-pink-400 hover:bg-pink-50 dark:hover:bg-pink-900/10 rounded-xl p-6 flex flex-col items-center gap-2 cursor-pointer transition-all"
-                >
-                  <Upload size={24} className="text-slate-400" />
-                  <p className="text-sm text-slate-500 dark:text-slate-400">Browse करा</p>
-                  <p className="text-xs text-slate-400">.xlsx, .xls, .csv</p>
-                  <input ref={fileInput2Ref} type="file" accept=".xlsx,.xls,.csv" className="hidden"
-                    onChange={e => handleMergeFile(e.target.files?.[0] ?? null, 2)} />
-                </div>
-              ) : (
-                <div className="flex items-center gap-3 bg-pink-50 dark:bg-pink-900/20 border border-pink-200 dark:border-pink-700 rounded-xl p-3">
-                  <FileSpreadsheet size={22} className="text-pink-500 shrink-0" />
-                  <div className="flex-1 min-w-0">
-                    <p className="text-xs md:text-sm font-semibold text-slate-800 dark:text-white break-all whitespace-normal leading-tight">{mFile2.name}</p>
-                    <p className="text-xs text-slate-500 mt-1">{mRows2.length} rows · {mHeaders2.slice(keyColCount).length} extra cols</p>
-                  </div>
-                  <button onClick={() => { setMFile2(null); setMRows2([]); setMHeaders2([]); if (fileInput2Ref.current) fileInput2Ref.current.value = ''; }}
-                    className="text-slate-400 hover:text-red-500 transition"><X size={16} /></button>
-                </div>
-              )}
-            </div>
-          </div>
-
-          {/* Status */}
-          {(mergeStatus === 'reading1' || mergeStatus === 'reading2') && (
-            <div className="flex items-center gap-3 text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-900/20 rounded-xl p-4">
-              <Loader2 size={20} className="animate-spin shrink-0" />
-              <span className="text-sm font-medium">File {mergeStatus === 'reading1' ? '1' : '2'} वाचत आहे...</span>
-            </div>
-          )}
-          {mergeStatus === 'error' && (
-            <div className="flex items-center gap-3 text-red-600 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-xl p-4">
-              <AlertCircle size={20} className="shrink-0" /><span className="text-sm">{mergeError}</span>
-            </div>
-          )}
-
-          {/* Action Buttons */}
-          {mRows1.length > 0 && mRows2.length > 0 && mergeStatus !== 'reading1' && mergeStatus !== 'reading2' && (
-            <div className="flex flex-col sm:flex-row gap-3">
-              <button onClick={mergeFiles}
-                className="flex items-center justify-center gap-2 bg-gradient-to-r from-rose-500 to-pink-600 text-white px-6 py-3 rounded-xl font-semibold shadow-md hover:opacity-90 transition-all active:scale-95 w-full sm:w-auto">
-                <Play size={18} /> Files Merge करा
-              </button>
-              {mergedRows.length > 0 && (
-                <button onClick={downloadMerged} disabled={mergeDownloading}
-                  className="flex items-center justify-center gap-2 bg-gradient-to-r from-emerald-500 to-teal-600 text-white px-6 py-3 rounded-xl font-semibold shadow-md hover:opacity-90 transition-all active:scale-95 disabled:opacity-60 w-full sm:w-auto">
-                  {mergeDownloading ? <Loader2 size={18} className="animate-spin" /> : <Download size={18} />}
-                  Merged Excel Download करा
-                </button>
-              )}
-            </div>
-          )}
-        </div>
-      </div>
-
-      {/* Merge Results */}
-      {mergeStatus === 'done' && mergedRows.length > 0 && (
-        <div className="bg-white dark:bg-slate-800 rounded-2xl shadow-md border border-slate-200 dark:border-slate-700 overflow-hidden">
-          <div className="bg-gradient-to-r from-emerald-500 to-teal-600 px-6 py-4 flex items-center gap-3">
-            <CheckCircle2 size={22} className="text-white" />
-            <div>
-              <h2 className="text-white font-bold text-lg">Merged Results</h2>
-              <p className="text-emerald-100 text-xs mt-0.5">
-                {mergedRows.length} rows merged · {mergedHeaders.length} columns
-              </p>
-            </div>
-          </div>
-          <div className="p-3 md:p-6">
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-4">
-              <StatCard icon={<BarChart3 size={20} className="text-rose-500" />} label="File 1 Rows" value={mRows1.length} bg="bg-rose-50 dark:bg-rose-900/20" />
-              <StatCard icon={<BarChart3 size={20} className="text-pink-500" />} label="File 2 Rows" value={mRows2.length} bg="bg-pink-50 dark:bg-pink-900/20" />
-              <StatCard icon={<CheckCircle2 size={20} className="text-emerald-500" />} label="Total Merged Rows" value={mergedRows.length} bg="bg-emerald-50 dark:bg-emerald-900/20" />
-            </div>
-            <div className="overflow-auto max-h-80 rounded-xl border border-slate-200 dark:border-slate-700 shadow-inner">
-              <table className="w-full min-w-[1000px] text-xs">
-                <thead className="bg-slate-100 dark:bg-slate-700 sticky top-0">
-                  <tr>
-                    <th className="px-3 py-2 text-left font-semibold text-slate-500">#</th>
-                    {mergedHeaders.map((h, i) => (
-                      <th key={i} className={`px-3 py-2 text-left font-semibold whitespace-nowrap
-                        ${i < keyColCount ? 'text-slate-600 dark:text-slate-300' :
-                          h.includes('(File1)') || (!h.includes('(File2)') && i < keyColCount + mHeaders1.slice(keyColCount).length)
-                            ? 'text-rose-600 dark:text-rose-400'
-                            : 'text-pink-600 dark:text-pink-400'}`}>
-                        {h}
-                      </th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {mergedRows.slice(0, 30).map((row, i) => (
-                    <tr key={i} className="border-t border-slate-100 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700/40">
-                      <td className="px-3 py-1.5 text-slate-400">{i + 1}</td>
-                      {row.map((cell: any, j: number) => (
-                        <td key={j} className={`px-3 py-1.5 whitespace-nowrap
-                          ${j < keyColCount ? 'font-medium text-slate-800 dark:text-white' :
-                            j < keyColCount + mHeaders1.slice(keyColCount).length
-                              ? 'text-rose-700 dark:text-rose-300'
-                              : 'text-pink-700 dark:text-pink-300'}`}>
-                          {String(cell ?? '')}
-                        </td>
-                      ))}
-                    </tr>
-                  ))}
-                  {mergedRows.length > 30 && (
-                    <tr><td colSpan={mergedHeaders.length + 1} className="px-3 py-2 text-center text-slate-400 italic">... आणखी {mergedRows.length - 30} rows (Download करा)</td></tr>
-                  )}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        </div>
-      )}
-      {/* ── KCC/Bank Loan Linker Utility Card ── */}
-      <div className="bg-white dark:bg-slate-800 rounded-2xl shadow-md border border-slate-200 dark:border-slate-700 overflow-hidden mt-6">
-        <div className="bg-gradient-to-r from-emerald-600 to-teal-600 px-4 py-3 md:px-6 md:py-4 flex items-center gap-3">
-          <Wrench size={20} className="text-white/90 shrink-0" />
-          <div className="min-w-0">
-            <h2 className="text-white font-bold text-base md:text-lg">कर्ज वाटप बँक खात्याशी लिंक करा (Link Loans to Bank Account)</h2>
-            <p className="text-emerald-100 text-xs mt-0.5 leading-relaxed">
-              सर्व जुन्या कर्ज वाटपाच्या नोंदी (Loan Disbursements) रोख ऐवजी KCC/बँक खात्याशी जोडून रोख शिल्लक (Cash In Hand) अचूक करा.
-            </p>
-          </div>
-        </div>
-
-        <div className="p-3 md:p-6 space-y-4">
-          <div className="flex gap-3 bg-emerald-50 dark:bg-emerald-950/20 border border-emerald-200 dark:border-emerald-900 rounded-xl p-3 md:p-4 text-xs md:text-sm text-emerald-800 dark:text-emerald-300">
-            <Info size={16} className="text-emerald-500 shrink-0 mt-0.5" />
-            <div>
-              <p className="font-semibold">हे युटिलिटी काय करते?</p>
-              <p className="mt-1 opacity-90">
-                चालू आर्थिक वर्षातील जेवढे पिकाचे कर्ज वाटप (Debit) झाले आहेत जे सध्या **रोख (Cash)** दाखवत आहेत, त्यांना हे टूल तुम्ही निवडलेल्या बँक/KCC खात्याशी लिंक करेल. यामुळे:
-              </p>
-              <ul className="list-disc list-inside space-y-1 mt-1 font-semibold text-emerald-700 dark:text-emerald-400">
-                <li>तिजोरीतील रोख रक्कम (Cash in Hand) वजाबाकीतून बाहेर येऊन मूळ शिलकीवर येईल.</li>
-                <li>निवडलेल्या KCC कर्ज खात्यामध्ये तेवढा बोजा (Minus Balance) पडेल जे बँकेनुसार अचूक असेल.</li>
-              </ul>
-            </div>
-          </div>
-
-          <div className="flex flex-col sm:flex-row gap-4 items-end">
-            <div className="flex-1 w-full">
-              <label className="block text-xs font-bold text-slate-500 mb-1">बँक खाते निवडा (Select Target Bank/KCC Account)</label>
-              <select
-                value={selectedTargetBankId}
-                onChange={e => setSelectedTargetBankId(e.target.value)}
-                className="w-full p-2.5 border dark:border-slate-700 rounded-xl bg-white dark:bg-slate-900 text-slate-900 dark:text-white font-bold text-sm"
-              >
-                <option value="">-- बँक खाते निवडा --</option>
-                {societyBanks.map(b => (
-                  <option key={b.id} value={b.id}>
-                    {b.bankName} - {b.accountType} ({b.accountNo}) - शिल्लक: ₹{b.balance.toLocaleString()}
-                  </option>
-                ))}
-              </select>
-            </div>
-
+        <div className="flex flex-wrap items-center gap-2 text-xs font-bold shrink-0">
+          <span className="px-3 py-1.5 rounded-xl bg-blue-50 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800">
+            सक्रिय नोंदी: {activeTransactions.length}
+          </span>
+          <span className="px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-600">
+            आर्काइव्ह: {archivedTransactions.length}
+          </span>
+          {healthReport.countsBySeverity.critical > 0 && (
             <button
               type="button"
-              onClick={handleLinkLoansToBank}
-              disabled={isLinking || !selectedTargetBankId}
-              className={`w-full sm:w-auto px-6 py-2.5 rounded-xl font-bold text-white shadow-md transition-all flex items-center justify-center gap-2 text-sm ${
-                isLinking || !selectedTargetBankId
-                  ? 'bg-slate-400 cursor-not-allowed'
-                  : 'bg-emerald-600 hover:bg-emerald-700 active:scale-95'
-              }`}
+              onClick={() => setActiveTab('health')}
+              className="px-3 py-1.5 rounded-xl bg-red-50 dark:bg-red-900/30 text-red-700 dark:text-red-300 border border-red-200 dark:border-red-800 hover:bg-red-100 transition"
             >
-              {isLinking ? (
-                <>
-                  <Loader2 size={16} className="animate-spin" /> प्रक्रिया सुरू आहे...
-                </>
-              ) : (
-                'बँक खात्याशी लिंक करा'
-              )}
+              ⚠️ {healthReport.countsBySeverity.critical} गंभीर त्रुटी
             </button>
-          </div>
-        </div>
-      </div>
-
-      {/* ════ Crop Loan Simulator Card ════ */}
-      <div className="bg-white dark:bg-slate-800 rounded-2xl shadow-md border border-slate-200 dark:border-slate-700 overflow-hidden">
-        <div className="bg-gradient-to-r from-blue-600 to-cyan-600 px-4 py-3 md:px-6 md:py-4 flex items-center gap-3">
-          <Wrench size={20} className="text-white/90 shrink-0" />
-          <div className="min-w-0">
-            <h2 className="text-white font-bold text-base md:text-lg">पीक कर्ज व्याज दर सिम्युलेटर (Crop Loan Interest Simulator)</h2>
-            <p className="text-blue-100 text-xs mt-0.5 leading-relaxed">
-              व्याज दर बदलून एकूण कर्ज थकबाकीवर काय परिणाम होईल ते तपासा
-            </p>
-          </div>
-        </div>
-
-        <div className="p-3 md:p-6 space-y-4">
-          <div className="flex gap-3 bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-xl p-3 md:p-4 text-xs md:text-sm text-blue-800 dark:text-blue-300">
-            <Info size={16} className="text-blue-500 shrink-0 mt-0.5" />
-            <div>
-              <p className="font-semibold">हे टूल काय करते?</p>
-              <p className="mt-1 opacity-90">
-                या सिम्युलेटरद्वारे तुम्ही व्याज दर बदलल्यास (उदा. ६% ऐवजी ७% किंवा १२% ऐवजी १४%) निवडलेल्या विशिष्ट तारखेपर्यंत सभासदांचे एकूण किती व्याज वाढेल किंवा कमी होईल, याचे तात्पुरते सिम्युलेशन करून फरक तपासू शकता. यामुळे प्रत्यक्ष डेटावर कोणताही बदल होत नाही.
-              </p>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-            <div>
-              <label className="block text-xs font-bold text-slate-500 mb-1">नवीन पहिल्या वर्षाचा व्याज दर (%)</label>
-              <input
-                type="number"
-                step="0.1"
-                value={sim1stYearRate}
-                onChange={e => setSim1stYearRate(parseFloat(e.target.value) || 0)}
-                className="w-full p-2 border dark:border-slate-700 rounded-xl bg-white dark:bg-slate-900 text-slate-900 dark:text-white font-bold text-sm"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-bold text-slate-500 mb-1">नवीन पुढील वर्षांचा व्याज दर (%)</label>
-              <input
-                type="number"
-                step="0.1"
-                value={simSubsequentRate}
-                onChange={e => setSimSubsequentRate(parseFloat(e.target.value) || 0)}
-                className="w-full p-2 border dark:border-slate-700 rounded-xl bg-white dark:bg-slate-900 text-slate-900 dark:text-white font-bold text-sm"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-bold text-slate-500 mb-1">सिम्युलेशन दिनांक (Simulation Date)</label>
-              <input
-                type="date"
-                value={simDate}
-                onChange={e => setSimDate(e.target.value)}
-                className="w-full p-2 border dark:border-slate-700 rounded-xl bg-white dark:bg-slate-900 text-slate-900 dark:text-white font-semibold text-sm"
-              />
-            </div>
-          </div>
-
-          <button
-            type="button"
-            onClick={handleRunSimulation}
-            disabled={isSimulating}
-            className="px-6 py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl shadow-md transition-all flex items-center justify-center gap-2 text-sm w-full sm:w-auto"
-          >
-            {isSimulating ? <Loader2 size={16} className="animate-spin" /> : 'सिम्युलेशन गणना करा'}
-          </button>
-
-          {simResult && (
-            <div className="mt-4 p-4 bg-slate-50 dark:bg-slate-900/50 rounded-xl border dark:border-slate-700 space-y-3 animate-fade-in text-xs md:text-sm">
-              <h4 className="font-bold text-slate-800 dark:text-slate-200 font-bold">📊 सिम्युलेशन अहवाल (Simulation Result)</h4>
-              <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
-                <div className="p-3 bg-white dark:bg-slate-800 rounded-lg border dark:border-slate-700">
-                  <p className="text-[10px] text-slate-400 font-bold">एकूण कर्जदार संख्या</p>
-                  <p className="text-lg font-black text-slate-800 dark:text-white mt-1">{simResult.memberCount} सभासद</p>
-                </div>
-                <div className="p-3 bg-white dark:bg-slate-800 rounded-lg border dark:border-slate-700">
-                  <p className="text-[10px] text-slate-400 font-bold">एकूण कर्ज मुद्दल</p>
-                  <p className="text-lg font-black text-slate-800 dark:text-white mt-1">₹{simResult.totalPrincipal.toLocaleString()}</p>
-                </div>
-                <div className="p-3 bg-white dark:bg-slate-800 rounded-lg border dark:border-slate-700">
-                  <p className="text-[10px] text-slate-400 font-bold">सध्याच्या दरानुसार व्याज</p>
-                  <p className="text-lg font-black text-slate-800 dark:text-white mt-1">₹{simResult.currentInterest.toLocaleString()}</p>
-                </div>
-                <div className="p-3 bg-white dark:bg-slate-800 rounded-lg border dark:border-slate-700">
-                  <p className="text-[10px] text-slate-400 font-bold">नवीन दरानुसार व्याज</p>
-                  <p className="text-lg font-black text-blue-600 mt-1 font-mono">₹{simResult.simulatedInterest.toLocaleString()}</p>
-                </div>
-                <div className="p-3 bg-white dark:bg-slate-800 rounded-lg border dark:border-slate-700 col-span-2 md:col-span-1">
-                  <p className="text-[10px] text-slate-400 font-bold">व्याजातील एकूण फरक</p>
-                  <p className={`text-lg font-black mt-1 font-mono ${simResult.difference >= 0 ? 'text-red-600' : 'text-green-600'}`}>
-                    {simResult.difference >= 0 ? '+' : ''}₹{simResult.difference.toLocaleString()}
-                  </p>
-                </div>
-              </div>
-            </div>
           )}
         </div>
       </div>
 
-      {/* ════ Bulk Data Cleanup Card ════ */}
-      <div className="bg-white dark:bg-slate-800 rounded-2xl shadow-md border border-slate-200 dark:border-slate-700 overflow-hidden">
-        <div className="bg-gradient-to-r from-red-600 to-orange-600 px-4 py-3 md:px-6 md:py-4 flex items-center gap-3">
-          <Wrench size={20} className="text-white/90 shrink-0" />
-          <div className="min-w-0">
-            <h2 className="text-white font-bold text-base md:text-lg">बल्क डेटा दुरुस्ती आणि क्लीनअप (Bulk Data Cleanup & Correction)</h2>
-            <p className="text-red-100 text-xs mt-0.5 leading-relaxed">
-              अवैध व्यवहार दुरुस्त करा, दुबार नोंदी काढून टाका किंवा जुना डेटा आर्काइव्ह करा
-            </p>
-          </div>
-        </div>
+      {/* Mobile Wrapped Pill Tabs (All 5 visible, zero horizontal clipping) */}
+      <div className="lg:hidden w-full flex flex-wrap gap-1.5">
+        {navTabs.map((tab) => {
+          const isActive = activeTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setActiveTab(tab.id)}
+              className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-[11px] font-bold border transition-all ${
+                isActive
+                  ? 'bg-slate-900 text-white border-slate-900 dark:bg-blue-600 dark:border-blue-600 shadow-md'
+                  : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+              }`}
+            >
+              {tab.icon}
+              <span>{tab.label}</span>
+              {tab.badge && (
+                <span
+                  className={`px-1.5 py-0.5 rounded-md text-[9px] font-black ${
+                    isActive ? 'bg-white/20 text-white' : tab.badgeColor
+                  }`}
+                >
+                  {tab.badge}
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </div>
 
-        <div className="p-3 md:p-6 space-y-4">
-          <div className="flex gap-3 bg-red-50 dark:bg-red-900/10 border border-red-200 dark:border-red-800 rounded-xl p-3 md:p-4 text-xs md:text-sm text-red-800 dark:text-red-300">
-            <AlertCircle size={16} className="text-red-500 shrink-0 mt-0.5" />
-            <div>
-              <p className="font-semibold">⚠️ महत्वाची सूचना (Caution)</p>
-              <p className="mt-1 opacity-90">
-                हे ॲडमिनिस्ट्रेटिव्ह टूल थेट व्यवहारांवर प्रक्रिया करते. कोणताही क्लीनअप करण्यापूर्वी आपल्या डेटाचा योग्य विचार करा.
-              </p>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label className="block text-xs font-bold text-slate-500 mb-1">क्लीनअप पद्धत निवडा (Select Action)</label>
-              <select
-                value={cleanupAction}
-                onChange={e => setCleanupAction(e.target.value as any)}
-                className="w-full p-2.5 border dark:border-slate-700 rounded-xl bg-white dark:bg-slate-900 text-slate-900 dark:text-white font-bold text-sm"
+      {/* Main Responsive 2-Column Shell */}
+      <div className="w-full min-w-0 grid grid-cols-1 lg:grid-cols-[250px_1fr] gap-5 items-start">
+        {/* Desktop Sticky Navigation Rail */}
+        <aside className="hidden lg:flex flex-col gap-1.5 bg-white dark:bg-slate-800 p-2.5 rounded-2xl shadow-sm border border-slate-200/80 dark:border-slate-700 sticky top-4">
+          {navTabs.map((tab) => {
+            const isActive = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setActiveTab(tab.id)}
+                className={`w-full text-left p-3 rounded-xl transition-all flex items-center justify-between gap-2 ${
+                  isActive
+                    ? 'bg-slate-900 text-white dark:bg-blue-600 shadow-md'
+                    : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700/60'
+                }`}
               >
-                <option value="empty">शून्य रकमेचे / अवैध व्यवहार साफ करा (Remove Empty/Invalid)</option>
-                <option value="duplicate">दुबार व्यवहार ओळखा व एकत्र करा (Auto-Merge Duplicates)</option>
-                <option value="date">विशिष्ट तारखेपूर्वीचा जुना इतिहास काढून टाका (Clear History Before Date)</option>
-              </select>
-            </div>
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div
+                    className={`p-1.5 rounded-lg shrink-0 ${
+                      isActive
+                        ? 'bg-white/15 text-white'
+                        : 'bg-slate-100 dark:bg-slate-700 text-slate-500 dark:text-slate-300'
+                    }`}
+                  >
+                    {tab.icon}
+                  </div>
+                  <div className="min-w-0">
+                    <div className="font-bold text-xs truncate">{tab.label}</div>
+                    <div
+                      className={`text-[10px] truncate ${
+                        isActive ? 'text-slate-300 dark:text-blue-100' : 'text-slate-400'
+                      }`}
+                    >
+                      {tab.sublabel}
+                    </div>
+                  </div>
+                </div>
+                {tab.badge && (
+                  <span
+                    className={`px-1.5 py-0.5 rounded-md text-[10px] font-black shrink-0 ${
+                      isActive ? 'bg-white/20 text-white' : tab.badgeColor
+                    }`}
+                  >
+                    {tab.badge}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </aside>
 
-            {cleanupAction === 'date' && (
-              <div className="animate-fade-in">
-                <label className="block text-xs font-bold text-slate-500 mb-1">कोणत्या तारखेपूर्वीचे व्यवहार काढायचे? (Cutoff Date)</label>
-                <input
-                  type="date"
-                  value={cleanupDate}
-                  onChange={e => setCleanupDate(e.target.value)}
-                  className="w-full p-2 border dark:border-slate-700 rounded-xl bg-white dark:bg-slate-900 text-slate-900 dark:text-white font-semibold text-sm"
-                />
+        {/* Active Tab Content Panel */}
+        <div className="w-full min-w-0 space-y-4">
+          {/* ═══════════════════════════════════════════════════════════════ */}
+          {/* TAB 1: DATA HEALTH & AUDIT SCAN                                */}
+          {/* ═══════════════════════════════════════════════════════════════ */}
+          {activeTab === 'health' && (
+            <div className="space-y-4">
+              <div className="bg-white dark:bg-slate-800 p-4 sm:p-5 rounded-2xl shadow-sm border border-slate-200/80 dark:border-slate-700 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h3 className="font-extrabold text-base text-slate-800 dark:text-white flex items-center gap-2">
+                      <Activity size={18} className="text-emerald-600" />
+                      संपूर्ण डेटा आरोग्य व ताळमेळ तपासणी (Read-Only Audit)
+                    </h3>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                      सभासद, सक्रिय/आर्काइव्ह व्यवहार व धान प्रोफाईलमधील गहाळ तारखा, दुबार नोंदी आणि चुकीच्या शिल्लकी स्वयंचलित शोधते.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleExportHealthReport}
+                    className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-sm transition"
+                  >
+                    <FileSpreadsheet size={15} />
+                    Excel अहवाल
+                  </button>
+                </div>
+
+                {/* Health Summary Cards */}
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                  <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-900/50 border border-slate-200/70 dark:border-slate-700">
+                    <div className="text-[10px] font-bold text-slate-500 uppercase">सभासद व धान</div>
+                    <div className="text-lg font-black text-slate-800 dark:text-white mt-0.5">
+                      {healthReport.activeMembersCount}{' '}
+                      <span className="text-xs font-normal text-slate-400">/ {healthReport.totalMembers}</span>
+                    </div>
+                    <div className="text-[10px] text-slate-400">
+                      धान प्रोफाईल: {healthReport.paddyProfilesCount} • टोकन: {healthReport.paddyTokensCount}
+                    </div>
+                  </div>
+                  <div className="p-3 rounded-xl bg-blue-50/70 dark:bg-blue-900/20 border border-blue-200/70 dark:border-blue-800">
+                    <div className="text-[10px] font-bold text-blue-600 dark:text-blue-400 uppercase">सक्रिय vs आर्काइव्ह</div>
+                    <div className="text-lg font-black text-blue-800 dark:text-blue-200 mt-0.5">
+                      {healthReport.activeTransactionsCount}
+                    </div>
+                    <div className="text-[10px] text-blue-600/80 dark:text-blue-300">
+                      आर्काइव्ह सुरक्षित: {healthReport.archivedTransactionsCount}
+                    </div>
+                  </div>
+                  <div
+                    className={`p-3 rounded-xl border ${
+                      healthReport.countsBySeverity.critical > 0
+                        ? 'bg-red-50 dark:bg-red-900/20 border-red-200 dark:border-red-800'
+                        : 'bg-emerald-50 dark:bg-emerald-900/20 border-emerald-200 dark:border-emerald-800'
+                    }`}
+                  >
+                    <div className="text-[10px] font-bold text-slate-500 dark:text-slate-300 uppercase">गंभीर / सावधगिरी</div>
+                    <div
+                      className={`text-lg font-black mt-0.5 ${
+                        healthReport.countsBySeverity.critical > 0
+                          ? 'text-red-600 dark:text-red-400'
+                          : 'text-emerald-600 dark:text-emerald-400'
+                      }`}
+                    >
+                      {healthReport.countsBySeverity.critical} गंभीर • {healthReport.countsBySeverity.warning} सावध
+                    </div>
+                    <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                      माहिती नोंदी: {healthReport.countsBySeverity.info}
+                    </div>
+                  </div>
+                  <div className="p-3 rounded-xl bg-amber-50/80 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800">
+                    <div className="text-[10px] font-bold text-amber-700 dark:text-amber-300 uppercase">बँक न जोडलेले कर्ज</div>
+                    <div className="text-lg font-black text-amber-800 dark:text-amber-200 mt-0.5">
+                      {healthReport.unlinkedLoanDebitCount} व्यवहार
+                    </div>
+                    <div className="text-[10px] text-amber-700 dark:text-amber-300 flex items-center justify-between gap-1">
+                      <span>₹{healthReport.unlinkedLoanDebitAmount.toLocaleString()}</span>
+                      {healthReport.unlinkedLoanDebitCount > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setActiveTab('cleanup')}
+                          className="underline font-bold"
+                        >
+                          लिंक करा →
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Category Filter Pills */}
+                <div className="flex flex-wrap gap-1.5">
+                  {[
+                    { id: 'ALL' as const, label: `सर्व (${healthReport.findings.length})` },
+                    {
+                      id: 'missing_loan_date' as const,
+                      label: `गहाळ कर्ज तारीख (${healthReport.countsByCategory.missing_loan_date})`,
+                    },
+                    {
+                      id: 'negative_balance' as const,
+                      label: `निगेटिव्ह शिल्लक (${healthReport.countsByCategory.negative_balance})`,
+                    },
+                    {
+                      id: 'duplicate_member_no' as const,
+                      label: `दुबार सभासद क्र. (${healthReport.countsByCategory.duplicate_member_no})`,
+                    },
+                    {
+                      id: 'duplicate_aadhaar' as const,
+                      label: `दुबार आधार (${healthReport.countsByCategory.duplicate_aadhaar})`,
+                    },
+                    {
+                      id: 'duplicate_bank_account' as const,
+                      label: `दुबार बँक खाते (${healthReport.countsByCategory.duplicate_bank_account})`,
+                    },
+                    {
+                      id: 'duplicate_mobile' as const,
+                      label: `समान मोबाईल (${healthReport.countsByCategory.duplicate_mobile})`,
+                    },
+                    {
+                      id: 'invalid_transaction' as const,
+                      label: `अवैध व्यवहार (${healthReport.countsByCategory.invalid_transaction})`,
+                    },
+                    {
+                      id: 'paddy_missing_bank' as const,
+                      label: `धान बँक अपूर्ण (${healthReport.countsByCategory.paddy_missing_bank})`,
+                    },
+                  ].map((pill) => (
+                    <button
+                      key={pill.id}
+                      type="button"
+                      onClick={() => {
+                        setHealthFilter(pill.id);
+                        setHealthShowAll(false);
+                      }}
+                      className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold border transition ${
+                        healthFilter === pill.id
+                          ? 'bg-slate-800 text-white border-slate-800 dark:bg-blue-600 dark:border-blue-600'
+                          : 'bg-slate-50 dark:bg-slate-900/40 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                      }`}
+                    >
+                      {pill.label}
+                    </button>
+                  ))}
+                </div>
+
+                {/* Findings List */}
+                {filteredHealthFindings.length === 0 ? (
+                  <div className="p-8 text-center rounded-xl bg-emerald-50/70 dark:bg-emerald-900/20 border border-emerald-200 dark:border-emerald-800">
+                    <CheckCircle2 className="mx-auto text-emerald-600 mb-2" size={32} />
+                    <div className="font-bold text-sm text-emerald-800 dark:text-emerald-300">
+                      या विभागात कोणतीही त्रुटी आढळली नाही!
+                    </div>
+                    <p className="text-xs text-emerald-600 dark:text-emerald-400 mt-1">
+                      संस्थेचा डेटा सर्व तपासण्यांमध्ये अचूक व स्वच्छ आहे.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="space-y-2 max-h-[520px] overflow-y-auto pr-1">
+                    {visibleHealthFindings.map((f) => {
+                      const style =
+                        f.severity === 'critical'
+                          ? 'bg-red-50/80 dark:bg-red-900/20 border-red-200 dark:border-red-800 text-red-900 dark:text-red-200'
+                          : f.severity === 'warning'
+                          ? 'bg-amber-50/80 dark:bg-amber-900/20 border-amber-200 dark:border-amber-800 text-amber-900 dark:text-amber-200'
+                          : 'bg-blue-50/70 dark:bg-blue-900/20 border-blue-200 dark:border-blue-800 text-blue-900 dark:text-blue-200';
+                      const Icon =
+                        f.severity === 'critical'
+                          ? ShieldAlert
+                          : f.severity === 'warning'
+                          ? AlertTriangle
+                          : Info;
+                      return (
+                        <div key={f.id} className={`p-3 rounded-xl border flex items-start gap-2.5 ${style}`}>
+                          <Icon size={17} className="shrink-0 mt-0.5" />
+                          <div className="min-w-0 flex-1">
+                            <div className="font-bold text-xs sm:text-sm break-words">{f.title}</div>
+                            <div className="text-[11px] opacity-85 mt-0.5 break-words">{f.details}</div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                    {filteredHealthFindings.length > 40 && !healthShowAll && (
+                      <button
+                        type="button"
+                        onClick={() => setHealthShowAll(true)}
+                        className="w-full py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-bold text-blue-600 dark:text-blue-400 hover:bg-slate-50 dark:hover:bg-slate-700/40"
+                      >
+                        उर्वरित {filteredHealthFindings.length - 40} नोंदी पहा (Show All)
+                      </button>
+                    )}
+                  </div>
+                )}
               </div>
-            )}
-          </div>
+            </div>
+          )}
 
-          <button
-            type="button"
-            onClick={handleRunCleanup}
-            disabled={isCleaning}
-            className="px-6 py-2.5 bg-red-600 hover:bg-red-700 text-white font-bold rounded-xl shadow-md transition-all flex items-center justify-center gap-2 text-sm w-full sm:w-auto"
-          >
-            {isCleaning ? <Loader2 size={16} className="animate-spin" /> : 'क्लीनअप प्रक्रिया सुरू करा'}
-          </button>
+          {/* ═══════════════════════════════════════════════════════════════ */}
+          {/* TAB 2: ANNUAL INTEREST & DIVIDEND DRY-RUN SIMULATOR            */}
+          {/* ═══════════════════════════════════════════════════════════════ */}
+          {activeTab === 'simulator' && (
+            <div className="space-y-4">
+              <div className="bg-white dark:bg-slate-800 p-4 sm:p-5 rounded-2xl shadow-sm border border-slate-200/80 dark:border-slate-700 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h3 className="font-extrabold text-base text-slate-800 dark:text-white flex items-center gap-2">
+                      <Calculator size={18} className="text-purple-600" />
+                      वार्षिक कर्ज व्याज व लाभांश Dry-Run सिम्युलेटर
+                    </h3>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                      प्रत्यक्ष <code className="text-[11px]">calculateLoanInterest</code> (दामदुप्पट + आर्थिक वर्ष नियम) वापरून १ल्या/पुढील वर्षाचे व्याज व शेअर लाभांश अंदाज.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleExportSimulation}
+                    className="px-3.5 py-2 rounded-xl bg-purple-600 hover:bg-purple-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-sm transition"
+                  >
+                    <FileSpreadsheet size={15} />
+                    Excel Dry-Run Export
+                  </button>
+                </div>
 
-          {cleanupLog.length > 0 && (
-            <div className="mt-4 p-4 bg-slate-50 dark:bg-slate-900/50 rounded-xl border dark:border-slate-700 space-y-2 animate-fade-in">
-              <h4 className="font-bold text-xs text-slate-700 dark:text-slate-300">📝 क्लीनअप अहवाल (Log Summary):</h4>
-              <ul className="list-disc list-inside space-y-1 text-xs text-slate-600 dark:text-slate-400 font-semibold">
-                {cleanupLog.map((log, index) => (
-                  <li key={index} className="text-emerald-600 dark:text-emerald-400">{log}</li>
+                {/* Read-only info strip */}
+                <div className="p-3 rounded-xl bg-purple-50 dark:bg-purple-900/20 border border-purple-200 dark:border-purple-800 text-xs text-purple-800 dark:text-purple-200 font-semibold flex items-center gap-2">
+                  <Info size={16} className="shrink-0" />
+                  <span>
+                    हा फक्त Read-Only अंदाज आहे — या सिम्युलेशनमुळे कोणत्याही सभासदाच्या वास्तविक खात्यात बदल होत नाही. (चालू सेटिंग दर: {savedFirstYearRate}% / {savedSubsequentRate}%)
+                  </span>
+                </div>
+
+                {/* Controls */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 bg-slate-50 dark:bg-slate-900/40 p-3.5 rounded-xl border border-slate-200 dark:border-slate-700">
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">
+                      सिम्युलेशन दिनांक (As-Of Date)
+                    </label>
+                    <input
+                      type="date"
+                      value={simAsOfDate}
+                      onChange={(e) => setSimAsOfDate(e.target.value)}
+                      className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-xs font-bold text-slate-800 dark:text-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">
+                      १ल्या वर्षाचा सिम्युलेटेड दर (%)
+                    </label>
+                    <input
+                      type="number"
+                      step="0.5"
+                      min="0"
+                      max="36"
+                      value={simFirstRateInput}
+                      onChange={(e) => setSimFirstRateInput(parseFloat(e.target.value) || 0)}
+                      className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-xs font-bold text-slate-800 dark:text-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">
+                      पुढील वर्षांचा सिम्युलेटेड दर (%)
+                    </label>
+                    <input
+                      type="number"
+                      step="0.5"
+                      min="0"
+                      max="36"
+                      value={simSubRateInput}
+                      onChange={(e) => setSimSubRateInput(parseFloat(e.target.value) || 0)}
+                      className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-xs font-bold text-slate-800 dark:text-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">
+                      प्रस्तावित शेअर लाभांश दर (%)
+                    </label>
+                    <input
+                      type="number"
+                      step="0.5"
+                      min="0"
+                      max="30"
+                      value={simDividendPctInput}
+                      onChange={(e) => setSimDividendPctInput(parseFloat(e.target.value) || 0)}
+                      className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-xs font-bold text-slate-800 dark:text-white"
+                    />
+                  </div>
+                </div>
+
+                {/* KPI Summary */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                  <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-700">
+                    <div className="text-[11px] font-bold text-slate-500">थकीत कर्ज मुद्दल ({simResult.borrowerCount} कर्जदार)</div>
+                    <div className="text-lg font-black text-slate-800 dark:text-white mt-0.5">
+                      ₹{simResult.totalPrincipal.toLocaleString('en-IN')}
+                    </div>
+                    <div className="text-[10px] text-slate-400">
+                      आधीचे बुक व्याज: ₹{simResult.totalBookedInterest.toLocaleString('en-IN')}
+                    </div>
+                  </div>
+                  <div className="p-3.5 rounded-xl bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800">
+                    <div className="text-[11px] font-bold text-blue-700 dark:text-blue-300">
+                      चालू दराने एकूण व्याज ({savedFirstYearRate}%/{savedSubsequentRate}%)
+                    </div>
+                    <div className="text-lg font-black text-blue-900 dark:text-blue-100 mt-0.5">
+                      ₹{simResult.totalCurrentInterest.toLocaleString('en-IN')}
+                    </div>
+                    <div className="text-[10px] text-blue-600 dark:text-blue-300">
+                      नवीन जमा: ₹{simResult.totalCurrentNewAccrued.toLocaleString('en-IN')}
+                    </div>
+                  </div>
+                  <div className="p-3.5 rounded-xl bg-purple-50 dark:bg-purple-900/20 border border-purple-200 dark:border-purple-800">
+                    <div className="text-[11px] font-bold text-purple-700 dark:text-purple-300">
+                      नवीन सिम्युलेटेड व्याज ({simFirstRateInput}%/{simSubRateInput}%)
+                    </div>
+                    <div className="text-lg font-black text-purple-900 dark:text-purple-100 mt-0.5">
+                      ₹{simResult.totalSimulatedInterest.toLocaleString('en-IN')}
+                    </div>
+                    <div className="text-[10px] font-bold text-purple-700 dark:text-purple-300">
+                      फरक: {simResult.interestDifference >= 0 ? '+' : ''}₹
+                      {simResult.interestDifference.toLocaleString('en-IN')}
+                    </div>
+                  </div>
+                  <div className="p-3.5 rounded-xl bg-emerald-50 dark:bg-emerald-900/20 border border-emerald-200 dark:border-emerald-800">
+                    <div className="text-[11px] font-bold text-emerald-700 dark:text-emerald-300">
+                      प्रस्तावित लाभांश @ {simDividendPctInput}% ({simResult.shareHoldersCount} सभासद)
+                    </div>
+                    <div className="text-lg font-black text-emerald-900 dark:text-emerald-100 mt-0.5">
+                      ₹{simResult.totalDividend.toLocaleString('en-IN')}
+                    </div>
+                    <div className="text-[10px] text-emerald-700 dark:text-emerald-300">
+                      शेअर्स: ₹{simResult.totalShares.toLocaleString('en-IN')} • व्याज-लाभांश: ₹
+                      {simResult.projectedNetInterestAfterDividend.toLocaleString('en-IN')}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Sub-view Switcher + Search */}
+                <div className="flex flex-wrap items-center justify-between gap-2.5">
+                  <div className="flex items-center gap-1.5 bg-slate-100 dark:bg-slate-900/50 p-1 rounded-xl">
+                    <button
+                      type="button"
+                      onClick={() => setSimTableMode('loan')}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-bold transition ${
+                        simTableMode === 'loan'
+                          ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-sm'
+                          : 'text-slate-500 dark:text-slate-400'
+                      }`}
+                    >
+                      कर्ज व्याज प्रिव्ह्यू ({simResult.borrowerCount})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSimTableMode('dividend')}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-bold transition ${
+                        simTableMode === 'dividend'
+                          ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-sm'
+                          : 'text-slate-500 dark:text-slate-400'
+                      }`}
+                    >
+                      शेअर लाभांश प्रिव्ह्यू ({simResult.shareHoldersCount})
+                    </button>
+                  </div>
+                  <div className="relative flex-1 min-w-[200px] max-w-xs">
+                    <Search size={14} className="absolute left-3 top-2.5 text-slate-400" />
+                    <input
+                      type="text"
+                      value={simSearch}
+                      onChange={(e) => setSimSearch(e.target.value)}
+                      placeholder="नाव, सभासद क्र. किंवा गाव शोधा..."
+                      className="w-full pl-8 pr-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-700 dark:text-slate-200"
+                    />
+                  </div>
+                </div>
+
+                {/* Responsive Table */}
+                <div className="w-full max-w-full overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-700">
+                  {simTableMode === 'loan' ? (
+                    <table className="w-full text-xs">
+                      <thead className="bg-slate-100 dark:bg-slate-900 text-slate-600 dark:text-slate-300">
+                        <tr>
+                          <th className="px-3 py-2 text-left">क्र.</th>
+                          <th className="px-3 py-2 text-left">सभासद नाव</th>
+                          <th className="px-3 py-2 text-right">मुद्दल (₹)</th>
+                          <th className="px-3 py-2 text-right">चालू व्याज</th>
+                          <th className="px-3 py-2 text-right">नवीन व्याज</th>
+                          <th className="px-3 py-2 text-right">फरक</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 dark:divide-slate-700">
+                        {filteredSimRows.slice(0, 60).map((row: any) => (
+                          <tr key={row.memberId} className="hover:bg-slate-50 dark:hover:bg-slate-700/30">
+                            <td className="px-3 py-2 font-mono text-slate-500">#{row.memberNo}</td>
+                            <td className="px-3 py-2 font-semibold text-slate-800 dark:text-white">
+                              <div>{row.name}</div>
+                              <div className="text-[10px] text-slate-400">{row.village}</div>
+                            </td>
+                            <td className="px-3 py-2 text-right font-semibold">
+                              ₹{row.principal.toLocaleString('en-IN')}
+                            </td>
+                            <td className="px-3 py-2 text-right text-blue-700 dark:text-blue-300">
+                              ₹{row.currentInterest.toLocaleString('en-IN')}
+                            </td>
+                            <td className="px-3 py-2 text-right font-bold text-purple-700 dark:text-purple-300">
+                              ₹{row.simulatedInterest.toLocaleString('en-IN')}
+                            </td>
+                            <td
+                              className={`px-3 py-2 text-right font-bold ${
+                                row.interestDiff >= 0 ? 'text-emerald-600' : 'text-red-600'
+                              }`}
+                            >
+                              {row.interestDiff >= 0 ? '+' : ''}₹{row.interestDiff.toLocaleString('en-IN')}
+                            </td>
+                          </tr>
+                        ))}
+                        {filteredSimRows.length === 0 && (
+                          <tr>
+                            <td colSpan={6} className="px-4 py-6 text-center text-slate-400">
+                              कोणतीही कर्जदार नोंद आढळली नाही.
+                            </td>
+                          </tr>
+                        )}
+                      </tbody>
+                    </table>
+                  ) : (
+                    <table className="w-full text-xs">
+                      <thead className="bg-slate-100 dark:bg-slate-900 text-slate-600 dark:text-slate-300">
+                        <tr>
+                          <th className="px-3 py-2 text-left">क्र.</th>
+                          <th className="px-3 py-2 text-left">सभासद नाव</th>
+                          <th className="px-3 py-2 text-left">गाव</th>
+                          <th className="px-3 py-2 text-right">शेअर भांडवल (₹)</th>
+                          <th className="px-3 py-2 text-right">लाभांश @ {simDividendPctInput}% (₹)</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 dark:divide-slate-700">
+                        {filteredSimRows.slice(0, 60).map((row: any) => (
+                          <tr key={row.memberId} className="hover:bg-slate-50 dark:hover:bg-slate-700/30">
+                            <td className="px-3 py-2 font-mono text-slate-500">#{row.memberNo}</td>
+                            <td className="px-3 py-2 font-semibold text-slate-800 dark:text-white">{row.name}</td>
+                            <td className="px-3 py-2 text-slate-500">{row.village}</td>
+                            <td className="px-3 py-2 text-right">₹{row.shareBalance.toLocaleString('en-IN')}</td>
+                            <td className="px-3 py-2 text-right font-bold text-emerald-700 dark:text-emerald-300">
+                              ₹{row.dividendAmount.toLocaleString('en-IN')}
+                            </td>
+                          </tr>
+                        ))}
+                        {filteredSimRows.length === 0 && (
+                          <tr>
+                            <td colSpan={5} className="px-4 py-6 text-center text-slate-400">
+                              शेअर भांडवल असलेली नोंद आढळली नाही.
+                            </td>
+                          </tr>
+                        )}
+                      </tbody>
+                    </table>
+                  )}
+                </div>
+                {filteredSimRows.length > 60 && (
+                  <p className="text-[11px] text-slate-400 text-center">
+                    प्रदर्शनात पहिले ६० सभासद दाखवले आहेत — संपूर्ण यादीसाठी वरच्या "Excel Dry-Run Export" बटणावर क्लिक करा.
+                  </p>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* ═══════════════════════════════════════════════════════════════ */}
+          {/* TAB 3: EXCEL 3-IN-1 TOOLS (CONSOLIDATOR / MERGER / SPLITTER)   */}
+          {/* ═══════════════════════════════════════════════════════════════ */}
+          {activeTab === 'excel' && (
+            <div className="space-y-4">
+              {/* Sub-mode Switcher */}
+              <div className="bg-white dark:bg-slate-800 p-2 rounded-2xl shadow-sm border border-slate-200/80 dark:border-slate-700 flex flex-wrap gap-1.5">
+                {[
+                  { id: 'consolidate' as const, label: 'ड्युप्लिकेट बेरीज (K+L)', icon: <Layers size={15} /> },
+                  { id: 'merge' as const, label: 'दोन Excel मर्ज (Merger)', icon: <GitMerge size={15} /> },
+                  { id: 'split' as const, label: 'गाव / कॉलम Splitter (नवीन)', icon: <Scissors size={15} /> },
+                ].map((m) => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => setExcelMode(m.id)}
+                    className={`flex-1 min-w-[140px] flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold transition ${
+                      excelMode === m.id
+                        ? 'bg-emerald-600 text-white shadow'
+                        : 'bg-slate-50 dark:bg-slate-900/50 text-slate-600 dark:text-slate-300 hover:bg-slate-100'
+                    }`}
+                  >
+                    {m.icon}
+                    <span>{m.label}</span>
+                  </button>
                 ))}
-              </ul>
+              </div>
+
+              {/* 3A: Excel Duplicate Consolidator */}
+              {excelMode === 'consolidate' && (
+                <div className="bg-white dark:bg-slate-800 p-4 sm:p-5 rounded-2xl shadow-sm border border-slate-200/80 dark:border-slate-700 space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h3 className="font-extrabold text-base text-slate-800 dark:text-white flex items-center gap-2">
+                        <FileSpreadsheet size={18} className="text-emerald-600" />
+                        Excel Duplicate Consolidator (Col A+B गट, K+L बेरीज)
+                      </h3>
+                      <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                        समान Col A व Col B (कॅपिटल/स्पेस फरक वगळून) एकत्र करून K व L कॉलमची बेरीज करते व मूळ फाईलमध्ये "Consolidated" शीट जोडते.
+                      </p>
+                    </div>
+                    {consFile && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setConsFile(null);
+                          setConsRows([]);
+                          setConsRawRows([]);
+                          setConsWorkbook(null);
+                          setConsError('');
+                          if (fileInputRef.current) fileInputRef.current.value = '';
+                        }}
+                        className="px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-700 text-xs font-bold text-slate-600 dark:text-slate-200 flex items-center gap-1"
+                      >
+                        <RotateCcw size={13} /> रिसेट
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-3 bg-slate-50 dark:bg-slate-900/40 p-3 rounded-xl border border-slate-200 dark:border-slate-700">
+                    <div className="flex items-center gap-2 text-xs">
+                      <span className="font-bold text-slate-600 dark:text-slate-300">एकक स्वरूप:</span>
+                      <button
+                        type="button"
+                        onClick={() => setConsUnitMode('currency')}
+                        className={`px-2.5 py-1 rounded-lg font-bold border ${
+                          consUnitMode === 'currency'
+                            ? 'bg-emerald-600 text-white border-emerald-600'
+                            : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                        }`}
+                      >
+                        ₹ (रुपये)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConsUnitMode('number')}
+                        className={`px-2.5 py-1 rounded-lg font-bold border ${
+                          consUnitMode === 'number'
+                            ? 'bg-emerald-600 text-white border-emerald-600'
+                            : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                        }`}
+                      >
+                        संख्या (पोती / Qtl)
+                      </button>
+                    </div>
+                  </div>
+
+                  <div
+                    onClick={() => fileInputRef.current?.click()}
+                    className="border-2 border-dashed border-slate-300 dark:border-slate-600 hover:border-emerald-500 rounded-xl p-6 text-center cursor-pointer transition bg-slate-50/70 dark:bg-slate-900/30"
+                  >
+                    <input
+                      ref={fileInputRef}
+                      type="file"
+                      accept=".xlsx,.xls,.csv"
+                      className="hidden"
+                      onChange={(e) => handleConsolidatorUpload(e.target.files?.[0] ?? null)}
+                    />
+                    {consBusy ? (
+                      <Loader2 className="mx-auto animate-spin text-emerald-600" size={28} />
+                    ) : consFile ? (
+                      <div className="space-y-1">
+                        <FileCheck2 className="mx-auto text-emerald-600" size={28} />
+                        <div className="font-bold text-sm text-slate-800 dark:text-white">{consFile.name}</div>
+                        <div className="text-xs text-emerald-600 font-semibold">
+                          {consRawRows.length} मूळ ओळी → {consRows.length} एकत्रित गट
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="space-y-1.5">
+                        <Upload className="mx-auto text-slate-400" size={28} />
+                        <div className="font-bold text-xs sm:text-sm text-slate-700 dark:text-slate-200">
+                          Excel किंवा CSV फाईल निवडण्यासाठी क्लिक करा
+                        </div>
+                        <div className="text-[11px] text-slate-400">.xlsx, .xls, .csv समर्थित</div>
+                      </div>
+                    )}
+                  </div>
+
+                  {consError && (
+                    <div className="p-3 rounded-xl bg-red-50 dark:bg-red-900/20 border border-red-200 text-xs font-bold text-red-700 dark:text-red-300">
+                      {consError}
+                    </div>
+                  )}
+
+                  {consRows.length > 0 && (
+                    <div className="space-y-3">
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                        <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-700">
+                          <div className="text-[10px] font-bold text-slate-500">मूळ ओळी</div>
+                          <div className="text-base font-black text-slate-800 dark:text-white">{consRawRows.length}</div>
+                        </div>
+                        <div className="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-900/20 border border-emerald-200 dark:border-emerald-800">
+                          <div className="text-[10px] font-bold text-emerald-700 dark:text-emerald-300">अद्वितीय गट</div>
+                          <div className="text-base font-black text-emerald-800 dark:text-emerald-100">{consRows.length}</div>
+                        </div>
+                        <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800">
+                          <div className="text-[10px] font-bold text-amber-700 dark:text-amber-300">एकत्र केलेल्या दुबार</div>
+                          <div className="text-base font-black text-amber-800 dark:text-amber-100">{totalMergedDupRows}</div>
+                        </div>
+                        <div className="p-3 rounded-xl bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800">
+                          <div className="text-[10px] font-bold text-blue-700 dark:text-blue-300">एकूण (K + L)</div>
+                          <div className="text-base font-black text-blue-800 dark:text-blue-100">
+                            {formatConsVal(grandK + grandL)}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex justify-end">
+                        <button
+                          type="button"
+                          onClick={handleDownloadConsolidated}
+                          className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-md"
+                        >
+                          <FileSpreadsheet size={15} />
+                          Consolidated Excel डाउनलोड करा
+                        </button>
+                      </div>
+
+                      <div className="w-full max-w-full overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-700">
+                        <table className="w-full text-xs">
+                          <thead className="bg-slate-100 dark:bg-slate-900 text-slate-600 dark:text-slate-300">
+                            <tr>
+                              <th className="px-2.5 py-2 text-left">Col A</th>
+                              <th className="px-2.5 py-2 text-left">Col B</th>
+                              <th className="px-2.5 py-2 text-right">{consHeaders[10] || 'Col K'}</th>
+                              <th className="px-2.5 py-2 text-right">{consHeaders[11] || 'Col L'}</th>
+                              <th className="px-2.5 py-2 text-right">एकूण</th>
+                              <th className="px-2.5 py-2 text-center">नोंदी</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100 dark:divide-slate-700">
+                            {consRows.slice(0, 50).map((r, i) => (
+                              <tr key={i}>
+                                <td className="px-2.5 py-1.5 font-medium">{r.colA}</td>
+                                <td className="px-2.5 py-1.5">{r.colB}</td>
+                                <td className="px-2.5 py-1.5 text-right">{formatConsVal(r.totalK)}</td>
+                                <td className="px-2.5 py-1.5 text-right">{formatConsVal(r.totalL)}</td>
+                                <td className="px-2.5 py-1.5 text-right font-bold">{formatConsVal(r.totalK + r.totalL)}</td>
+                                <td className="px-2.5 py-1.5 text-center">{r.count}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* 3B: Two-File Merger */}
+              {excelMode === 'merge' && (
+                <div className="bg-white dark:bg-slate-800 p-4 sm:p-5 rounded-2xl shadow-sm border border-slate-200/80 dark:border-slate-700 space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h3 className="font-extrabold text-base text-slate-800 dark:text-white flex items-center gap-2">
+                        <GitMerge size={18} className="text-indigo-600" />
+                        Two-File Merger (दोन Excel फाईल्स जोडा)
+                      </h3>
+                      <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                        समान की-कॉलम (Key Columns) नुसार दोन फाईल्स Outer-Join करून एकत्रित Excel तयार करते.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMFile1Name('');
+                        setMFile2Name('');
+                        setMHeaders1([]);
+                        setMHeaders2([]);
+                        setMRows1([]);
+                        setMRows2([]);
+                        setMergeResult(null);
+                        setMergeError('');
+                        if (mergeInput1Ref.current) mergeInput1Ref.current.value = '';
+                        if (mergeInput2Ref.current) mergeInput2Ref.current.value = '';
+                      }}
+                      className="px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-700 text-xs font-bold text-slate-600 dark:text-slate-200 flex items-center gap-1"
+                    >
+                      <RotateCcw size={13} /> रिसेट
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div
+                      onClick={() => mergeInput1Ref.current?.click()}
+                      className="border-2 border-dashed border-slate-300 dark:border-slate-600 hover:border-indigo-500 rounded-xl p-4 text-center cursor-pointer bg-slate-50/70 dark:bg-slate-900/30"
+                    >
+                      <input
+                        ref={mergeInput1Ref}
+                        type="file"
+                        accept=".xlsx,.xls,.csv"
+                        className="hidden"
+                        onChange={(e) => handleMergeUpload(e.target.files?.[0] ?? null, 1)}
+                      />
+                      <div className="text-xs font-bold text-indigo-600 dark:text-indigo-400">
+                        {mFile1Name ? `✓ ${mFile1Name} (${mRows1.length} ओळी)` : '+ पहिली फाईल (File 1) निवडा'}
+                      </div>
+                    </div>
+                    <div
+                      onClick={() => mergeInput2Ref.current?.click()}
+                      className="border-2 border-dashed border-slate-300 dark:border-slate-600 hover:border-indigo-500 rounded-xl p-4 text-center cursor-pointer bg-slate-50/70 dark:bg-slate-900/30"
+                    >
+                      <input
+                        ref={mergeInput2Ref}
+                        type="file"
+                        accept=".xlsx,.xls,.csv"
+                        className="hidden"
+                        onChange={(e) => handleMergeUpload(e.target.files?.[0] ?? null, 2)}
+                      />
+                      <div className="text-xs font-bold text-indigo-600 dark:text-indigo-400">
+                        {mFile2Name ? `✓ ${mFile2Name} (${mRows2.length} ओळी)` : '+ दुसरी फाईल (File 2) निवडा'}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex items-center gap-2 text-xs">
+                      <span className="font-bold text-slate-600 dark:text-slate-300">समान Key कॉलम्स संख्या:</span>
+                      {[1, 2, 3, 4].map((kc) => (
+                        <button
+                          key={kc}
+                          type="button"
+                          onClick={() => setKeyColCount(kc)}
+                          className={`px-2.5 py-1 rounded-lg font-bold border ${
+                            keyColCount === kc
+                              ? 'bg-indigo-600 text-white border-indigo-600'
+                              : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                          }`}
+                        >
+                          पहिले {kc}
+                        </button>
+                      ))}
+                    </div>
+                    <button
+                      type="button"
+                      disabled={!mRows1.length || !mRows2.length}
+                      onClick={handleRunMerge}
+                      className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 text-white text-xs font-bold flex items-center gap-1.5 shadow-sm"
+                    >
+                      <GitMerge size={15} /> मर्ज करा
+                    </button>
+                  </div>
+
+                  {mergeError && (
+                    <div className="p-3 rounded-xl bg-red-50 dark:bg-red-900/20 border border-red-200 text-xs font-bold text-red-700">
+                      {mergeError}
+                    </div>
+                  )}
+
+                  {mergeResult && (
+                    <div className="space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl bg-indigo-50 dark:bg-indigo-900/20 border border-indigo-200 dark:border-indigo-800 text-xs">
+                        <div className="space-x-3 font-bold text-indigo-900 dark:text-indigo-200">
+                          <span>जुळलेल्या: {mergeResult.matchedCount}</span>
+                          <span>फक्त File 1: {mergeResult.onlyFile1Count}</span>
+                          <span>फक्त File 2: {mergeResult.onlyFile2Count}</span>
+                          {mergeResult.duplicateKeysInFile2Count > 0 && (
+                            <span className="text-amber-700 dark:text-amber-300">
+                              (File 2 दुबार की: {mergeResult.duplicateKeysInFile2Count})
+                            </span>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={handleDownloadMerged}
+                          className="px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-bold flex items-center gap-1"
+                        >
+                          <FileSpreadsheet size={14} /> Merged Excel डाउनलोड
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* 3C: Village / Column Splitter */}
+              {excelMode === 'split' && (
+                <div className="bg-white dark:bg-slate-800 p-4 sm:p-5 rounded-2xl shadow-sm border border-slate-200/80 dark:border-slate-700 space-y-4">
+                  <div>
+                    <h3 className="font-extrabold text-base text-slate-800 dark:text-white flex items-center gap-2">
+                      <Scissors size={18} className="text-amber-600" />
+                      गाव / कॉलमनिहाय Excel शीट विभाजक (Splitter)
+                    </h3>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                      मोठ्या यादीतील "गाव", "हंगाम" किंवा कोणताही कॉलम निवडून प्रत्येक गावासाठी स्वतंत्र शीट असलेली Excel फाईल एका क्लिकमध्ये तयार करा.
+                    </p>
+                  </div>
+
+                  <div
+                    onClick={() => splitInputRef.current?.click()}
+                    className="border-2 border-dashed border-slate-300 dark:border-slate-600 hover:border-amber-500 rounded-xl p-5 text-center cursor-pointer bg-slate-50/70 dark:bg-slate-900/30"
+                  >
+                    <input
+                      ref={splitInputRef}
+                      type="file"
+                      accept=".xlsx,.xls,.csv"
+                      className="hidden"
+                      onChange={(e) => handleSplitUpload(e.target.files?.[0] ?? null)}
+                    />
+                    <div className="text-xs font-bold text-slate-700 dark:text-slate-200">
+                      {splitFileName
+                        ? `✓ ${splitFileName} (${splitRows.length} ओळी)`
+                        : '+ Excel किंवा CSV फाईल निवडण्यासाठी क्लिक करा'}
+                    </div>
+                  </div>
+
+                  {splitError && (
+                    <div className="p-3 rounded-xl bg-red-50 text-xs font-bold text-red-700 border border-red-200">
+                      {splitError}
+                    </div>
+                  )}
+
+                  {splitPreview && (
+                    <div className="space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div className="flex items-center gap-2">
+                          <label className="text-xs font-bold text-slate-600 dark:text-slate-300">
+                            गट (Group) कॉलम निवडा:
+                          </label>
+                          <select
+                            value={splitColIdx}
+                            onChange={(e) => setSplitColIdx(Number(e.target.value))}
+                            className="px-3 py-1.5 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-xs font-bold"
+                          >
+                            {splitHeaders.map((h, i) => (
+                              <option key={i} value={i}>
+                                {h}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={handleDownloadSplitWorkbook}
+                          className="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-sm"
+                        >
+                          <FileSpreadsheet size={15} />
+                          {splitPreview.groups.length} शीट्सची Excel डाउनलोड करा
+                        </button>
+                      </div>
+
+                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 max-h-60 overflow-y-auto">
+                        {splitPreview.groups.map((g, i) => (
+                          <div
+                            key={i}
+                            className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-700 flex items-center justify-between gap-2 text-xs"
+                          >
+                            <span className="font-bold text-slate-800 dark:text-white truncate">{g.groupValue}</span>
+                            <span className="px-2 py-0.5 rounded-md bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300 font-black shrink-0">
+                              {g.rowCount}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* ═══════════════════════════════════════════════════════════════ */}
+          {/* TAB 4: SAFE DATA CLEANUP & LOAN BANK LINKER                    */}
+          {/* ═══════════════════════════════════════════════════════════════ */}
+          {activeTab === 'cleanup' && (
+            <div className="space-y-4">
+              {/* Archive Protection Banner */}
+              <div className="p-3.5 rounded-2xl bg-emerald-50 dark:bg-emerald-900/20 border border-emerald-200 dark:border-emerald-800 text-xs text-emerald-900 dark:text-emerald-200 flex items-start gap-2.5">
+                <ShieldCheck size={18} className="text-emerald-600 shrink-0 mt-0.5" />
+                <div>
+                  <div className="font-bold">मागील वर्षांचा Cloud आर्काइव्ह पूर्णपणे संरक्षित आहे</div>
+                  <div className="opacity-85 mt-0.5">
+                    येथील सर्व कृती फक्त चालू सक्रिय ({activeTransactions.length}) व्यवहारांवरच चालतात — {archivedTransactions.length} आर्काइव्ह नोंदी कधीही डुप्लिकेट किंवा बदलल्या जात नाहीत.
+                  </div>
+                </div>
+              </div>
+
+              {/* Section 1: Safe Loan Bank Linker */}
+              <div className="bg-white dark:bg-slate-800 p-4 sm:p-5 rounded-2xl shadow-sm border border-slate-200/80 dark:border-slate-700 space-y-4">
+                <div>
+                  <h3 className="font-extrabold text-base text-slate-800 dark:text-white flex items-center gap-2">
+                    <Landmark size={18} className="text-blue-600" />
+                    कर्ज वाटप व्यवहार बँक खात्याशी जोडा (Safe Loan Bank Linker)
+                  </h3>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                    बँक खात्याशिवाय (Cash म्हणून) नोंदवलेले सक्रिय कर्ज वाटप व्यवहार अचूक बँक खात्याशी जोडून Cash in Hand ताळमेळ दुरुस्त करा.
+                  </p>
+                </div>
+
+                {societyBanks.length === 0 ? (
+                  <div className="p-4 rounded-xl bg-amber-50 dark:bg-amber-900/20 border border-amber-200 text-xs font-bold text-amber-800 dark:text-amber-300">
+                    प्रथम "Bank Management" मध्ये किमान एक बँक खाते जोडा.
+                  </div>
+                ) : (
+                  <div className="space-y-3">
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div className="sm:col-span-1">
+                        <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">
+                          लक्ष्य बँक खाते निवडा
+                        </label>
+                        <select
+                          value={effectiveBankId}
+                          onChange={(e) => setSelectedTargetBankId(e.target.value)}
+                          className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-xs font-bold"
+                        >
+                          {societyBanks.map((b) => (
+                            <option key={b.id} value={b.id}>
+                              {b.bankName} - A/c {b.accountNo} (₹{b.balance.toLocaleString('en-IN')})
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">
+                          पासून दिनांक (ऐच्छिक)
+                        </label>
+                        <input
+                          type="date"
+                          value={linkStartDate}
+                          onChange={(e) => setLinkStartDate(e.target.value)}
+                          className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-xs font-bold"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">
+                          पर्यंत दिनांक (ऐच्छिक)
+                        </label>
+                        <input
+                          type="date"
+                          value={linkEndDate}
+                          onChange={(e) => setLinkEndDate(e.target.value)}
+                          className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-xs font-bold"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl bg-blue-50/70 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 text-xs">
+                      <div>
+                        <span className="font-bold text-blue-900 dark:text-blue-200">
+                          प्रिव्ह्यू: {loanLinkPreview.matchedCount} न जोडलेले कर्ज वाटप व्यवहार
+                        </span>
+                        <span className="ml-2 font-black text-blue-700 dark:text-blue-300">
+                          (एकूण ₹{loanLinkPreview.totalAmount.toLocaleString('en-IN')})
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setLinkStartDate(fyStartStr);
+                            setLinkEndDate(fyEndStr);
+                          }}
+                          className="px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-800 border border-blue-200 dark:border-slate-600 font-bold text-[11px] text-blue-700 dark:text-blue-300"
+                        >
+                          चालू FY वापरा
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isLinking || loanLinkPreview.matchedCount === 0}
+                          onClick={handleExecuteLoanLink}
+                          className="px-3.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:opacity-40 text-white font-bold flex items-center gap-1 shadow-sm"
+                        >
+                          <ArrowRight size={14} /> बँक खात्याशी जोडा
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* Section 2: Preview-First Bulk Data Cleanup */}
+              <div className="bg-white dark:bg-slate-800 p-4 sm:p-5 rounded-2xl shadow-sm border border-slate-200/80 dark:border-slate-700 space-y-4">
+                <div>
+                  <h3 className="font-extrabold text-base text-slate-800 dark:text-white flex items-center gap-2">
+                    <Trash2 size={18} className="text-rose-600" />
+                    Preview-First सुरक्षित डेटा स्वच्छता (Bulk Cleanup)
+                  </h3>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                    कोणताही डेटा हटवण्यापूर्वी थेट Dry-Run यादी व बँक शिल्लक फरक तपासा. संस्थेचा खर्च (Expense) व BankTransfer सुरक्षित राहतात.
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  {[
+                    {
+                      id: 'duplicates' as const,
+                      title: 'दुबार व्यवहार (Exact Duplicates)',
+                      desc: 'दिनांक, सभासद, प्रकार, रक्कम, बँक ID, व्हाउचर व तपशील समान असलेल्या जादा नोंदी',
+                    },
+                    {
+                      id: 'empty' as const,
+                      title: 'अवैध / ₹0 रकमेच्या नोंदी',
+                      desc: 'फक्त ₹0/नकारात्मक रक्कम किंवा दिनांक/प्रकार नसलेले व्यवहार (खर्च सुरक्षित!)',
+                    },
+                    {
+                      id: 'old' as const,
+                      title: 'ठराविक तारखेपूर्वीचे जुने व्यवहार',
+                      desc: 'Cut-off दिनांकापूर्वीचे सक्रिय व्यवहार (आर्काइव्ह वापरणे अधिक चांगले)',
+                    },
+                    {
+                      id: 'suspicious' as const,
+                      title: 'संशयित मोठ्या नोंदी (> ₹50 लाख)',
+                      desc: 'चुकून जास्त शून्य टाइप झाल्यामुळे तयार झालेल्या मोठ्या नोंदी तपासण्यासाठी',
+                    },
+                  ].map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => {
+                        setCleanupAction(opt.id);
+                        setActiveCleanupPreview(null);
+                      }}
+                      className={`p-3 rounded-xl border text-left transition ${
+                        cleanupAction === opt.id
+                          ? 'bg-rose-50 dark:bg-rose-900/20 border-rose-500 shadow-sm'
+                          : 'bg-slate-50/70 dark:bg-slate-900/40 border-slate-200 dark:border-slate-700'
+                      }`}
+                    >
+                      <div className="font-bold text-xs text-slate-800 dark:text-white">{opt.title}</div>
+                      <div className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5">{opt.desc}</div>
+                    </button>
+                  ))}
+                </div>
+
+                {cleanupAction === 'old' && (
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">
+                      Cut-off दिनांक (या पूर्वीचे सक्रिय व्यवहार तपासण्यासाठी)
+                    </label>
+                    <input
+                      type="date"
+                      value={cutoffDate}
+                      onChange={(e) => {
+                        setCutoffDate(e.target.value);
+                        setActiveCleanupPreview(null);
+                      }}
+                      className="px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-xs font-bold"
+                    />
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <button
+                    type="button"
+                    onClick={handleRunCleanupPreview}
+                    className="px-4 py-2 rounded-xl bg-slate-900 dark:bg-blue-600 hover:opacity-90 text-white text-xs font-bold flex items-center gap-1.5"
+                  >
+                    <Search size={14} /> १. प्रिव्ह्यू तपासा (Dry-Run Preview)
+                  </button>
+                  {activeCleanupPreview && activeCleanupPreview.removedCount > 0 && (
+                    <button
+                      type="button"
+                      disabled={isCleaning}
+                      onClick={handleExecuteCleanup}
+                      className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-md"
+                    >
+                      <Trash2 size={14} /> २. {activeCleanupPreview.removedCount} नोंदी खात्रीपूर्वक हटवा
+                    </button>
+                  )}
+                </div>
+
+                {activeCleanupPreview && (
+                  <div className="p-3.5 rounded-xl bg-amber-50/70 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 space-y-2.5 text-xs">
+                    <div className="font-extrabold text-amber-900 dark:text-amber-200">
+                      Dry-Run प्रिव्ह्यू: {activeCleanupPreview.removedCount} सक्रिय व्यवहार हटवले जातील
+                    </div>
+                    {activeCleanupPreview.warnings.map((w, i) => (
+                      <div key={i} className="text-amber-800 dark:text-amber-300 font-semibold">
+                        ⚠️ {w}
+                      </div>
+                    ))}
+                    {activeCleanupPreview.bankDeltas.length > 0 && (
+                      <div className="space-y-1 bg-white/80 dark:bg-slate-900/60 p-2.5 rounded-lg border border-amber-200 dark:border-slate-700">
+                        <div className="font-bold text-slate-700 dark:text-slate-200">संबंधित बँक शिल्लक बदल (फक्त जोडलेल्या बँका):</div>
+                        {activeCleanupPreview.bankDeltas.map((bd) => (
+                          <div key={bd.bankId} className="text-[11px] flex justify-between gap-2">
+                            <span>
+                              {bd.bankName} (A/c {bd.accountNo})
+                            </span>
+                            <span className="font-bold">
+                              {bd.delta >= 0 ? '+' : ''}₹{bd.delta.toLocaleString('en-IN')} → ₹
+                              {bd.newBalance.toLocaleString('en-IN')}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                    {activeCleanupPreview.matchedTransactions.length > 0 && (
+                      <div className="w-full max-w-full overflow-x-auto rounded-lg border border-amber-200 dark:border-slate-700 bg-white dark:bg-slate-900">
+                        <table className="w-full text-[11px]">
+                          <thead className="bg-slate-100 dark:bg-slate-800">
+                            <tr>
+                              <th className="px-2.5 py-1.5 text-left">दिनांक</th>
+                              <th className="px-2.5 py-1.5 text-left">सभासद</th>
+                              <th className="px-2.5 py-1.5 text-left">प्रकार</th>
+                              <th className="px-2.5 py-1.5 text-right">रक्कम</th>
+                              <th className="px-2.5 py-1.5 text-left">तपशील</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                            {activeCleanupPreview.matchedTransactions.slice(0, 20).map((t) => (
+                              <tr key={t.id}>
+                                <td className="px-2.5 py-1.5">{t.date || '-'}</td>
+                                <td className="px-2.5 py-1.5">{t.memberName || 'संस्था'}</td>
+                                <td className="px-2.5 py-1.5">
+                                  {t.accountType} ({t.type})
+                                </td>
+                                <td className="px-2.5 py-1.5 text-right font-bold">
+                                  ₹{(Number(t.amount) || 0).toLocaleString('en-IN')}
+                                </td>
+                                <td className="px-2.5 py-1.5 truncate max-w-[180px]">{t.details || '-'}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {cleanupResultMsg.length > 0 && (
+                  <div className="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-900/20 border border-emerald-200 text-xs text-emerald-800 dark:text-emerald-200 space-y-1">
+                    {cleanupResultMsg.map((line, idx) => (
+                      <div key={idx}>✓ {line}</div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* ═══════════════════════════════════════════════════════════════ */}
+          {/* TAB 5: MEMBER NOTICE & WHATSAPP REMINDER GENERATOR             */}
+          {/* ═══════════════════════════════════════════════════════════════ */}
+          {activeTab === 'notices' && (
+            <div className="space-y-4">
+              <div className="bg-white dark:bg-slate-800 p-4 sm:p-5 rounded-2xl shadow-sm border border-slate-200/80 dark:border-slate-700 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h3 className="font-extrabold text-base text-slate-800 dark:text-white flex items-center gap-2">
+                      <MessageSquare size={18} className="text-green-600" />
+                      सूचना व WhatsApp संदेश जनरेटर
+                    </h3>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                      थकबाकीदार कर्जदार, धान टोकन शेतकरी किंवा सर्व सभासदांसाठी वैयक्तिक मराठी संदेश व थेट WhatsApp लिंक तयार करा.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleExportNoticesExcel}
+                    className="px-3.5 py-2 rounded-xl bg-green-600 hover:bg-green-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-sm"
+                  >
+                    <FileSpreadsheet size={15} /> संदेश यादी Excel
+                  </button>
+                </div>
+
+                {/* Audience Picker */}
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  {[
+                    { id: 'loan_defaulters' as const, label: 'थकबाकीदार कर्जदार' },
+                    {
+                      id: 'paddy_farmers' as const,
+                      label: `धान टोकन शेतकरी (${activeSeason?.code || 'सर्व'})`,
+                    },
+                    { id: 'all_active_members' as const, label: 'सर्व सक्रिय सभासद' },
+                  ].map((aud) => (
+                    <button
+                      key={aud.id}
+                      type="button"
+                      onClick={() => handleAudienceChange(aud.id)}
+                      className={`p-2.5 rounded-xl border text-xs font-bold transition ${
+                        noticeAudience === aud.id
+                          ? 'bg-green-600 text-white border-green-600 shadow'
+                          : 'bg-slate-50 dark:bg-slate-900/40 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                      }`}
+                    >
+                      {aud.label}
+                    </button>
+                  ))}
+                </div>
+
+                {/* Filters */}
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">
+                      गाव निवडा
+                    </label>
+                    <select
+                      value={noticeVillage}
+                      onChange={(e) => setNoticeVillage(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-xs font-bold"
+                    >
+                      <option value="ALL">सर्व गावे</option>
+                      {availableNoticeVillages.map((v) => (
+                        <option key={v} value={v}>
+                          {v}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  {noticeAudience === 'loan_defaulters' && (
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">
+                        किमान थकीत रक्कम (₹)
+                      </label>
+                      <input
+                        type="number"
+                        min="0"
+                        value={noticeMinAmount}
+                        onChange={(e) => setNoticeMinAmount(Number(e.target.value) || 0)}
+                        className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-xs font-bold"
+                      />
+                    </div>
+                  )}
+                  <div className={noticeAudience === 'loan_defaulters' ? '' : 'sm:col-span-2'}>
+                    <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">
+                      सभासद शोधा
+                    </label>
+                    <input
+                      type="text"
+                      value={noticeSearch}
+                      onChange={(e) => setNoticeSearch(e.target.value)}
+                      placeholder="नाव, क्रमांक किंवा मोबाईल..."
+                      className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-xs"
+                    />
+                  </div>
+                </div>
+
+                {/* Editable Template + Placeholders */}
+                <div className="space-y-2 bg-slate-50 dark:bg-slate-900/40 p-3.5 rounded-xl border border-slate-200 dark:border-slate-700">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-slate-700 dark:text-slate-200">
+                      मराठी संदेश नमुना (Template):
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setNoticeTemplate(DEFAULT_TEMPLATES[noticeAudience])}
+                      className="text-[11px] font-bold text-blue-600 dark:text-blue-400 underline"
+                    >
+                      मूळ नमुना आणा
+                    </button>
+                  </div>
+                  <textarea
+                    rows={3}
+                    value={noticeTemplate}
+                    onChange={(e) => setNoticeTemplate(e.target.value)}
+                    className="w-full p-2.5 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-xs text-slate-800 dark:text-white"
+                  />
+                  <div className="flex flex-wrap gap-1">
+                    {PLACEHOLDER_CHIPS.map((chip) => (
+                      <button
+                        key={chip}
+                        type="button"
+                        onClick={() => setNoticeTemplate((prev) => `${prev} ${chip}`)}
+                        className="px-2 py-0.5 rounded-md bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-600 text-[10px] font-mono text-slate-600 dark:text-slate-300 hover:bg-green-50"
+                      >
+                        +{chip}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Recipients Preview Cards */}
+                <div className="text-xs font-bold text-slate-600 dark:text-slate-300">
+                  एकूण जुळलेले प्राप्तकर्ते: {filteredRecipients.length}
+                </div>
+
+                <div className="space-y-2 max-h-[460px] overflow-y-auto pr-1">
+                  {visibleRecipients.map((r) => (
+                    <div
+                      key={r.id}
+                      className="p-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/60 dark:bg-slate-900/40 space-y-2"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <span className="font-bold text-xs text-slate-800 dark:text-white">
+                            {r.name} (#{r.memberNo})
+                          </span>
+                          <span className="ml-2 text-[11px] text-slate-500">
+                            {r.village} • {r.mobile || 'मोबाईल नाही'}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => handleCopyNotice(r.message, r.name)}
+                            className="px-2.5 py-1 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-600 text-[11px] font-bold text-slate-700 dark:text-slate-200 flex items-center gap-1"
+                          >
+                            <Copy size={12} /> कॉपी
+                          </button>
+                          {r.whatsappUrl ? (
+                            <a
+                              href={r.whatsappUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="px-2.5 py-1 rounded-lg bg-green-600 hover:bg-green-700 text-white text-[11px] font-bold flex items-center gap-1"
+                            >
+                              <ExternalLink size={12} /> WhatsApp
+                            </a>
+                          ) : (
+                            <span className="px-2 py-1 rounded-lg bg-slate-200 dark:bg-slate-700 text-[10px] text-slate-500">
+                              मोबाईल अपूर्ण
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                      <p className="text-[11px] text-slate-600 dark:text-slate-300 bg-white dark:bg-slate-800 p-2 rounded-lg border border-slate-200/60 dark:border-slate-700 break-words">
+                        {r.message}
+                      </p>
+                    </div>
+                  ))}
+                  {filteredRecipients.length > 40 && !noticeShowAll && (
+                    <button
+                      type="button"
+                      onClick={() => setNoticeShowAll(true)}
+                      className="w-full py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-bold text-green-600 dark:text-green-400"
+                    >
+                      उर्वरित {filteredRecipients.length - 40} नावे पहा
+                    </button>
+                  )}
+                </div>
+              </div>
             </div>
           )}
         </div>
@@ -1426,27 +2332,5 @@ const Tools: React.FC = () => {
     </div>
   );
 };
-
-// ── Stat Card Sub-Component ────────────────────────────────────────────────────
-
-interface StatCardProps {
-  icon: React.ReactNode;
-  label: string;
-  value: number | string;
-  bg: string;
-  isText?: boolean;
-}
-
-const StatCard: React.FC<StatCardProps> = ({ icon, label, value, bg, isText }) => (
-  <div className={`${bg} rounded-xl p-4 flex flex-col gap-2`}>
-    <div className="flex items-center gap-2">
-      {icon}
-      <span className="text-xs text-slate-500 dark:text-slate-400 font-medium leading-tight">{label}</span>
-    </div>
-    <p className={`font-bold text-slate-800 dark:text-white ${isText ? 'text-base' : 'text-2xl'}`}>
-      {isText ? value : value.toLocaleString('en-IN')}
-    </p>
-  </div>
-);
 
 export default Tools;
