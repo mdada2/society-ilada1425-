@@ -3,7 +3,8 @@ import React, { useState, useMemo, useEffect } from 'react';
 import { useApp } from '../context/AppContext';
 import { useDialog } from '../context/DialogContext';
 import { format } from 'date-fns';
-import { Receipt, Plus, PieChart as PieIcon, Trash2, X, TrendingDown, Eye, AlertCircle, Sparkles, CheckCircle, Users, Calendar, CreditCard, FileText, Download, Share2, Printer, Settings2, FileSpreadsheet, Edit, CheckSquare, Square, Save, Search, Upload } from 'lucide-react';
+import { Receipt, Plus, PieChart as PieIcon, Trash2, X, TrendingDown, Eye, AlertCircle, Sparkles, CheckCircle, Users, Calendar, CreditCard, FileText, Download, Share2, Printer, Settings2, FileSpreadsheet, Edit, CheckSquare, Square, Save, Upload } from 'lucide-react';
+import SearchInput from '../components/SearchInput';
 import { Transaction, TransactionType, StaffSalary, StaffMemberProfile, SalaryStatementSettings } from '../types';
 import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip, Legend } from 'recharts';
 import { Capacitor } from '@capacitor/core';
@@ -1193,16 +1194,13 @@ const Expenses = () => {
 
                         <div>
                             <label className="text-[10px] font-black text-slate-500 uppercase block mb-1">शोधा (व्हाउचर / नाव / तपशील)</label>
-                            <div className="relative">
-                                <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-                                <input
-                                    type="text"
-                                    value={expenseSearchQuery}
-                                    onChange={e => setExpenseSearchQuery(e.target.value)}
-                                    placeholder="व्हाउचर क्र., नाव किंवा तपशील..."
-                                    className="w-full pl-8 pr-3 py-2.5 border dark:border-slate-600 rounded-xl bg-slate-50 dark:bg-slate-900 text-xs font-bold outline-none"
-                                />
-                            </div>
+                            <SearchInput
+                                value={expenseSearchQuery}
+                                onChangeValue={setExpenseSearchQuery}
+                                placeholder="व्हाउचर क्र., नाव किंवा तपशील..."
+                                inputClassName="w-full pl-8 pr-8 py-2.5 border dark:border-slate-600 rounded-xl bg-slate-50 dark:bg-slate-900 text-xs font-bold outline-none dark:text-white"
+                                leftIconSize={14}
+                            />
                         </div>
                     </div>
 

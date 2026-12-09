@@ -7,7 +7,6 @@ import {
   Edit3,
   CheckCircle2,
   XCircle,
-  Search,
   Lock,
   UserCheck,
   PenLine,
@@ -15,6 +14,7 @@ import {
   ChevronDown,
   ChevronUp,
 } from 'lucide-react';
+import SearchInput from './SearchInput';
 import { useApp } from '../context/AppContext';
 import { useDialog } from '../context/DialogContext';
 import { AuthorizedUser, LimitedEntryModule, UserRole } from '../types';
@@ -340,16 +340,13 @@ service cloud.firestore {
             <label className="block text-xs font-bold text-blue-900 dark:text-blue-200">
               संबंधित सभासद निवडा (Member Link) *
             </label>
-            <div className="relative">
-              <Search size={14} className="absolute left-3 top-3 text-slate-400" />
-              <input
-                type="text"
-                value={memberSearch}
-                onChange={e => setMemberSearch(e.target.value)}
-                placeholder="सभासद नाव, क्रमांक किंवा गावाने शोधा..."
-                className="w-full pl-8 pr-3 py-2 text-xs border dark:border-slate-600 rounded-lg bg-white dark:bg-slate-800 text-slate-900 dark:text-white"
-              />
-            </div>
+            <SearchInput
+              value={memberSearch}
+              onChangeValue={setMemberSearch}
+              placeholder="सभासद नाव, क्रमांक किंवा गावाने शोधा..."
+              inputClassName="w-full pl-8 pr-8 py-2 text-xs border dark:border-slate-600 rounded-lg bg-white dark:bg-slate-800 text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-blue-500"
+              leftIconSize={14}
+            />
             <select
               value={linkedMemberId}
               onChange={e => setLinkedMemberId(e.target.value)}

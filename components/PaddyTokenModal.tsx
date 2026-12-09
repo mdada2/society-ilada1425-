@@ -20,6 +20,7 @@ import {
   PaddyTokenRecord
 } from '../types';
 import { useDialog } from '../context/DialogContext';
+import SearchInput from './SearchInput';
 import { collectUniqueVillages, formatHaRDisplay, isAsciiEnglishText, parseNumericInput } from '../utils/paddySatbara';
 import VillagePickerInput from './VillagePickerInput';
 
@@ -879,12 +880,12 @@ const PaddyTokenModal: React.FC<PaddyTokenModalProps> = ({
                 <label className="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1">
                   आधी जतन शेतकरी शोधा — संस्थेचा सभासद किंवा बिगर-सभासद (ऐच्छिक):
                 </label>
-                <input
-                  type="text"
+                <SearchInput
                   value={memberLookupSearch}
-                  onChange={e => setMemberLookupSearch(e.target.value)}
+                  onChangeValue={setMemberLookupSearch}
                   placeholder="नाव, सभासद क्र., महामंडळ Farmer ID, ७/१२ ID किंवा मोबाईलने शोधा..."
-                  className="w-full p-2 text-xs border dark:border-slate-600 rounded-lg bg-white dark:bg-slate-800 dark:text-white"
+                  inputClassName="w-full pl-8 pr-8 py-2 text-xs border dark:border-slate-600 rounded-lg bg-white dark:bg-slate-800 dark:text-white outline-none focus:ring-2 focus:ring-blue-500"
+                  leftIconSize={14}
                 />
                 {unifiedSearchResults.length > 0 && (
                   <div className="mt-1.5 border dark:border-slate-700 rounded-lg divide-y dark:divide-slate-700 max-h-44 overflow-y-auto bg-white dark:bg-slate-800 shadow-lg">

@@ -10,6 +10,7 @@ import {
 import { collectUniqueVillages, isAsciiEnglishText } from '../utils/paddySatbara';
 import { PaddyTokenMemberPatch } from './PaddyTokenModal';
 import VillagePickerInput from './VillagePickerInput';
+import SearchInput from './SearchInput';
 
 export interface PaddyFarmerEditTarget {
   profileId?: string;
@@ -365,12 +366,12 @@ const PaddyFarmerProfileModal: React.FC<PaddyFarmerProfileModalProps> = ({
                   <label className="text-xs font-bold text-indigo-700 dark:text-indigo-300 flex items-center gap-1.5">
                     <Link2 size={14} /> सध्या बिगर-सभासद — संस्थेचा सभासद असल्यास येथे शोधून लिंक करा (ऐच्छिक):
                   </label>
-                  <input
-                    type="text"
+                  <SearchInput
                     value={memberSearch}
-                    onChange={e => setMemberSearch(e.target.value)}
+                    onChangeValue={setMemberSearch}
                     placeholder="नाव, सभासद क्र., महामंडळ Farmer ID, ७/१२ ID किंवा मोबाईलने शोधा..."
-                    className="w-full p-2 text-xs border dark:border-slate-600 rounded-lg bg-white dark:bg-slate-800 dark:text-white"
+                    inputClassName="w-full pl-8 pr-8 py-2 text-xs border dark:border-slate-600 rounded-lg bg-white dark:bg-slate-800 dark:text-white outline-none focus:ring-2 focus:ring-indigo-500"
+                    leftIconSize={14}
                   />
                   {memberDropdownResults.length > 0 && (
                     <div className="border dark:border-slate-700 rounded-lg divide-y dark:divide-slate-700 max-h-36 overflow-y-auto bg-white dark:bg-slate-800">

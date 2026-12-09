@@ -15,7 +15,6 @@ import {
   Printer,
   Save,
   Scale,
-  Search,
   ShieldCheck,
   Trash2,
   TrendingDown,
@@ -23,6 +22,7 @@ import {
   Wallet,
   X,
 } from 'lucide-react';
+import SearchInput from '../components/SearchInput';
 import { useApp } from '../context/AppContext';
 import { useDialog } from '../context/DialogContext';
 import { AuditNote, SocietyBank, Transaction, TransactionType } from '../types';
@@ -523,16 +523,14 @@ const BankAudit: React.FC = () => {
           <div className="animate-fade-in space-y-4">
             <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 bg-white dark:bg-slate-800 p-3.5 rounded-2xl border border-slate-200 dark:border-slate-700">
               <div className="flex flex-wrap items-center gap-2 flex-1">
-                <div className="relative flex-1 min-w-[180px] max-w-xs">
-                  <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-                  <input
-                    type="text"
-                    value={bankSearch}
-                    onChange={(e) => setBankSearch(e.target.value)}
-                    placeholder="बँक नाव किंवा खाते क्र. शोधा..."
-                    className="w-full pl-8 pr-3 py-1.5 text-xs border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-900 dark:text-white outline-none"
-                  />
-                </div>
+                <SearchInput
+                  value={bankSearch}
+                  onChangeValue={setBankSearch}
+                  placeholder="बँक नाव किंवा खाते क्र. शोधा..."
+                  containerClassName="flex-1 min-w-[180px] max-w-xs"
+                  inputClassName="w-full pl-8 pr-8 py-1.5 text-xs border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-900 dark:text-white outline-none"
+                  leftIconSize={14}
+                />
                 <div className="flex gap-1 bg-slate-100 dark:bg-slate-900 p-1 rounded-lg text-xs">
                   {(['All', 'Savings', 'Current', 'KCC'] as const).map((tp) => (
                     <button
@@ -1425,12 +1423,14 @@ const BankAudit: React.FC = () => {
                   className="px-2 py-1.5 border dark:border-slate-600 rounded-lg bg-white dark:bg-slate-800 numerals-en"
                   title="या तारखेपर्यंत"
                 />
-                <input
-                  type="text"
+                <SearchInput
                   value={stmtSearch}
-                  onChange={(e) => setStmtSearch(e.target.value)}
+                  onChangeValue={setStmtSearch}
                   placeholder="तपशील शोधा..."
-                  className="flex-1 min-w-[140px] px-2.5 py-1.5 border dark:border-slate-600 rounded-lg bg-white dark:bg-slate-800"
+                  containerClassName="flex-1 min-w-[140px]"
+                  inputClassName="w-full pl-8 pr-8 py-1.5 border dark:border-slate-600 rounded-lg bg-white dark:bg-slate-800 dark:text-white outline-none"
+                  leftIconSize={13}
+                  leftIconClassName="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none"
                 />
                 <button
                   type="button"

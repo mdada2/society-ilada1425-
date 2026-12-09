@@ -1,5 +1,6 @@
 import React, { useState, useRef } from 'react';
-import { Download, Share2, Search, Calendar, ChevronDown, ChevronUp, Trash2, ArrowUp } from 'lucide-react';
+import { Download, Share2, Calendar, ChevronDown, ChevronUp, Trash2, ArrowUp } from 'lucide-react';
+import SearchInput from './SearchInput';
 import { format } from 'date-fns';
 import { downloadBlob } from '../utils/downloadUtils';
 import { resolveColumnLabel } from '../utils/columnLabels';
@@ -315,16 +316,15 @@ function ReportTable<T extends { id?: string | number }>({
                 {/* Search Bar & Buttons Row - Unified single row on mobile! */}
                 <div className="flex items-center gap-2 w-full">
                     {enableSearch && (
-                        <div className="relative flex-1">
-                            <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" size={14} />
-                            <input
-                                type="text"
-                                placeholder="Search records..."
-                                value={searchTerm}
-                                onChange={(e) => setSearchTerm(e.target.value)}
-                                className="w-full pl-8 pr-3 py-1.5 bg-slate-50 dark:bg-slate-900 border dark:border-slate-700 rounded-lg text-xs focus:ring-2 focus:ring-blue-500 outline-none dark:text-white"
-                            />
-                        </div>
+                        <SearchInput
+                            placeholder="Search records..."
+                            value={searchTerm}
+                            onChangeValue={setSearchTerm}
+                            containerClassName="flex-1"
+                            inputClassName="w-full pl-8 pr-8 py-1.5 bg-slate-50 dark:bg-slate-900 border dark:border-slate-700 rounded-lg text-xs focus:ring-2 focus:ring-blue-500 outline-none dark:text-white"
+                            leftIconSize={14}
+                            leftIconClassName="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none"
+                        />
                     )}
 
                     <div className="flex md:hidden gap-1.5 shrink-0">

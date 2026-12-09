@@ -8,13 +8,13 @@ import {
   Plus,
   Edit,
   Trash2,
-  Search,
   Save,
   X,
   FileSpreadsheet,
   ArrowLeft,
   Settings2
 } from 'lucide-react';
+import SearchInput from '../components/SearchInput';
 import { useApp } from '../context/AppContext';
 import { useDialog } from '../context/DialogContext';
 import { PaddyCommissionConfig, PaddySocietyBill } from '../types';
@@ -670,16 +670,14 @@ const PaddyBilling: React.FC = () => {
         <div className="bg-white dark:bg-slate-800 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm overflow-hidden">
           <div className="p-4 border-b dark:border-slate-700 flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-2 flex-1 min-w-[240px]">
-              <div className="relative flex-1 max-w-xs">
-                <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-                <input
-                  type="text"
-                  placeholder="बिल क्र., पार्टी किंवा तपशील शोधा..."
-                  value={billSearch}
-                  onChange={e => setBillSearch(e.target.value)}
-                  className="w-full pl-8 pr-3 py-1.5 text-xs border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-900 dark:text-white outline-none"
-                />
-              </div>
+              <SearchInput
+                placeholder="बिल क्र., पार्टी किंवा तपशील शोधा..."
+                value={billSearch}
+                onChangeValue={setBillSearch}
+                containerClassName="flex-1 max-w-xs"
+                inputClassName="w-full pl-8 pr-8 py-1.5 text-xs border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-900 dark:text-white outline-none"
+                leftIconSize={14}
+              />
               <select
                 value={billStatusFilter}
                 onChange={e => setBillStatusFilter(e.target.value as any)}

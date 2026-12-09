@@ -10,7 +10,6 @@ import {
   Trash2,
   Download,
   Upload,
-  Search,
   CheckCircle2,
   Clock,
   AlertCircle,
@@ -26,6 +25,7 @@ import {
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { useDialog } from '../context/DialogContext';
+import SearchInput from '../components/SearchInput';
 import {
   Member,
   PaddyFarmerProfile,
@@ -1054,16 +1054,15 @@ const PaddyFarmers: React.FC = () => {
         <div className="bg-white dark:bg-slate-800 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm overflow-hidden">
           <div className="p-4 border-b dark:border-slate-700 flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-2 flex-1">
-              <div className="relative flex-1 min-w-[200px] max-w-xs">
-                <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-                <input
-                  type="text"
-                  placeholder="Farmer ID, नाव, टोकन क्र., सभासद क्र. शोधा..."
-                  value={searchInput}
-                  onChange={e => setSearchInput(e.target.value)}
-                  className="w-full pl-8 pr-3 py-1.5 text-xs border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-900 dark:text-white outline-none"
-                />
-              </div>
+              <SearchInput
+                placeholder="Farmer ID, नाव, टोकन क्र., सभासद क्र. शोधा..."
+                value={searchInput}
+                onChangeValue={setSearchInput}
+                onClear={() => { setSearchInput(''); setTokenSearch(''); setCurrentPage(1); }}
+                containerClassName="flex-1 min-w-[200px] max-w-xs"
+                inputClassName="w-full pl-8 pr-8 py-1.5 text-xs border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-900 dark:text-white outline-none"
+                leftIconSize={14}
+              />
               <select
                 value={tokenStatusFilter}
                 onChange={e => {

@@ -8,7 +8,6 @@ import {
   Edit,
   Trash2,
   Download,
-  Search,
   Columns,
   ArrowLeft,
   Save,
@@ -17,6 +16,7 @@ import {
   Sparkles,
   Calculator
 } from 'lucide-react';
+import SearchInput from '../components/SearchInput';
 import { useApp } from '../context/AppContext';
 import { useDialog } from '../context/DialogContext';
 import {
@@ -554,16 +554,14 @@ const CustomRegisters: React.FC = () => {
                 </div>
 
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="relative max-w-xs flex-1 min-w-[180px]">
-                    <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-                    <input
-                      type="text"
-                      placeholder="टेबलमध्ये शोधा..."
-                      value={rowSearch}
-                      onChange={e => setRowSearch(e.target.value)}
-                      className="w-full pl-8 pr-3 py-1.5 text-xs border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-900 dark:text-white outline-none"
-                    />
-                  </div>
+                  <SearchInput
+                    placeholder="टेबलमध्ये शोधा..."
+                    value={rowSearch}
+                    onChangeValue={setRowSearch}
+                    containerClassName="max-w-xs flex-1 min-w-[180px]"
+                    inputClassName="w-full pl-8 pr-8 py-1.5 text-xs border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-900 dark:text-white outline-none"
+                    leftIconSize={14}
+                  />
                   <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
                     {activeRegister.columns
                       .filter(c => c.type === 'formula' && c.formula)

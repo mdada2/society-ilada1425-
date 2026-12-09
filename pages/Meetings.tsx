@@ -3,7 +3,8 @@ import React, { useState, useMemo, useRef, useEffect } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useApp } from '../context/AppContext';
 import { format, getDay } from 'date-fns';
-import { Handshake, Calendar, Users, FileText, Plus, Trash2, Save, X, Briefcase, UserPlus, UserMinus, Search, CheckSquare, Square, Edit, AlertTriangle, ShieldCheck, Printer, Download, Banknote, MapPin, Crown, Award, Share2, FileSpreadsheet, Settings2, Check, BellRing, ClipboardList, Mail, Eye, Loader2, Clock, Copy, Sparkles } from 'lucide-react';
+import { Handshake, Calendar, Users, FileText, Plus, Trash2, Save, X, Briefcase, UserPlus, UserMinus, CheckSquare, Square, Edit, AlertTriangle, ShieldCheck, Printer, Download, Banknote, MapPin, Crown, Award, Share2, FileSpreadsheet, Settings2, Check, BellRing, ClipboardList, Mail, Eye, Loader2, Clock, Copy, Sparkles } from 'lucide-react';
+import SearchInput from '../components/SearchInput';
 import { Meeting, Member, OfficialLetterRecord, OfficialLetterTable } from '../types';
 import {
   computeOfficialLetterTableTotals,
@@ -3029,16 +3030,14 @@ const Meetings = () => {
                 <ClipboardList className="text-indigo-600" size={18} />
                 जतन केलेली अधिकृत पत्रे व कस्टम नोट्स ({officialLetters.length})
               </h3>
-              <div className="relative w-full sm:w-64">
-                <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-                <input
-                  type="text"
-                  value={letterSearch}
-                  onChange={e => setLetterSearch(e.target.value)}
-                  placeholder="जा.क्र., विषय किंवा नावाने शोधा..."
-                  className="w-full pl-8 pr-3 py-1.5 text-xs border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-900 dark:text-white outline-none"
-                />
-              </div>
+              <SearchInput
+                value={letterSearch}
+                onChangeValue={setLetterSearch}
+                placeholder="जा.क्र., विषय किंवा नावाने शोधा..."
+                containerClassName="w-full sm:w-64"
+                inputClassName="w-full pl-8 pr-8 py-1.5 text-xs border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-900 dark:text-white outline-none"
+                leftIconSize={14}
+              />
             </div>
 
             {filteredOfficialLetters.length === 0 ? (
@@ -3152,10 +3151,13 @@ const Meetings = () => {
             <div className="bg-white dark:bg-slate-800 rounded-xl shadow-sm border dark:border-slate-700 flex flex-col overflow-hidden max-h-[340px] md:max-h-none">
               <div className="p-3.5 sm:p-4 border-b dark:border-slate-700 bg-slate-50 dark:bg-slate-700/50">
                 <h4 className="font-bold text-slate-700 dark:text-slate-300 mb-2 text-sm sm:text-base">Select From Members</h4>
-                <div className="relative">
-                  <Search size={16} className="absolute left-3 top-2.5 text-slate-400" />
-                  <input type="text" placeholder="Search by name..." value={boardSearch} onChange={e => setBoardSearch(e.target.value)} className="w-full pl-9 p-2 rounded border dark:border-slate-600 bg-white dark:bg-slate-800 text-sm text-slate-900 dark:text-white" />
-                </div>
+                <SearchInput
+                  placeholder="Search by name..."
+                  value={boardSearch}
+                  onChangeValue={setBoardSearch}
+                  inputClassName="w-full pl-9 pr-8 p-2 rounded border dark:border-slate-600 bg-white dark:bg-slate-800 text-sm text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-blue-500"
+                  leftIconSize={16}
+                />
               </div>
               <div className="overflow-y-auto flex-1 p-2 space-y-1">
                 {members.filter(m => !boardMemberIds.has(m.id) && (m.name.toLowerCase().includes(boardSearch.toLowerCase()) || (m.nameEn && m.nameEn.toLowerCase().includes(boardSearch.toLowerCase())) || m.memberNo.includes(boardSearch))).slice(0, 50).map(m => (

@@ -8,8 +8,9 @@ import {
     ShoppingBag, Save, Copy, Share2, Trash2, Edit, Plus, Settings, X,
     Archive, Check, Calculator, ShieldCheck, Warehouse, Lock, Unlock,
     ChevronUp, ChevronDown, Calendar, Filter, Download, FileSpreadsheet,
-    RotateCcw, Search, Image as ImageIcon, MessageSquare, Users, Package, Receipt
+    RotateCcw, Image as ImageIcon, MessageSquare, Users, Package, Receipt
 } from 'lucide-react';
+import SearchInput from '../components/SearchInput';
 import { PaddyPurchaseRecord, PaddySeason } from '../types';
 import { computePaddyStockSummary } from '../utils/paddyStockUtils';
 import { Share } from '@capacitor/share';
@@ -1920,16 +1921,14 @@ const PaddyPurchase = () => {
                 <div className="space-y-2.5 bg-white dark:bg-slate-800 p-3 rounded-xl border dark:border-slate-700 shadow-sm">
                     {!isRecordsExpanded ? (
                         <div className="flex items-center gap-2">
-                            <div className="relative flex-1 min-w-0">
-                                <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-                                <input
-                                    type="text"
-                                    value={searchQuery}
-                                    onChange={e => setSearchQuery(e.target.value)}
-                                    placeholder="केंद्राचे नाव, तारीख किंवा टीप शोधा..."
-                                    className="w-full pl-9 pr-3 py-2 text-xs sm:text-sm border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-900 text-slate-800 dark:text-white outline-none focus:ring-2 focus:ring-blue-500"
-                                />
-                            </div>
+                            <SearchInput
+                                value={searchQuery}
+                                onChangeValue={setSearchQuery}
+                                placeholder="केंद्राचे नाव, तारीख किंवा टीप शोधा..."
+                                containerClassName="flex-1 min-w-0"
+                                inputClassName="w-full pl-9 pr-8 py-2 text-xs sm:text-sm border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-900 text-slate-800 dark:text-white outline-none focus:ring-2 focus:ring-blue-500"
+                                leftIconSize={16}
+                            />
                             <div
                                 className={`relative shrink-0 flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg border text-xs sm:text-sm font-bold transition cursor-pointer ${
                                     filterStartDate || filterEndDate
@@ -1981,16 +1980,13 @@ const PaddyPurchase = () => {
                         <div className="grid grid-cols-1 sm:grid-cols-4 gap-2 items-end">
                             <div className="sm:col-span-2 relative">
                                 <label className="block text-[10px] font-bold text-slate-500 mb-1">नोंद शोधा</label>
-                                <div className="relative">
-                                    <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-                                    <input
-                                        type="text"
-                                        value={searchQuery}
-                                        onChange={e => setSearchQuery(e.target.value)}
-                                        placeholder="केंद्राचे नाव, तारीख किंवा टीप शोधा..."
-                                        className="w-full pl-9 pr-3 py-2 text-xs sm:text-sm border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-900 text-slate-800 dark:text-white outline-none focus:ring-2 focus:ring-blue-500"
-                                    />
-                                </div>
+                                <SearchInput
+                                    value={searchQuery}
+                                    onChangeValue={setSearchQuery}
+                                    placeholder="केंद्राचे नाव, तारीख किंवा टीप शोधा..."
+                                    inputClassName="w-full pl-9 pr-8 py-2 text-xs sm:text-sm border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-900 text-slate-800 dark:text-white outline-none focus:ring-2 focus:ring-blue-500"
+                                    leftIconSize={16}
+                                />
                             </div>
                             <div>
                                 <label className="block text-[10px] font-bold text-slate-500 mb-1">सुरुवात दिनांक (किंवा विशिष्ट तारीख)</label>

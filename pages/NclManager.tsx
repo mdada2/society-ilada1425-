@@ -1,5 +1,6 @@
 import React, { useState, useMemo, useRef } from 'react';
-import { FileText, Search, Plus, Trash2, Edit2, Download, Printer, Settings, Check, X, Calculator, Upload, RotateCcw } from 'lucide-react';
+import { FileText, Plus, Trash2, Edit2, Download, Printer, Settings, Check, X, Calculator, Upload, RotateCcw } from 'lucide-react';
+import SearchInput from '../components/SearchInput';
 import { useApp } from '../context/AppContext';
 import { useDialog } from '../context/DialogContext';
 import { NclRecord } from '../types';
@@ -823,14 +824,13 @@ export default function NclManager() {
           <div className="bg-white dark:bg-slate-800 p-3.5 sm:p-5 rounded-2xl shadow-md border dark:border-slate-700 space-y-2.5 sm:space-y-3 min-w-0">
             <h3 className="text-xs sm:text-sm font-bold text-slate-800 dark:text-white">कर्ज मागणी नुसार सभासदाला NCL यादीत जोडा</h3>
             <div className="relative">
-              <input
-                type="text"
+              <SearchInput
                 placeholder="सभासदाचे नाव, खाते क्र. किंवा गाव शोधा..."
                 value={searchQuery}
-                onChange={e => setSearchQuery(e.target.value)}
-                className="w-full pl-9 pr-4 py-2 border dark:border-slate-700 rounded-lg bg-slate-50 dark:bg-slate-900 outline-none focus:ring-2 focus:ring-blue-500 transition text-xs sm:text-sm text-slate-800 dark:text-slate-100"
+                onChangeValue={setSearchQuery}
+                inputClassName="w-full pl-9 pr-8 py-2 border dark:border-slate-700 rounded-lg bg-slate-50 dark:bg-slate-900 outline-none focus:ring-2 focus:ring-blue-500 transition text-xs sm:text-sm text-slate-800 dark:text-slate-100"
+                leftIconSize={16}
               />
-              <Search className="absolute left-3 top-2.5 text-slate-400" size={16} />
 
               {searchQuery && (
                 <div className="absolute top-11 left-0 right-0 border dark:border-slate-700 rounded-xl max-h-64 overflow-y-auto bg-white dark:bg-slate-800 shadow-xl z-30">
@@ -868,16 +868,15 @@ export default function NclManager() {
                   {filteredNclRecords.length} नोंदी
                 </span>
               </div>
-              <div className="relative w-full sm:w-64">
-                <input
-                  type="text"
-                  placeholder="यादीतून नाव/क्रमांक/गाव शोधा..."
-                  value={nclSearchQuery}
-                  onChange={e => setNclSearchQuery(e.target.value)}
-                  className="w-full pl-8 pr-3 py-1.5 text-xs border dark:border-slate-700 rounded-lg bg-white dark:bg-slate-800 outline-none focus:ring-1 focus:ring-blue-500 text-slate-800 dark:text-white"
-                />
-                <Search className="absolute left-2.5 top-2 text-slate-400" size={12} />
-              </div>
+              <SearchInput
+                placeholder="यादीतून नाव/क्रमांक/गाव शोधा..."
+                value={nclSearchQuery}
+                onChangeValue={setNclSearchQuery}
+                containerClassName="w-full sm:w-64"
+                inputClassName="w-full pl-8 pr-8 py-1.5 text-xs border dark:border-slate-700 rounded-lg bg-white dark:bg-slate-800 outline-none focus:ring-1 focus:ring-blue-500 text-slate-800 dark:text-white"
+                leftIconSize={12}
+                leftIconClassName="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none"
+              />
             </div>
 
             {/* Mobile Card View (< md) */}

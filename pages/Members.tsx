@@ -4,7 +4,8 @@ import { useApp } from '../context/AppContext';
 import { useDialog } from '../context/DialogContext';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useScrollRestoration } from '../utils/useScrollRestoration';
-import { Plus, Search, User, UserCheck, Trash2, X, AlertTriangle, Download, Upload, Image as ImageIcon, FileSpreadsheet, Edit3, RotateCcw, ScanLine, Loader2, Camera, Share2, Filter, ChevronLeft, ChevronRight, ArrowLeft, FileText } from 'lucide-react';
+import { Plus, User, UserCheck, Trash2, X, AlertTriangle, Download, Upload, Image as ImageIcon, FileSpreadsheet, Edit3, RotateCcw, ScanLine, Loader2, Camera, Share2, Filter, ChevronLeft, ChevronRight, ArrowLeft, FileText } from 'lucide-react';
+import SearchInput from '../components/SearchInput';
 import { Member, AccountType, TransactionType } from '../types';
 import { calculateLoanInterest } from '../utils/loanCalculator';
 import { format } from 'date-fns';
@@ -1750,10 +1751,15 @@ const Members = () => {
 
       {/* Smart Search & Filters */}
       <div className="bg-white dark:bg-slate-800 p-2.5 sm:p-4 rounded-xl shadow-sm border dark:border-slate-700 mb-2 flex gap-2 sm:gap-3 items-center">
-        <div className="relative flex-1 min-w-0">
-          <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={18} />
-          <input type="text" placeholder="Search Name, No, Mobile..." value={searchInput} onChange={(e) => setSearchInput(e.target.value)} className="w-full pl-9 pr-3 py-2 sm:py-2.5 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-white focus:ring-2 focus:ring-blue-500 outline-none transition" />
-        </div>
+        <SearchInput
+          placeholder="Search Name, No, Mobile..."
+          value={searchInput}
+          onChangeValue={setSearchInput}
+          onClear={() => { setSearchInput(''); setSearch(''); }}
+          containerClassName="flex-1 min-w-0"
+          inputClassName="w-full pl-9 pr-8 py-2 sm:py-2.5 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-white focus:ring-2 focus:ring-blue-500 outline-none transition"
+          leftIconSize={18}
+        />
         <button onClick={() => setShowFilterModal(true)} className={`p-2 sm:p-2.5 rounded-lg border flex items-center gap-2 transition hover:bg-slate-200 dark:hover:bg-slate-600 shrink-0 ${activeFiltersCount > 0 ? 'bg-blue-50 dark:bg-blue-900/30 border-blue-200 dark:border-blue-800 text-blue-600 dark:text-blue-300' : 'bg-slate-100 dark:bg-slate-700 border-transparent text-slate-700 dark:text-slate-300'}`}>
           <Filter size={18} /> <span className="hidden md:inline font-medium">Filters</span>
           {activeFiltersCount > 0 && <span className="bg-blue-600 text-white text-[10px] font-bold px-1.5 py-0.5 rounded-full min-w-[1.25rem] text-center">{activeFiltersCount}</span>}
@@ -2300,16 +2306,14 @@ const Members = () => {
                   />
                 </div>
               )}
-              <div className="relative">
-                <Search className="absolute left-2.5 top-2.5 text-slate-400" size={16} />
-                <input 
-                  type="text" 
-                  placeholder="नाव, क्र., गाव शोधा..." 
-                  value={historySearch} 
-                  onChange={e => setHistorySearch(e.target.value)} 
-                  className="pl-8 pr-4 py-2 border rounded-lg bg-slate-50 dark:bg-slate-900 border-slate-300 dark:border-slate-700 text-xs text-slate-800 dark:text-white outline-none focus:ring-2 focus:ring-blue-500" 
-                />
-              </div>
+              <SearchInput
+                placeholder="नाव, क्र., गाव शोधा..."
+                value={historySearch}
+                onChangeValue={setHistorySearch}
+                inputClassName="pl-8 pr-8 py-2 border rounded-lg bg-slate-50 dark:bg-slate-900 border-slate-300 dark:border-slate-700 text-xs text-slate-800 dark:text-white outline-none focus:ring-2 focus:ring-blue-500"
+                leftIconSize={15}
+                leftIconClassName="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none"
+              />
             </div>
             <div className="flex gap-2">
               <button 

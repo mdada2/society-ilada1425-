@@ -29,6 +29,7 @@ import {
 import { useApp } from '../context/AppContext';
 import { useDialog } from '../context/DialogContext';
 import { downloadBlob } from '../utils/downloadUtils';
+import SearchInput from '../components/SearchInput';
 import {
   analyzeDataHealth,
   buildNoticeRecipients,
@@ -1358,16 +1359,14 @@ export const Tools: React.FC = () => {
                       शेअर लाभांश प्रिव्ह्यू ({simResult.shareHoldersCount})
                     </button>
                   </div>
-                  <div className="relative flex-1 min-w-[200px] max-w-xs">
-                    <Search size={14} className="absolute left-3 top-2.5 text-slate-400" />
-                    <input
-                      type="text"
-                      value={simSearch}
-                      onChange={(e) => setSimSearch(e.target.value)}
-                      placeholder="नाव, सभासद क्र. किंवा गाव शोधा..."
-                      className="w-full pl-8 pr-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-700 dark:text-slate-200"
-                    />
-                  </div>
+                  <SearchInput
+                    value={simSearch}
+                    onChangeValue={setSimSearch}
+                    placeholder="नाव, सभासद क्र. किंवा गाव शोधा..."
+                    containerClassName="flex-1 min-w-[200px] max-w-xs"
+                    inputClassName="w-full pl-8 pr-8 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-700 dark:text-slate-200 outline-none focus:ring-2 focus:ring-blue-500"
+                    leftIconSize={14}
+                  />
                 </div>
 
                 {/* Responsive Table */}
@@ -2221,12 +2220,12 @@ export const Tools: React.FC = () => {
                     <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">
                       सभासद शोधा
                     </label>
-                    <input
-                      type="text"
+                    <SearchInput
                       value={noticeSearch}
-                      onChange={(e) => setNoticeSearch(e.target.value)}
+                      onChangeValue={setNoticeSearch}
                       placeholder="नाव, क्रमांक किंवा मोबाईल..."
-                      className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-xs"
+                      inputClassName="w-full pl-8 pr-8 py-2 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-xs text-slate-800 dark:text-white outline-none focus:ring-2 focus:ring-green-500"
+                      leftIconSize={14}
                     />
                   </div>
                 </div>

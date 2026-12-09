@@ -7,7 +7,8 @@ import { Transaction, TransactionType, AccountType, Member } from '../types';
 import { SOCIETY_EXPENSE_CATEGORIES } from '../utils/expenseStatementUtils';
 import { calculateLoanInterest } from '../utils/loanCalculator';
 import { format } from 'date-fns';
-import { Search, Calculator, Save, Printer, MessageSquare, CheckCircle, FileDown, Users, X, Wand2, Loader2, Trash2, AlertCircle, Share2, ArrowRight, ShieldCheck as FundIcon, CheckSquare, Square, History, Mic } from 'lucide-react';
+import { Calculator, Save, Printer, MessageSquare, CheckCircle, FileDown, Users, X, Wand2, Loader2, Trash2, AlertCircle, Share2, ArrowRight, ShieldCheck as FundIcon, CheckSquare, Square, History, Mic } from 'lucide-react';
+import SearchInput from '../components/SearchInput';
 import { jsPDF } from 'jspdf';
 import html2canvas from 'html2canvas';
 import { generateNarration } from '../services/ai';
@@ -731,16 +732,25 @@ const Transactions = () => {
                                 <label className="block text-sm font-medium mb-1 text-slate-700 dark:text-slate-300">Member Search</label>
                                 <div className="flex gap-2">
                                     <div className="relative flex-1">
-                                        <input type="text" placeholder="Type Name or No..." value={search} onChange={e => setSearch(e.target.value)} className="w-full pl-8 pr-10 p-2 border dark:border-slate-600 rounded bg-white dark:bg-slate-700 text-slate-900 dark:text-white focus:ring-2 focus:ring-blue-500 outline-none" />
-                                        <Search className="absolute left-2 top-2.5 text-slate-400" size={18} />
-                                        <button
-                                            type="button"
-                                            onClick={() => startSpeechToText(setSearch, setIsListeningSearch)}
-                                            className={`absolute right-2 top-2 p-1 rounded-full transition ${isListeningSearch ? 'bg-red-500 text-white animate-pulse' : 'text-slate-400 hover:text-slate-600'}`}
-                                            title="Speak member name"
-                                        >
-                                            <Mic size={16} />
-                                        </button>
+                                        <SearchInput
+                                            placeholder="Type Name or No..."
+                                            value={search}
+                                            onChangeValue={setSearch}
+                                            inputClassName="w-full pl-8 pr-16 p-2 border dark:border-slate-600 rounded bg-white dark:bg-slate-700 text-slate-900 dark:text-white focus:ring-2 focus:ring-blue-500 outline-none"
+                                            leftIconSize={18}
+                                            leftIconClassName="absolute left-2 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none"
+                                            clearRightOffsetClass="right-8"
+                                            rightSlot={
+                                                <button
+                                                    type="button"
+                                                    onClick={() => startSpeechToText(setSearch, setIsListeningSearch)}
+                                                    className={`absolute right-2 top-1/2 -translate-y-1/2 p-1 rounded-full transition ${isListeningSearch ? 'bg-red-500 text-white animate-pulse' : 'text-slate-400 hover:text-slate-600'}`}
+                                                    title="Speak member name"
+                                                >
+                                                    <Mic size={16} />
+                                                </button>
+                                            }
+                                        />
                                         {search && (
                                             <div className="mt-1 border dark:border-slate-600 rounded max-h-48 overflow-y-auto bg-white dark:bg-slate-800 absolute z-20 w-full shadow-xl">
                                                 {filteredMembers.map(m => (<div key={m.id} className="p-3 hover:bg-blue-50 dark:hover:bg-slate-700 cursor-pointer text-sm text-slate-800 dark:text-slate-200 border-b dark:border-slate-700" onClick={() => handleSelectMember(m)}>#{m.memberNo} - {m.name} <span className="text-[10px] text-slate-500">({m.village})</span></div>))}
@@ -1362,10 +1372,14 @@ const Transactions = () => {
                             <button onClick={() => setShowMemberModal(false)} className="p-2 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-full text-slate-600 dark:text-slate-300"><X size={24} /></button>
                         </div>
                         <div className="p-4">
-                            <div className="relative">
-                                <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={18} />
-                                <input autoFocus type="text" placeholder="नाव किंवा नंबरने शोधा..." value={search} onChange={e => setSearch(e.target.value)} className="w-full pl-10 p-3 border dark:border-slate-600 rounded-xl bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-white focus:ring-2 focus:ring-blue-500 outline-none" />
-                            </div>
+                            <SearchInput
+                                autoFocus
+                                placeholder="नाव किंवा नंबरने शोधा..."
+                                value={search}
+                                onChangeValue={setSearch}
+                                inputClassName="w-full pl-10 pr-9 p-3 border dark:border-slate-600 rounded-xl bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-white focus:ring-2 focus:ring-blue-500 outline-none"
+                                leftIconSize={18}
+                            />
                         </div>
                         <div className="flex-1 overflow-y-auto p-2 space-y-1">
                             {filteredMembers.length === 0 ? (
