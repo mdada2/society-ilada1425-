@@ -86,9 +86,37 @@ const renderHighResCanvas = async (element: HTMLElement): Promise<HTMLCanvasElem
   wrapper.appendChild(clone);
   document.body.appendChild(wrapper);
 
+  // Ensure any poster <img> assets inside clone are decoded before measuring & html2canvas capture
+  const clonedImgs = Array.from(clone.querySelectorAll('img'));
+  if (clonedImgs.length > 0) {
+    await Promise.all(
+      clonedImgs.map(
+        img =>
+          new Promise<void>(resolve => {
+            if (img.complete && img.naturalWidth > 0) {
+              resolve();
+              return;
+            }
+            const timer = setTimeout(resolve, 2000);
+            const done = () => {
+              clearTimeout(timer);
+              resolve();
+            };
+            img.addEventListener('load', done, { once: true });
+            img.addEventListener('error', done, { once: true });
+          })
+      )
+    );
+  }
+
   await new Promise<void>(resolve =>
     requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
   );
+
+  const fontMetricsFixStyle = document.createElement('style');
+  fontMetricsFixStyle.textContent =
+    'body > div > img[src^="data:image/gif;base64,R0lGODlhAQAB"] { display: inline !important; vertical-align: baseline !important; }';
+  document.head.appendChild(fontMetricsFixStyle);
 
   try {
     const measuredWidth = Math.ceil(Math.max(clone.scrollWidth, clone.offsetWidth, 320));
@@ -142,6 +170,9 @@ const renderHighResCanvas = async (element: HTMLElement): Promise<HTMLCanvasElem
       }
     });
   } finally {
+    if (fontMetricsFixStyle.parentNode) {
+      document.head.removeChild(fontMetricsFixStyle);
+    }
     if (wrapper.parentNode) {
       document.body.removeChild(wrapper);
     }
@@ -250,7 +281,14 @@ export const printNoticeElement = async (
       return false;
     }
 
+    const origImgs = element.querySelectorAll('img');
     const cloned = element.cloneNode(true) as HTMLElement;
+    cloned.querySelectorAll('img').forEach((imgEl, idx) => {
+      const resolvedSrc = origImgs[idx]?.src;
+      if (resolvedSrc) {
+        imgEl.setAttribute('src', resolvedSrc);
+      }
+    });
     cloned.style.boxShadow = 'none';
     cloned.style.margin = '0 auto';
     cloned.style.width = 'max-content';

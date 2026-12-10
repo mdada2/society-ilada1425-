@@ -68,6 +68,68 @@ interface PaddyNoticeBoardTabProps {
 
 type NoticeSubTab = 'daily' | 'schedule' | 'history';
 
+interface PaddyPosterHeaderBannerProps {
+  backgroundColor: string;
+  eyebrowColor: string;
+  societyName: string;
+  seasonName: string;
+  title: string;
+  titleFontSize?: string;
+  subtitleNode?: React.ReactNode;
+}
+
+/** Symmetric poster header banner framed with golden paddy stalks on both flanks rising from the gold bar (html2canvas-safe table layout). */
+const PaddyPosterHeaderBanner: React.FC<PaddyPosterHeaderBannerProps> = ({
+  backgroundColor,
+  eyebrowColor,
+  societyName,
+  seasonName,
+  title,
+  titleFontSize = '22px',
+  subtitleNode
+}) => (
+  <div
+    style={{
+      display: 'table',
+      width: '100%',
+      backgroundColor,
+      color: '#ffffff',
+      padding: '0 14px',
+      borderBottom: '4px solid #f59e0b'
+    }}
+  >
+    <div style={{ display: 'table-row' }}>
+      <div style={{ display: 'table-cell', width: '92px', verticalAlign: 'bottom', textAlign: 'left', paddingTop: '10px', lineHeight: 0 }}>
+        <img
+          src="./paddy-poster-left.png"
+          alt="धान पीक"
+          width={88}
+          height={88}
+          style={{ width: '88px', height: '88px', display: 'inline-block', verticalAlign: 'bottom' }}
+        />
+      </div>
+      <div style={{ display: 'table-cell', verticalAlign: 'middle', textAlign: 'center', padding: '16px 10px' }}>
+        <div style={{ fontSize: '13px', fontWeight: 700, color: eyebrowColor }}>
+          {societyName} • {seasonName}
+        </div>
+        <div style={{ fontSize: titleFontSize, fontWeight: 900, marginTop: '4px', color: '#ffffff', whiteSpace: 'nowrap' }}>
+          {title}
+        </div>
+        {subtitleNode}
+      </div>
+      <div style={{ display: 'table-cell', width: '92px', verticalAlign: 'bottom', textAlign: 'right', paddingTop: '10px', lineHeight: 0 }}>
+        <img
+          src="./paddy-poster-right.png"
+          alt="धान पीक"
+          width={88}
+          height={88}
+          style={{ width: '88px', height: '88px', display: 'inline-block', verticalAlign: 'bottom' }}
+        />
+      </div>
+    </div>
+  </div>
+);
+
 const PaddyNoticeBoardTab: React.FC<PaddyNoticeBoardTabProps> = ({
   selectedSeason,
   seasonName,
@@ -1018,7 +1080,7 @@ const PaddyNoticeBoardTab: React.FC<PaddyNoticeBoardTabProps> = ({
                   ref={dailyPreviewRef}
                 style={{
                   width: 'max-content',
-                  minWidth: dailyStyle === 'poster' ? '500px' : '0px',
+                  minWidth: dailyStyle === 'poster' ? '560px' : '0px',
                   maxWidth: 'none',
                   margin: '0 auto',
                   backgroundColor: '#ffffff',
@@ -1032,41 +1094,35 @@ const PaddyNoticeBoardTab: React.FC<PaddyNoticeBoardTabProps> = ({
               >
                 {dailyStyle === 'poster' ? (
                   <div style={{ backgroundColor: '#ffffff', color: '#000000' }}>
-                    {/* Attractive Poster Banner (html2canvas-safe solid colors & inline-block layout) */}
-                    <div
-                      style={{
-                        backgroundColor: '#065f46',
-                        color: '#ffffff',
-                        padding: '18px 24px',
-                        textAlign: 'center',
-                        borderBottom: '4px solid #f59e0b'
-                      }}
-                    >
-                      <div style={{ fontSize: '13px', fontWeight: 700, color: '#d1fae5' }}>
-                        {societyName} • {seasonName}
-                      </div>
-                      <div style={{ fontSize: '22px', fontWeight: 900, marginTop: '4px', color: '#ffffff' }}>
-                        धान खरेदी दैनिक शेतकरी नोटीस
-                      </div>
-                      <div
-                        style={{
-                          marginTop: '10px',
-                          display: 'inline-block',
-                          backgroundColor: '#047857',
-                          padding: '6px 18px',
-                          borderRadius: '8px',
-                          fontSize: '15px',
-                          fontWeight: 800,
-                          color: '#ffffff',
-                          border: '1px solid #34d399',
-                          whiteSpace: 'nowrap'
-                        }}
-                      >
-                        <span style={{ color: '#ffffff' }}>गाव: {dailyVillage || '-'}</span>
-                        <span style={{ color: '#fde68a', margin: '0 12px' }}>|</span>
-                        <span style={{ color: '#ffffff' }}>दि. {formatNoticeDateDMY(dailyDate, dailyMarathiDate)}</span>
-                      </div>
-                    </div>
+                    {/* Attractive Poster Banner (html2canvas-safe table layout + golden paddy medallions) */}
+                    <PaddyPosterHeaderBanner
+                      backgroundColor="#065f46"
+                      eyebrowColor="#d1fae5"
+                      societyName={societyName}
+                      seasonName={seasonName}
+                      title="धान खरेदी दैनिक शेतकरी नोटीस"
+                      titleFontSize="22px"
+                      subtitleNode={
+                        <div
+                          style={{
+                            marginTop: '10px',
+                            display: 'inline-block',
+                            backgroundColor: '#047857',
+                            padding: '6px 18px',
+                            borderRadius: '8px',
+                            fontSize: '15px',
+                            fontWeight: 800,
+                            color: '#ffffff',
+                            border: '1px solid #34d399',
+                            whiteSpace: 'nowrap'
+                          }}
+                        >
+                          <span style={{ color: '#ffffff' }}>गाव: {dailyVillage || '-'}</span>
+                          <span style={{ color: '#fde68a', margin: '0 12px' }}>|</span>
+                          <span style={{ color: '#ffffff' }}>दि. {formatNoticeDateDMY(dailyDate, dailyMarathiDate)}</span>
+                        </div>
+                      }
+                    />
 
                     <div style={{ padding: '16px 20px 18px', backgroundColor: '#ffffff', color: '#000000' }}>
                       {/* Quick Poster Summary Strip */}
@@ -1671,22 +1727,14 @@ const PaddyNoticeBoardTab: React.FC<PaddyNoticeBoardTabProps> = ({
                   className="shadow-md"
                 >
                   {schedStyle === 'poster' && (
-                    <div
-                      style={{
-                        backgroundColor: '#3730a3',
-                        color: '#ffffff',
-                        padding: '18px 22px',
-                        textAlign: 'center',
-                        borderBottom: '4px solid #f59e0b'
-                      }}
-                    >
-                      <div style={{ fontSize: '13px', fontWeight: 700, color: '#e0e7ff' }}>
-                        {societyName} • {seasonName}
-                      </div>
-                      <div style={{ fontSize: '24px', fontWeight: 900, marginTop: '4px', color: '#ffffff' }}>
-                        {schedTitle || 'नोटीस'}
-                      </div>
-                    </div>
+                    <PaddyPosterHeaderBanner
+                      backgroundColor="#3730a3"
+                      eyebrowColor="#e0e7ff"
+                      societyName={societyName}
+                      seasonName={seasonName}
+                      title={schedTitle || 'नोटीस'}
+                      titleFontSize="24px"
+                    />
                   )}
 
                   <div style={{ padding: schedStyle === 'poster' ? '22px 26px 26px' : '0' }}>
