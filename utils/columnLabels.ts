@@ -25,8 +25,11 @@ export const resolveColumnLabel = (
 export const inferCustomColumnType = (label: string): CustomRegisterColumn['type'] => {
   const s = label.trim().toLowerCase();
   if (/(दिनांक|तारीख|मुदत|date|dob)/i.test(s)) return 'date';
+  if (/(शेतकऱ्याचे\s*नाव|शेतकरी\s*नाव|farmer\s*name|सभासदाचे\s*नाव|सभासद\s*नाव|member\s*name)/i.test(s)) {
+    return 'farmer';
+  }
   if (
-    /(रक्कम|पैसे|रुपये|पोती|पोते|वजन|क्विंटल|दर|संख्या|नग|किंमत|एकर|हेक्टर|आराजी|एकूण|जमा|बाकी|टक्के|टक्केवारी|कमिशन|व्याज|सरासरी|%|amount|qty|quantity|bags|weight|qtl|price|rate|total|count|area|percent|pct|avg|rs|₹)/i.test(
+    /(रक्कम|पैसे|रुपये|पोती|पोते|वजन|क्विंटल|दर|संख्या|नग|किंमत|एकर|हेक्टर|आराजी|एकूण|जमा|बाकी|टक्के|टक्केवारी|कमिशन|व्याज|सरासरी|%|amount|qty|quantity|bags|weight|qtl|price|rate|total|count|area|hector|hectare|percent|pct|avg|rs|₹)/i.test(
       s
     )
   ) {

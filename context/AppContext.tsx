@@ -6,6 +6,7 @@ import {
   InventoryAdjustment, StaffSalary, PaddyDO, NclRecord,
   PaddyCommissionConfig, PaddySocietyBill, PaddyFarmerProfile, PaddyTokenRecord,
   CustomRegister, CustomRegisterRow, OfficialLetterRecord,
+  PaddyNoticeRecord,
   CurrentUserAccess, UserRole
 } from '../types';
 import {
@@ -82,6 +83,7 @@ interface AppContextType {
   staffSalaries: StaffSalary[];
   nclRecords: NclRecord[];
   customRegisters: CustomRegister[];
+  paddyNotices: PaddyNoticeRecord[];
   officialLetters: OfficialLetterRecord[];
   settings: AppSettings;
   localSettings: LocalSettings;
@@ -187,6 +189,9 @@ interface AppContextType {
   addCustomRegisterRow: (registerId: string, row: CustomRegisterRow) => void;
   updateCustomRegisterRow: (registerId: string, row: CustomRegisterRow) => void;
   deleteCustomRegisterRow: (registerId: string, rowId: string) => void;
+  addPaddyNotice: (notice: PaddyNoticeRecord) => void;
+  updatePaddyNotice: (notice: PaddyNoticeRecord) => void;
+  deletePaddyNotice: (id: string) => void;
   updateMember: (member: Member) => void;
   updateMembers: (updatedMembers: Member[]) => void;
   updateSettings: (newSettings: Partial<AppSettings>) => void;
@@ -345,6 +350,10 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   });
   const [customRegisters, setCustomRegisters] = useState<CustomRegister[]>(() => {
     const saved = localStorage.getItem('customRegisters');
+    return saved ? JSON.parse(saved) : [];
+  });
+  const [paddyNotices, setPaddyNotices] = useState<PaddyNoticeRecord[]>(() => {
+    const saved = localStorage.getItem('paddyNotices');
     return saved ? JSON.parse(saved) : [];
   });
   const [paddyCommissionConfigs, setPaddyCommissionConfigs] = useState<PaddyCommissionConfig[]>(() => {
@@ -730,6 +739,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
               if (data.staffSalaries) setStaffSalaries(data.staffSalaries);
               if (data.nclRecords) setNclRecords(data.nclRecords);
               if (data.customRegisters) setCustomRegisters(data.customRegisters);
+              if (data.paddyNotices) setPaddyNotices(data.paddyNotices);
               if (data.paddyCommissionConfigs) setPaddyCommissionConfigs(data.paddyCommissionConfigs);
               if (data.paddySocietyBills) setPaddySocietyBills(data.paddySocietyBills);
             } catch (err) {
@@ -804,6 +814,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     staffSalaries: StaffSalary[];
     nclRecords: NclRecord[];
     customRegisters: CustomRegister[];
+    paddyNotices?: PaddyNoticeRecord[];
     paddyCommissionConfigs: PaddyCommissionConfig[];
     paddySocietyBills: PaddySocietyBill[];
     paddyFarmerProfiles: PaddyFarmerProfile[];
@@ -827,6 +838,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       staffSalaries,
       nclRecords,
       customRegisters,
+      paddyNotices,
       paddyCommissionConfigs,
       paddySocietyBills,
       paddyFarmerProfiles,
@@ -947,6 +959,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         staffSalaries: d.staffSalaries,
         nclRecords: d.nclRecords,
         customRegisters: d.customRegisters,
+        paddyNotices: d.paddyNotices || [],
         paddyCommissionConfigs: d.paddyCommissionConfigs,
         paddySocietyBills: d.paddySocietyBills
       });
@@ -1132,6 +1145,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         setStaffSalaries(data.staffSalaries || []);
         setNclRecords(data.nclRecords || []);
         setCustomRegisters(data.customRegisters || []);
+        setPaddyNotices(data.paddyNotices || []);
         setPaddyCommissionConfigs(data.paddyCommissionConfigs || []);
         setPaddySocietyBills(data.paddySocietyBills || []);
       }
@@ -1193,11 +1207,12 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     safeLocalStorageSet('staffSalaries', JSON.stringify(staffSalaries));
     safeLocalStorageSet('nclRecords', JSON.stringify(nclRecords));
     safeLocalStorageSet('customRegisters', JSON.stringify(customRegisters));
+    safeLocalStorageSet('paddyNotices', JSON.stringify(paddyNotices));
     safeLocalStorageSet('settings', JSON.stringify(settings));
     setIsCloudSynced(false);
     const timeout = setTimeout(syncToCloud, 3000);
     return () => clearTimeout(timeout);
-  }, [members, activeTransactions, archivedTransactions, meetings, paddyPurchases, paddySeasons, dispatches, paddyDOs, inventoryAdjustments, paddyCommissionConfigs, paddySocietyBills, rawPaddyFarmerProfiles, rawPaddyTokens, societyBanks, auditNotes, officialLetters, staffSalaries, nclRecords, customRegisters, settings]);
+  }, [members, activeTransactions, archivedTransactions, meetings, paddyPurchases, paddySeasons, dispatches, paddyDOs, inventoryAdjustments, paddyCommissionConfigs, paddySocietyBills, rawPaddyFarmerProfiles, rawPaddyTokens, societyBanks, auditNotes, officialLetters, staffSalaries, nclRecords, customRegisters, paddyNotices, settings]);
 
   // Database Auto-Repair Migration for Negative Loan Principal or Interest
   useEffect(() => {
@@ -1325,6 +1340,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         staffSalaries,
         nclRecords,
         customRegisters,
+        paddyNotices,
       },
       timestamp
     );
@@ -1357,6 +1373,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     const nextStaffSalaries = norm.arrays.staffSalaries ?? staffSalaries;
     const nextNclRecords = norm.arrays.nclRecords ?? nclRecords;
     const nextCustomRegisters = norm.arrays.customRegisters ?? customRegisters;
+    const nextPaddyNotices = norm.arrays.paddyNotices ?? paddyNotices;
 
     const nextSettings: AppSettings = {
       ...defaultSettings,
@@ -1387,6 +1404,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     setStaffSalaries(nextStaffSalaries);
     setNclRecords(nextNclRecords);
     setCustomRegisters(nextCustomRegisters);
+    setPaddyNotices(nextPaddyNotices);
     setSettings(nextSettings);
 
     const compactedBackupPaddy = compactPaddySeasonForStorage(nextFarmerProfiles, nextPaddyTokens, nextMembers);
@@ -1409,6 +1427,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     safeLocalStorageSet('staffSalaries', JSON.stringify(nextStaffSalaries));
     safeLocalStorageSet('nclRecords', JSON.stringify(nextNclRecords));
     safeLocalStorageSet('customRegisters', JSON.stringify(nextCustomRegisters));
+    safeLocalStorageSet('paddyNotices', JSON.stringify(nextPaddyNotices));
     safeLocalStorageSet('settings', JSON.stringify(nextSettings));
 
     if (navigator.onLine) {
@@ -1427,6 +1446,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           staffSalaries: nextStaffSalaries,
           nclRecords: nextNclRecords,
           customRegisters: nextCustomRegisters,
+          paddyNotices: nextPaddyNotices,
           paddyCommissionConfigs: nextCommissionConfigs,
           paddySocietyBills: nextSocietyBills,
           paddyFarmerProfiles: nextFarmerProfiles,
@@ -2036,6 +2056,19 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     );
   };
 
+  const addPaddyNotice = (notice: PaddyNoticeRecord) => {
+    if (!guardWrite('create')) return;
+    setPaddyNotices(prev => [notice, ...prev]);
+  };
+  const updatePaddyNotice = (notice: PaddyNoticeRecord) => {
+    if (!guardWrite('edit')) return;
+    setPaddyNotices(prev => prev.map(n => (n.id === notice.id ? notice : n)));
+  };
+  const deletePaddyNotice = (id: string) => {
+    if (!guardWrite('delete')) return;
+    setPaddyNotices(prev => prev.filter(n => n.id !== id));
+  };
+
   const addStaffSalary = (salary: StaffSalary) => { if (!guardWrite('admin', 'कर्मचारी पगार फक्त Admin व्यवस्थापित करू शकतात.')) return; setStaffSalaries(prev => [salary, ...prev]); };
   const updateStaffSalary = (salary: StaffSalary) => { if (!guardWrite('admin', 'कर्मचारी पगार फक्त Admin व्यवस्थापित करू शकतात.')) return; setStaffSalaries(prev => prev.map(s => s.id === salary.id ? salary : s)); };
   const deleteStaffSalary = (id: string) => { if (!guardWrite('delete')) return; setStaffSalaries(prev => prev.filter(s => s.id !== id)); };
@@ -2077,6 +2110,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         staffSalaries,
         nclRecords,
         customRegisters,
+        paddyNotices,
         paddyCommissionConfigs,
         paddySocietyBills,
         paddyFarmerProfiles,
@@ -2129,6 +2163,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         staffSalaries,
         nclRecords,
         customRegisters,
+        paddyNotices,
         paddyCommissionConfigs,
         paddySocietyBills,
         paddyFarmerProfiles,
@@ -2167,6 +2202,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     setStaffSalaries(data.staffSalaries || []);
     setNclRecords(data.nclRecords || []);
     setCustomRegisters(data.customRegisters || []);
+    setPaddyNotices(data.paddyNotices || []);
     setSettings(data.settings || defaultSettings);
     isRestoring.current = false;
     window.location.reload();
@@ -2230,6 +2266,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       staffSalaries,
       nclRecords,
       customRegisters,
+      paddyNotices,
       paddyCommissionConfigs,
       paddySocietyBills
     };
@@ -2359,6 +2396,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const safeStaffSalaries = currentAccess?.isAdmin ? staffSalaries : [];
   const safeNclRecords = currentAccess?.isMemberView ? (memberScopedData?.nclRecords || []) : (currentAccess?.isAdmin ? nclRecords : []);
   const safeCustomRegisters = currentAccess?.isMemberView ? [] : customRegisters;
+  const safePaddyNotices = currentAccess?.isMemberView ? [] : paddyNotices;
 
   const getMember = (id: string) => safeMembers.find(m => m.id === id);
 
@@ -2383,6 +2421,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
        staffSalaries: safeStaffSalaries,
        nclRecords: safeNclRecords,
        customRegisters: safeCustomRegisters,
+       paddyNotices: safePaddyNotices,
        settings: exposedSettings,
        localSettings,
        isAuthenticated,
@@ -2421,6 +2460,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       addStaffSalary, updateStaffSalary, deleteStaffSalary, getStaffSalariesByMonth,
       addNclRecord, updateNclRecord, deleteNclRecord,
       addCustomRegister, updateCustomRegister, deleteCustomRegister, addCustomRegisterRow, updateCustomRegisterRow, deleteCustomRegisterRow,
+      addPaddyNotice, updatePaddyNotice, deletePaddyNotice,
       updateMember, updateMembers, updateSettings, updateLocalSettings, resetData, getMember, importMembers, syncToCloud, restoreFromCloud, getFullBackupData, restoreFromJsonBackup, getStorageMetrics, archivePastTransactions, startNewFinancialYear
     }}>
       {children}

@@ -450,7 +450,7 @@ export interface CustomRegisterColumn {
   id: string;
   key: string;
   label: string;
-  type: 'text' | 'number' | 'date' | 'formula';
+  type: 'text' | 'number' | 'date' | 'formula' | 'farmer';
   formula?: CustomColumnFormula;
   decimals?: number;
   suffix?: string;
@@ -469,6 +469,47 @@ export interface CustomRegister {
   description?: string;
   columns: CustomRegisterColumn[];
   rows: CustomRegisterRow[];
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface PaddyDailyNoticeEntry {
+  id: string;
+  profileId?: string;
+  paddyFarmerId: string;
+  farmerName: string;
+  village: string;
+  hector: number;
+  bags: number;
+}
+
+export interface PaddyScheduleNoticeRow {
+  id: string;
+  village: string;
+  date1: string;
+  date2: string;
+  dates?: string[]; // Dynamic date columns matching scheduleDateColumns
+}
+
+export interface PaddyNoticeRecord {
+  id: string;
+  noticeType: 'daily_farmers' | 'village_schedule';
+  season: string;
+  title: string;
+  noticeDate: string;
+  village?: string;
+  bagsPerHectorFactor?: number;
+  entries?: PaddyDailyNoticeEntry[];
+  bodyText?: string;
+  scheduleCol1Label?: string;
+  scheduleCol2Label?: string;
+  scheduleDateColumns?: string[]; // Dynamic date column headers (e.g. ['दिनांक', 'दिनांक'])
+  scheduleRows?: PaddyScheduleNoticeRow[];
+  notesList?: string[];
+  signatoryLabel?: string;
+  useMarathiNumerals?: boolean;
+  visualStyle?: 'classic' | 'poster';
+  fontScale?: 'auto' | 'sm' | 'md' | 'lg';
   createdAt: number;
   updatedAt: number;
 }

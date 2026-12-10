@@ -20,6 +20,7 @@ export const BACKUP_ARRAY_KEYS = [
   'staffSalaries',
   'nclRecords',
   'customRegisters',
+  'paddyNotices',
 ] as const;
 
 export type BackupArrayKey = (typeof BACKUP_ARRAY_KEYS)[number];

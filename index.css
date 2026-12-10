@@ -261,9 +261,30 @@ body,
   background: rgba(255, 255, 255, 0.3);
 }
 
-/* Mobile Table Font Size & Padding Reduction */
+/* Ensure native date/month picker icons stay clearly visible in Dark Mode */
+.dark input[type="date"],
+.dark input[type="month"],
+.dark input[type="datetime-local"] {
+  color-scheme: dark;
+}
+
+input[type="date"]::-webkit-calendar-picker-indicator {
+  cursor: pointer;
+}
+
+.date-input-with-custom-icon::-webkit-calendar-picker-indicator {
+  opacity: 0;
+  position: absolute;
+  right: 0;
+  width: 2.25rem;
+  height: 100%;
+  cursor: pointer;
+}
+
+/* Mobile Table Font Size & Padding Reduction (skip printable notice sheets) */
 @media (max-width: 768px) {
-  table th, table td {
+  table:not(.notice-sheet-table) th,
+  table:not(.notice-sheet-table) td {
     padding: 4px 6px !important;
     font-size: 10px !important;
   }

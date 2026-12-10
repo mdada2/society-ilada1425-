@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import XLSXStyle from 'xlsx-js-style';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { format } from 'date-fns';
@@ -7,16 +7,21 @@ import {
   Plus,
   Edit,
   Trash2,
-  Download,
   Columns,
   ArrowLeft,
   Save,
   X,
   FileSpreadsheet,
   Sparkles,
-  Calculator
+  Calculator,
+  Printer,
+  FileText,
+  Image as ImageIcon,
+  Share2,
+  UserCheck
 } from 'lucide-react';
 import SearchInput from '../components/SearchInput';
+import FitPreviewBox from '../components/FitPreviewBox';
 import { useApp } from '../context/AppContext';
 import { useDialog } from '../context/DialogContext';
 import {
@@ -37,6 +42,17 @@ import {
   isCalculableColumn,
   isPercentFormulaCol
 } from '../utils/columnLabels';
+import {
+  exportElementAsJpg,
+  exportElementAsPdf,
+  printNoticeElement,
+  toNoticeMarathiDigits
+} from '../utils/noticeExportUtils';
+import {
+  getFarmerSuggestionsForNotice,
+  NoticeFarmerSuggestion,
+  suggestBagsFromHector
+} from '../utils/paddyNoticeUtils';
 
 const FORMULA_OP_OPTIONS: Array<{ op: CustomFormulaOp; label: string; hint: string }> = [
   { op: 'multiply', label: '✖️ गुणाकार (१ला × २रा)', hint: 'उदा. पोती × दर = रक्कम' },
@@ -103,11 +119,16 @@ const CustomRegisters: React.FC = () => {
     addCustomRegisterRow,
     updateCustomRegisterRow,
     deleteCustomRegisterRow,
+    paddyFarmerProfiles,
+    paddyTokens,
+    members,
+    getActiveSeason,
     settings,
     currentAccess
   } = useApp();
   const isAdminUser = currentAccess?.isAdmin !== false;
   const { showConfirm, showToast } = useDialog();
+  const activeSeasonCode = getActiveSeason()?.code || settings.paddySettings?.currentSeason || 'ALL';
 
   const [selectedId, setSelectedId] = useState<string>(
     () => searchParams.get('id') || customRegisters[0]?.id || ''
@@ -160,6 +181,22 @@ const CustomRegisters: React.FC = () => {
     setShowTableModal(true);
   };
 
+  const handleApplyPaddyNoticePreset = () => {
+    const base = Date.now();
+    if (!tableTitle.trim()) {
+      setTableTitle('ईळदा - दैनिक धान खरेदी नोटीस');
+    }
+    if (!tableDesc.trim()) {
+      setTableDesc(`दि. ${toNoticeMarathiDigits(format(new Date(), 'dd/MM/yyyy'))}`);
+    }
+    setDraftColumns([
+      { id: `col_${base}_1`, key: `c_${base}_farmer_id`, label: 'Farmer ID', type: 'text' },
+      { id: `col_${base}_2`, key: `c_${base}_farmer_name`, label: 'Farmer Name', type: 'farmer' },
+      { id: `col_${base}_3`, key: `c_${base}_hector`, label: 'Hector', type: 'number', decimals: 2 },
+      { id: `col_${base}_4`, key: `c_${base}_bags`, label: 'No. Bags', type: 'number', decimals: 0 }
+    ]);
+    showToast('शेतकरी Search व हेक्टर/पोती रकान्यांसह धान नोटीस टेम्पलेट तयार केले!', 'success');
+  };
   const openEditTableModal = (reg: CustomRegister) => {
     setEditingRegisterId(reg.id);
     setTableTitle(reg.title);
@@ -256,6 +293,67 @@ const CustomRegisters: React.FC = () => {
   const [showRowModal, setShowRowModal] = useState(false);
   const [editingRowId, setEditingRowId] = useState<string | null>(null);
   const [rowValues, setRowValues] = useState<Record<string, string | number>>({});
+  const [activeFarmerColKey, setActiveFarmerColKey] = useState<string | null>(null);
+
+  // --- Poster / Print / WhatsApp Share Modal State ---
+  const [showPosterModal, setShowPosterModal] = useState(false);
+  const [posterTheme, setPosterTheme] = useState<'emerald' | 'indigo' | 'classic'>('emerald');
+  const [posterSubtitle, setPosterSubtitle] = useState('');
+  const [posterShowSociety, setPosterShowSociety] = useState(true);
+  const [posterUseMarathiDigits, setPosterUseMarathiDigits] = useState(true);
+  const [isPosterExporting, setIsPosterExporting] = useState(false);
+  const posterPreviewRef = useRef<HTMLDivElement>(null);
+
+  const activeFarmerQuery = activeFarmerColKey ? String(rowValues[activeFarmerColKey] ?? '') : '';
+  const rowFarmerSuggestions = useMemo(() => {
+    if (!activeFarmerColKey || !showRowModal) return [];
+    return getFarmerSuggestionsForNotice(
+      paddyFarmerProfiles,
+      members,
+      paddyTokens,
+      activeSeasonCode,
+      activeFarmerQuery,
+      'ALL'
+    ).slice(0, 12);
+  }, [activeFarmerColKey, showRowModal, paddyFarmerProfiles, members, paddyTokens, activeSeasonCode, activeFarmerQuery]);
+
+  const handleSelectFarmerForRow = (targetColKey: string, f: NoticeFarmerSuggestion) => {
+    if (!activeRegister) return;
+    setRowValues(prev => {
+      const next: Record<string, string | number> = { ...prev, [targetColKey]: f.name };
+      activeRegister.columns.forEach(c => {
+        if (c.key === targetColKey || c.type === 'formula') return;
+        const lbl = c.label.toLowerCase();
+        if (/(farmer\s*id|महामंडळ.*id|paddy.*id)/i.test(lbl) || lbl.trim() === 'id') {
+          if (f.paddyFarmerId) next[c.key] = f.paddyFarmerId;
+        } else if (/(hector|hectare|हेक्टर|धान\s*क्षेत्र|क्षेत्र|आराजी)/i.test(lbl)) {
+          next[c.key] = Number(f.hector.toFixed(2));
+        } else if (/(bags|पोती|पोते)/i.test(lbl) && (!prev[c.key] || Number(prev[c.key]) === 0)) {
+          next[c.key] = suggestBagsFromHector(f.hector);
+        } else if (/(गांव|गाव|village)/i.test(lbl) && f.village) {
+          next[c.key] = f.village;
+        } else if (/(सभासद\s*क्र|member\s*no)/i.test(lbl) && f.memberNo) {
+          next[c.key] = f.memberNo;
+        }
+      });
+      return next;
+    });
+    setActiveFarmerColKey(null);
+    showToast(`${f.name} (${f.paddyFarmerId || f.village}) माहिती रकान्यांत भरली!`, 'info');
+  };
+
+  const openPosterModal = () => {
+    if (!activeRegister) return;
+    setPosterSubtitle(
+      activeRegister.description || `दि. ${format(new Date(), 'dd/MM/yyyy')}`
+    );
+    setShowPosterModal(true);
+  };
+
+  const handleOpenNewRowModalWithReset = () => {
+    setActiveFarmerColKey(null);
+    openNewRowModal();
+  };
 
   const openNewRowModal = () => {
     if (!activeRegister) return;
@@ -521,7 +619,7 @@ const CustomRegisters: React.FC = () => {
                   <div className="flex flex-wrap items-center gap-2">
                     <button
                       type="button"
-                      onClick={openNewRowModal}
+                      onClick={handleOpenNewRowModalWithReset}
                       className="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold flex items-center gap-1 shadow-sm"
                     >
                       <Plus size={14} /> नवीन नोंद
@@ -539,6 +637,15 @@ const CustomRegisters: React.FC = () => {
                       className="px-3 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold flex items-center gap-1 shadow-sm"
                     >
                       <FileSpreadsheet size={14} /> Excel
+                    </button>
+                    <button
+                      type="button"
+                      onClick={openPosterModal}
+                      disabled={evaluatedRows.length === 0}
+                      className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1 shadow-sm disabled:opacity-40"
+                      title="A4 प्रिंट, PDF, आकर्षक JPG पोस्टर आणि WhatsApp शेअर"
+                    >
+                      <Share2 size={14} /> प्रिंट / आकर्षक JPG / WhatsApp
                     </button>
                     {isAdminUser && (
                       <button
@@ -755,6 +862,21 @@ const CustomRegisters: React.FC = () => {
                 />
               </div>
 
+              {!editingRegisterId && (
+                <div className="p-2.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[11px] font-bold text-emerald-800 dark:text-emerald-200">
+                    तयार टेम्पलेट (शेतकरी Search सह):
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleApplyPaddyNoticePreset}
+                    className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold flex items-center gap-1 shadow-sm"
+                  >
+                    🌾 धान खरेदी गाव नोटीस (PDF 1)
+                  </button>
+                </div>
+              )}
+
               <div className="space-y-2.5">
                 <div className="flex flex-wrap items-center justify-between gap-1">
                   <label className="block text-xs font-bold text-slate-500">रकाने (Columns — A, B, C...)</label>
@@ -809,6 +931,7 @@ const CustomRegisters: React.FC = () => {
                           className="p-2 text-xs border dark:border-slate-600 rounded-lg bg-white dark:bg-slate-900 dark:text-white"
                         >
                           <option value="text">मजकूर (Text)</option>
+                          <option value="farmer">शेतकरी शोध (Farmer Search)</option>
                           <option value="number">संख्या (Number)</option>
                           <option value="date">दिनांक (Date)</option>
                           <option value="formula">गणना / सूत्र (Formula)</option>
@@ -996,6 +1119,7 @@ const CustomRegisters: React.FC = () => {
                     className="p-2 text-xs border dark:border-slate-600 rounded-lg bg-white dark:bg-slate-900 dark:text-white"
                   >
                     <option value="text">मजकूर</option>
+                    <option value="farmer">शेतकरी शोध (Search)</option>
                     <option value="number">संख्या</option>
                     <option value="date">दिनांक</option>
                     <option value="formula">गणना / सूत्र (× ÷ %)</option>
@@ -1058,6 +1182,51 @@ const CustomRegisters: React.FC = () => {
                           : formatCellNumber(modalPreviewValues[col.key] ?? 0, col)}
                       </span>
                     </div>
+                  ) : col.type === 'farmer' ? (
+                    <div className="relative space-y-1.5">
+                      <div className="relative">
+                        <input
+                          type="text"
+                          value={rowValues[col.key] ?? ''}
+                          onFocus={() => setActiveFarmerColKey(col.key)}
+                          onChange={e => {
+                            setActiveFarmerColKey(col.key);
+                            setRowValues(prev => ({ ...prev, [col.key]: e.target.value }));
+                          }}
+                          placeholder="शेतकऱ्याचे नाव किंवा TAF... ID शोधा"
+                          className="w-full p-2.5 pr-24 border border-emerald-300 dark:border-emerald-700 rounded-xl bg-emerald-50/40 dark:bg-slate-900 dark:text-white font-semibold"
+                        />
+                        <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[10px] font-bold text-emerald-700 dark:text-emerald-300 flex items-center gap-0.5 pointer-events-none">
+                          <UserCheck size={12} /> ऑटो-फिल
+                        </span>
+                      </div>
+                      {activeFarmerColKey === col.key && rowFarmerSuggestions.length > 0 && (
+                        <div className="max-h-48 overflow-y-auto rounded-xl border border-emerald-200 dark:border-emerald-700 bg-white dark:bg-slate-900 shadow-lg divide-y divide-slate-100 dark:divide-slate-800">
+                          {rowFarmerSuggestions.map(f => (
+                            <button
+                              key={`${f.profileId}_${f.paddyFarmerId}`}
+                              type="button"
+                              onClick={() => handleSelectFarmerForRow(col.key, f)}
+                              className="w-full text-left px-3 py-2 hover:bg-emerald-50 dark:hover:bg-emerald-900/30 transition flex items-center justify-between gap-2"
+                            >
+                              <div className="min-w-0">
+                                <div className="font-bold text-xs text-slate-800 dark:text-white truncate">
+                                  {f.name}
+                                </div>
+                                <div className="text-[10px] text-slate-500 flex flex-wrap gap-1.5">
+                                  <span className="font-mono text-indigo-600 dark:text-indigo-300">{f.paddyFarmerId}</span>
+                                  <span>• {f.village || '-'}</span>
+                                  <span>• {f.hector.toFixed(2)} Ha</span>
+                                </div>
+                              </div>
+                              <span className="shrink-0 px-2 py-0.5 rounded bg-emerald-600 text-white text-[10px] font-bold">
+                                निवडा
+                              </span>
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
                   ) : (
                     <input
                       type={col.type === 'number' ? 'number' : col.type === 'date' ? 'date' : 'text'}
@@ -1078,6 +1247,417 @@ const CustomRegisters: React.FC = () => {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+      {/* Attractive JPG / A4 Print / WhatsApp Poster Modal */}
+      {showPosterModal && activeRegister && (
+        <div className="fixed inset-0 z-[125] bg-black/70 backdrop-blur-sm flex justify-center p-3 sm:p-5 overflow-y-auto">
+          <div className="my-auto bg-white dark:bg-slate-800 rounded-2xl shadow-2xl w-full max-w-4xl border dark:border-slate-700 overflow-hidden modal-viewport-safe flex flex-col">
+            <div className="px-4 py-3 bg-emerald-700 text-white flex justify-between items-center">
+              <div>
+                <h3 className="font-bold text-base flex items-center gap-2">
+                  <Sparkles size={18} /> {activeRegister.title} — A4 प्रिंट व आकर्षक JPG पोस्टर
+                </h3>
+                <p className="text-[11px] opacity-85">WhatsApp ग्रुपवर पाठवण्यासाठी उच्च गुणवत्तेची JPG इमेज किंवा A4 प्रिंट/PDF</p>
+              </div>
+              <button type="button" onClick={() => setShowPosterModal(false)} className="p-1 rounded hover:bg-white/15">
+                <X size={20} />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto overscroll-contain p-4 space-y-4">
+              {/* Customization Bar */}
+              <div className="bg-slate-50 dark:bg-slate-900/50 p-3 rounded-xl border dark:border-slate-700 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setPosterTheme('emerald')}
+                    className={`px-2.5 py-1 rounded-lg text-xs font-bold border ${
+                      posterTheme === 'emerald'
+                        ? 'bg-emerald-600 text-white border-emerald-600'
+                        : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-300 dark:border-slate-600'
+                    }`}
+                  >
+                    🌿 हिरवा कृषी पोस्टर
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPosterTheme('indigo')}
+                    className={`px-2.5 py-1 rounded-lg text-xs font-bold border ${
+                      posterTheme === 'indigo'
+                        ? 'bg-indigo-600 text-white border-indigo-600'
+                        : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-300 dark:border-slate-600'
+                    }`}
+                  >
+                    🏛️ रॉयल इंडिगो पोस्टर
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPosterTheme('classic')}
+                    className={`px-2.5 py-1 rounded-lg text-xs font-bold border ${
+                      posterTheme === 'classic'
+                        ? 'bg-slate-900 text-white border-slate-900 dark:bg-white dark:text-slate-900'
+                        : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-300 dark:border-slate-600'
+                    }`}
+                  >
+                    📄 साधी A4 नोटीस
+                  </button>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-3 text-xs">
+                  <input
+                    type="text"
+                    value={posterSubtitle}
+                    onChange={e => setPosterSubtitle(e.target.value)}
+                    placeholder="उप-मथळा / गाव व दिनांक"
+                    className="p-1.5 border dark:border-slate-600 rounded-lg bg-white dark:bg-slate-800 dark:text-white font-semibold"
+                  />
+                  <label className="flex items-center gap-1 font-bold text-slate-700 dark:text-slate-200 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={posterShowSociety}
+                      onChange={e => setPosterShowSociety(e.target.checked)}
+                    />
+                    संस्था नाव
+                  </label>
+                  <label className="flex items-center gap-1 font-bold text-slate-700 dark:text-slate-200 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={posterUseMarathiDigits}
+                      onChange={e => setPosterUseMarathiDigits(e.target.checked)}
+                    />
+                    मराठी अंक
+                  </label>
+                </div>
+              </div>
+
+              {/* Action Buttons */}
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={isPosterExporting}
+                  onClick={async () => {
+                    setIsPosterExporting(true);
+                    try {
+                      await printNoticeElement(posterPreviewRef.current, activeRegister.title);
+                    } finally {
+                      setIsPosterExporting(false);
+                    }
+                  }}
+                  className="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-900 text-white text-xs font-bold flex items-center gap-1.5"
+                >
+                  <Printer size={14} /> A4 प्रिंट
+                </button>
+                <button
+                  type="button"
+                  disabled={isPosterExporting}
+                  onClick={async () => {
+                    setIsPosterExporting(true);
+                    try {
+                      const slug = activeRegister.title.replace(/[^\w\u0900-\u097f]+/g, '_');
+                      await exportElementAsPdf(posterPreviewRef.current, `${slug}_${format(new Date(), 'yyyy-MM-dd')}`);
+                    } finally {
+                      setIsPosterExporting(false);
+                    }
+                  }}
+                  className="px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold flex items-center gap-1.5"
+                >
+                  <FileText size={14} /> PDF डाउनलोड
+                </button>
+                <button
+                  type="button"
+                  disabled={isPosterExporting}
+                  onClick={async () => {
+                    setIsPosterExporting(true);
+                    try {
+                      const slug = activeRegister.title.replace(/[^\w\u0900-\u097f]+/g, '_');
+                      await exportElementAsJpg(posterPreviewRef.current, `${slug}_${format(new Date(), 'yyyy-MM-dd')}`);
+                    } finally {
+                      setIsPosterExporting(false);
+                    }
+                  }}
+                  className="px-3.5 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold flex items-center gap-1.5"
+                >
+                  <ImageIcon size={14} /> आकर्षक JPG डाउनलोड
+                </button>
+                <button
+                  type="button"
+                  disabled={isPosterExporting}
+                  onClick={async () => {
+                    setIsPosterExporting(true);
+                    try {
+                      const slug = activeRegister.title.replace(/[^\w\u0900-\u097f]+/g, '_');
+                      const summaryText = `📋 *${activeRegister.title}*${posterSubtitle ? `\n📅 ${posterSubtitle}` : ''}\n📊 एकूण नोंदी: ${evaluatedRows.length}\n🏛️ ${settings.societyName}`;
+                      const res = await exportElementAsJpg(posterPreviewRef.current, `${slug}_${format(new Date(), 'yyyy-MM-dd')}`, {
+                        whatsappShare: true,
+                        shareTitle: activeRegister.title,
+                        shareText: summaryText
+                      });
+                      if (res.method === 'fallback_download') {
+                        showToast('JPG फाईल डाउनलोड झाली व WhatsApp उघडले — डाउनलोड केलेला फोटो चॅटमध्ये अटॅच करा!', 'success', 'WhatsApp शेअर तयार', 5000);
+                      }
+                    } finally {
+                      setIsPosterExporting(false);
+                    }
+                  }}
+                  className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-sm"
+                >
+                  <Share2 size={14} /> WhatsApp (JPG)
+                </button>
+                <button
+                  type="button"
+                  disabled={isPosterExporting}
+                  onClick={async () => {
+                    setIsPosterExporting(true);
+                    try {
+                      const slug = activeRegister.title.replace(/[^\w\u0900-\u097f]+/g, '_');
+                      const summaryText = `📋 *${activeRegister.title}*${posterSubtitle ? `\n📅 ${posterSubtitle}` : ''}\n📊 एकूण नोंदी: ${evaluatedRows.length}\n🏛️ ${settings.societyName}`;
+                      const res = await exportElementAsPdf(posterPreviewRef.current, `${slug}_${format(new Date(), 'yyyy-MM-dd')}`, {
+                        whatsappShare: true,
+                        shareTitle: activeRegister.title,
+                        shareText: summaryText
+                      });
+                      if (res.method === 'fallback_download') {
+                        showToast('PDF फाईल डाउनलोड झाली व WhatsApp उघडले — डाउनलोड केलेली PDF चॅटमध्ये अटॅच करा!', 'success', 'WhatsApp शेअर तयार', 5000);
+                      }
+                    } finally {
+                      setIsPosterExporting(false);
+                    }
+                  }}
+                  className="px-4 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-sm"
+                >
+                  <Share2 size={14} /> WhatsApp (PDF)
+                </button>
+              </div>
+
+              {/* Crisp White Poster / A4 Sheet (Single-line cells, auto-fits preview without clipping) */}
+              <div className="bg-slate-200 dark:bg-slate-950 p-3 sm:p-5 rounded-xl border border-slate-300 dark:border-slate-800">
+                <FitPreviewBox>
+                  <div
+                    ref={posterPreviewRef}
+                  style={{
+                    width: 'max-content',
+                    minWidth: posterTheme === 'classic' ? '0px' : '500px',
+                    maxWidth: 'none',
+                    margin: '0 auto',
+                    backgroundColor: '#ffffff',
+                    color: '#000000',
+                    fontFamily: "'Noto Sans Devanagari', 'Nirmala UI', 'Mangal', Georgia, serif",
+                    borderRadius: posterTheme === 'classic' ? '2px' : '12px',
+                    border:
+                      posterTheme === 'emerald'
+                        ? '2px solid #065f46'
+                        : posterTheme === 'indigo'
+                        ? '2px solid #3730a3'
+                        : 'none',
+                    padding: posterTheme === 'classic' ? '24px 28px' : '0'
+                  }}
+                >
+                  {posterTheme !== 'classic' ? (
+                    <div
+                      style={{
+                        backgroundColor: posterTheme === 'emerald' ? '#065f46' : '#312e81',
+                        color: '#ffffff',
+                        padding: '18px 24px',
+                        textAlign: 'center',
+                        borderBottom: '4px solid #f59e0b'
+                      }}
+                    >
+                      {posterShowSociety && (
+                        <div style={{ fontSize: '13px', fontWeight: 700, color: '#d1fae5' }}>
+                          {settings.societyName}
+                        </div>
+                      )}
+                      <div style={{ fontSize: '21px', fontWeight: 900, marginTop: '4px', color: '#ffffff' }}>
+                        {activeRegister.title}
+                      </div>
+                      {posterSubtitle && (
+                        <div
+                          style={{
+                            marginTop: '10px',
+                            display: 'inline-block',
+                            backgroundColor: posterTheme === 'emerald' ? '#047857' : '#4338ca',
+                            padding: '5px 16px',
+                            borderRadius: '8px',
+                            fontSize: '14px',
+                            fontWeight: 700,
+                            color: '#ffffff',
+                            border: posterTheme === 'emerald' ? '1px solid #34d399' : '1px solid #818cf8'
+                          }}
+                        >
+                          <span style={{ color: '#ffffff' }}>
+                            {posterUseMarathiDigits ? toNoticeMarathiDigits(posterSubtitle) : posterSubtitle}
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <div style={{ textAlign: 'center', marginBottom: '14px', color: '#000000' }}>
+                      {posterShowSociety && (
+                        <div style={{ fontSize: '13px', fontWeight: 700, marginBottom: '2px', color: '#000000' }}>
+                          {settings.societyName}
+                        </div>
+                      )}
+                      <div style={{ fontSize: '20px', fontWeight: 900, color: '#000000' }}>{activeRegister.title}</div>
+                      {posterSubtitle && (
+                        <div style={{ fontSize: '14px', fontWeight: 700, marginTop: '4px', color: '#000000' }}>
+                          {posterUseMarathiDigits ? toNoticeMarathiDigits(posterSubtitle) : posterSubtitle}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  <div style={{ padding: posterTheme === 'classic' ? '0' : '16px 20px 18px', backgroundColor: '#ffffff', color: '#000000' }}>
+                    <table
+                      className="notice-sheet-table"
+                      style={{
+                        width: 'auto',
+                        margin: '0 auto',
+                        borderCollapse: 'collapse',
+                        tableLayout: 'auto',
+                        fontSize: '13.5px',
+                        lineHeight: 1.35,
+                        border: '1.5px solid #000000'
+                      }}
+                    >
+                      <thead>
+                        <tr
+                          style={{
+                            backgroundColor:
+                              posterTheme === 'emerald'
+                                ? '#d1fae5'
+                                : posterTheme === 'indigo'
+                                ? '#e0e7ff'
+                                : '#f1f5f9',
+                            color: '#000000'
+                          }}
+                        >
+                          <th style={{ border: '1px solid #000000', padding: '7px 8px', textAlign: 'center', verticalAlign: 'middle', width: 'auto', whiteSpace: 'nowrap' }}>अ.क्र.</th>
+                          {activeRegister.columns.map(col => (
+                            <th
+                              key={col.id}
+                              style={{
+                                border: '1px solid #000000',
+                                padding: '7px 12px',
+                                textAlign: 'center',
+                                verticalAlign: 'middle',
+                                width: 'auto',
+                                whiteSpace: 'nowrap'
+                              }}
+                            >
+                              {col.label}
+                            </th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {evaluatedRows.map(({ row, values }, idx) => (
+                          <tr key={row.id} style={{ backgroundColor: posterTheme !== 'classic' && idx % 2 === 1 ? '#f8fafc' : '#ffffff' }}>
+                            <td style={{ border: '1px solid #000000', padding: '6px 8px', textAlign: 'center', verticalAlign: 'middle', fontWeight: 700, whiteSpace: 'nowrap', color: '#000000' }}>
+                              {posterUseMarathiDigits ? toNoticeMarathiDigits(idx + 1) : idx + 1}
+                            </td>
+                            {activeRegister.columns.map(col => {
+                              const raw = values[col.key];
+                              let disp = String(raw ?? '-');
+                              if (isCalculableColumn(col)) {
+                                disp = formatCellNumber(raw, col);
+                              } else if (col.type === 'date' && /^\d{4}-\d{2}-\d{2}$/.test(disp)) {
+                                disp = `${disp.slice(8, 10)}/${disp.slice(5, 7)}/${disp.slice(0, 4)}`;
+                              }
+                              const outText =
+                                posterUseMarathiDigits && (col.type === 'date' || col.type === 'number' || col.type === 'formula')
+                                  ? toNoticeMarathiDigits(disp)
+                                  : disp || '-';
+                              const isIdCol =
+                                col.type === 'text' && /(^|\s)(id|farmer\s*id|क्र|क्रमांक)$/i.test(col.label.trim());
+                              const alignVal = isCalculableColumn(col)
+                                ? 'right'
+                                : col.type === 'date' || isIdCol
+                                ? 'center'
+                                : 'left';
+                              return (
+                                <td
+                                  key={col.id}
+                                  style={{
+                                    border: '1px solid #000000',
+                                    padding: '6px 12px',
+                                    textAlign: alignVal,
+                                    verticalAlign: 'middle',
+                                    fontWeight: col.type === 'farmer' || isCalculableColumn(col) ? 700 : 500,
+                                    whiteSpace: 'nowrap',
+                                    color: '#000000'
+                                  }}
+                                >
+                                  {outText}
+                                </td>
+                              );
+                            })}
+                          </tr>
+                        ))}
+                        {evaluatedRows.length > 0 && hasCalculableCol && (
+                          <tr
+                            style={{
+                              backgroundColor: posterTheme === 'classic' ? '#ffffff' : '#fef3c7',
+                              fontWeight: 900
+                            }}
+                          >
+                            <td style={{ border: '1px solid #000000', padding: '7px 8px', textAlign: 'center', verticalAlign: 'middle', whiteSpace: 'nowrap', color: '#000000' }}>
+                              {posterUseMarathiDigits ? toNoticeMarathiDigits(evaluatedRows.length) : evaluatedRows.length}
+                            </td>
+                            {activeRegister.columns.map((col, cIdx) => {
+                              const val = isCalculableColumn(col)
+                                ? formatCellNumber(numericTotals[col.key] || 0, col)
+                                : cIdx === 0
+                                ? 'एकूण'
+                                : '';
+                              return (
+                                <td
+                                  key={col.id}
+                                  style={{
+                                    border: '1px solid #000000',
+                                    padding: '7px 12px',
+                                    textAlign: isCalculableColumn(col) ? 'right' : 'center',
+                                    verticalAlign: 'middle',
+                                    whiteSpace: 'nowrap',
+                                    color: '#000000'
+                                  }}
+                                >
+                                  {posterUseMarathiDigits ? toNoticeMarathiDigits(val) : val}
+                                </td>
+                              );
+                            })}
+                          </tr>
+                        )}
+                      </tbody>
+                    </table>
+
+                    {posterTheme !== 'classic' && (
+                      <div
+                        style={{
+                          marginTop: '10px',
+                          fontSize: '11.5px',
+                          fontWeight: 700,
+                          color: '#475569',
+                          display: 'table',
+                          width: '100%'
+                        }}
+                      >
+                        <div style={{ display: 'table-row' }}>
+                          <div style={{ display: 'table-cell', textAlign: 'left', whiteSpace: 'nowrap' }}>
+                            एकूण नोंदी: {posterUseMarathiDigits ? toNoticeMarathiDigits(evaluatedRows.length) : evaluatedRows.length}
+                          </div>
+                          <div style={{ display: 'table-cell', textAlign: 'right', whiteSpace: 'nowrap' }}>
+                            {settings.societyName}
+                          </div>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                  </div>
+                </FitPreviewBox>
+              </div>
+            </div>
           </div>
         </div>
       )}

@@ -54,8 +54,9 @@ import PaddyTokenModal, {
 import PaddyFarmerProfileModal, {
   PaddyFarmerEditTarget
 } from '../components/PaddyFarmerProfileModal';
+import PaddyNoticeBoardTab from '../components/PaddyNoticeBoardTab';
 
-type TokenSubView = 'farmers' | 'tokens';
+type TokenSubView = 'farmers' | 'tokens' | 'notices';
 
 const PaddyFarmers: React.FC = () => {
   const navigate = useNavigate();
@@ -73,6 +74,10 @@ const PaddyFarmers: React.FC = () => {
     deletePaddyToken,
     importPaddyTokensAndProfiles,
     carryForwardPaddyFarmers,
+    paddyNotices,
+    addPaddyNotice,
+    updatePaddyNotice,
+    deletePaddyNotice,
     updateMember,
     settings,
     currentAccess
@@ -93,7 +98,7 @@ const PaddyFarmers: React.FC = () => {
     () => searchParams.get('season') || defaultSeasonCode
   );
   const [tokenView, setTokenView] = useState<TokenSubView>(
-    () => (searchParams.get('view') === 'tokens' ? 'tokens' : 'farmers')
+    () => (searchParams.get('view') === 'tokens' ? 'tokens' : searchParams.get('view') === 'notices' ? 'notices' : 'farmers')
   );
   const [searchInput, setSearchInput] = useState(() => searchParams.get('q') || '');
   const [tokenSearch, setTokenSearch] = useState(() => searchParams.get('q') || '');
@@ -120,7 +125,7 @@ const PaddyFarmers: React.FC = () => {
       return;
     }
     lastWrittenParamsRef.current = currentRaw;
-    const urlView: TokenSubView = searchParams.get('view') === 'tokens' ? 'tokens' : 'farmers';
+    const urlView: TokenSubView = searchParams.get('view') === 'tokens' ? 'tokens' : searchParams.get('view') === 'notices' ? 'notices' : 'farmers';
     const urlSeason = searchParams.get('season');
     setTokenView(prev => (prev !== urlView ? urlView : prev));
     if (urlSeason) {
@@ -1053,44 +1058,50 @@ const PaddyFarmers: React.FC = () => {
         {/* Main Card: Filters, Sub-tabs & Tables */}
         <div className="bg-white dark:bg-slate-800 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm overflow-hidden">
           <div className="p-4 border-b dark:border-slate-700 flex flex-wrap items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-2 flex-1">
-              <SearchInput
-                placeholder="Farmer ID, नाव, टोकन क्र., सभासद क्र. शोधा..."
-                value={searchInput}
-                onChangeValue={setSearchInput}
-                onClear={() => { setSearchInput(''); setTokenSearch(''); setCurrentPage(1); }}
-                containerClassName="flex-1 min-w-[200px] max-w-xs"
-                inputClassName="w-full pl-8 pr-8 py-1.5 text-xs border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-900 dark:text-white outline-none"
-                leftIconSize={14}
-              />
-              <select
-                value={tokenStatusFilter}
-                onChange={e => {
-                  const nextStatus = e.target.value as 'ALL' | 'Pending' | 'Partial' | 'Paid' | 'ZeroTokens';
-                  setTokenStatusFilter(nextStatus);
-                  if (nextStatus === 'ZeroTokens') setTokenView('farmers');
-                  setCurrentPage(1);
-                }}
-                className="px-3 py-1.5 text-xs font-bold border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-900 dark:text-white"
-              >
-                <option value="ALL">सर्व पेमेंट स्थिती</option>
-                <option value="Pending">बाकी (Pending)</option>
-                <option value="Partial">अंशतः जमा (Partial)</option>
-                <option value="Paid">जमा पूर्ण (Paid)</option>
-                <option value="ZeroTokens">टोकन बाकी (० टोकन)</option>
-              </select>
-              <select
-                value={tokenLinkFilter}
-                onChange={e => { setTokenLinkFilter(e.target.value as any); setCurrentPage(1); }}
-                className="px-3 py-1.5 text-xs font-bold border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-900 dark:text-white"
-              >
-                <option value="ALL">सर्व शेतकरी</option>
-                <option value="linked">संस्थेचे सभासद (Linked)</option>
-                <option value="non_member">बिगर-सभासद (Non-Member)</option>
-              </select>
-            </div>
+            {tokenView !== 'notices' ? (
+              <div className="flex flex-wrap items-center gap-2 flex-1">
+                <SearchInput
+                  placeholder="Farmer ID, नाव, टोकन क्र., सभासद क्र. शोधा..."
+                  value={searchInput}
+                  onChangeValue={setSearchInput}
+                  onClear={() => { setSearchInput(''); setTokenSearch(''); setCurrentPage(1); }}
+                  containerClassName="flex-1 min-w-[200px] max-w-xs"
+                  inputClassName="w-full pl-8 pr-8 py-1.5 text-xs border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-900 dark:text-white outline-none"
+                  leftIconSize={14}
+                />
+                <select
+                  value={tokenStatusFilter}
+                  onChange={e => {
+                    const nextStatus = e.target.value as 'ALL' | 'Pending' | 'Partial' | 'Paid' | 'ZeroTokens';
+                    setTokenStatusFilter(nextStatus);
+                    if (nextStatus === 'ZeroTokens') setTokenView('farmers');
+                    setCurrentPage(1);
+                  }}
+                  className="px-3 py-1.5 text-xs font-bold border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-900 dark:text-white"
+                >
+                  <option value="ALL">सर्व पेमेंट स्थिती</option>
+                  <option value="Pending">बाकी (Pending)</option>
+                  <option value="Partial">अंशतः जमा (Partial)</option>
+                  <option value="Paid">जमा पूर्ण (Paid)</option>
+                  <option value="ZeroTokens">टोकन बाकी (० टोकन)</option>
+                </select>
+                <select
+                  value={tokenLinkFilter}
+                  onChange={e => { setTokenLinkFilter(e.target.value as any); setCurrentPage(1); }}
+                  className="px-3 py-1.5 text-xs font-bold border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-900 dark:text-white"
+                >
+                  <option value="ALL">सर्व शेतकरी</option>
+                  <option value="linked">संस्थेचे सभासद (Linked)</option>
+                  <option value="non_member">बिगर-सभासद (Non-Member)</option>
+                </select>
+              </div>
+            ) : (
+              <div className="text-xs font-bold text-emerald-700 dark:text-emerald-300">
+                📢 दैनिक गावनिहाय शेतकरी नोटीस व खरेदी वेळापत्रक नोटीस बिल्डर
+              </div>
+            )}
 
-            <div className="flex p-1 bg-slate-100 dark:bg-slate-900 rounded-lg border dark:border-slate-700">
+            <div className="flex flex-wrap p-1 bg-slate-100 dark:bg-slate-900 rounded-lg border dark:border-slate-700 gap-0.5">
               <button
                 onClick={() => { setTokenView('farmers'); setCurrentPage(1); }}
                 className={`px-3 py-1 text-xs font-bold rounded-md transition ${
@@ -1111,10 +1122,65 @@ const PaddyFarmers: React.FC = () => {
               >
                 टोकन नोंदी ({seasonTokens.length})
               </button>
+              <button
+                onClick={() => { setTokenView('notices'); setCurrentPage(1); }}
+                className={`px-3 py-1 text-xs font-bold rounded-md transition ${
+                  tokenView === 'notices'
+                    ? 'bg-emerald-600 text-white'
+                    : 'text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/30'
+                }`}
+              >
+                नोटीस व दैनिक यादी ({paddyNotices.length})
+              </button>
             </div>
           </div>
 
-          {tokenView === 'tokens' ? (
+          {tokenView === 'notices' ? (
+            <div className="p-4">
+              <PaddyNoticeBoardTab
+                selectedSeason={selectedSeason}
+                seasonName={paddySeasons.find(s => s.code === selectedSeason)?.name || selectedSeason}
+                bagWeightQtl={settings.paddySettings?.bagWeightQtl || 0.4}
+                profiles={paddyFarmerProfiles}
+                tokens={paddyTokens}
+                members={members}
+                notices={paddyNotices}
+                societyName={settings.societyName}
+                isAdminUser={isAdminUser}
+                onAddNotice={addPaddyNotice}
+                onUpdateNotice={updatePaddyNotice}
+                onDeleteNotice={deletePaddyNotice}
+                onQuickCreateToken={(f) => {
+                  const matchedProfile = paddyFarmerProfiles.find(
+                    p =>
+                      (selectedSeason === 'ALL' || p.season === selectedSeason) &&
+                      String(p.paddyFarmerId || '').trim().toUpperCase() ===
+                        String(f.paddyFarmerId || '').trim().toUpperCase()
+                  );
+                  setEditingTokenRecord(null);
+                  setTokenPrefillFarmer({
+                    season: selectedSeason === 'ALL' ? defaultSeasonCode : selectedSeason,
+                    paddyFarmerId: f.paddyFarmerId,
+                    govtFarmerId: matchedProfile?.govtFarmerId,
+                    memberId: matchedProfile?.memberId,
+                    memberNo: matchedProfile?.memberNo,
+                    farmerName: f.farmerName,
+                    farmerNameEn: matchedProfile?.nameEn,
+                    village: f.village,
+                    villageEn: matchedProfile?.villageEn,
+                    gender: matchedProfile?.gender,
+                    dob: matchedProfile?.dob,
+                    mobile: matchedProfile?.mobile,
+                    aadhar: matchedProfile?.aadhar,
+                    bankAccountNo: matchedProfile?.bankAccountNo,
+                    ifscCode: matchedProfile?.ifscCode,
+                    isTribal: matchedProfile?.isTribal
+                  });
+                  setShowTokenModal(true);
+                }}
+              />
+            </div>
+          ) : tokenView === 'tokens' ? (
             <div ref={tableScrollRef} className="overflow-x-auto max-h-[65vh]">
               <table className="w-full text-sm text-left border-collapse">
                 <thead className="bg-slate-50 dark:bg-slate-900 sticky top-0 text-xs text-slate-500 uppercase">
@@ -1426,7 +1492,7 @@ const PaddyFarmers: React.FC = () => {
             </div>
           )}
 
-          {activeListLength > 0 && (
+          {tokenView !== 'notices' && activeListLength > 0 && (
             <div className="flex flex-wrap items-center justify-between gap-2 pl-3 pr-20 py-2.5 sm:pl-4 sm:pr-24 sm:py-3 bg-slate-50 dark:bg-slate-800/80 border-t dark:border-slate-700">
               <div className="flex items-center gap-2.5 text-xs text-slate-600 dark:text-slate-300">
                 <span>

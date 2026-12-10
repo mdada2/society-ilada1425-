@@ -49,6 +49,14 @@ const SearchInput: React.FC<SearchInputProps> = ({
   };
 
   const rightPosClass = clearRightOffsetClass || (rightSlot ? 'right-8' : 'right-2');
+  const resolvedInputClassName = [
+    !/\bw-/.test(inputClassName) ? 'w-full' : '',
+    !hideLeftIcon && !/\bpl-/.test(inputClassName) ? 'pl-9' : '',
+    !/\bpr-/.test(inputClassName) ? 'pr-8' : '',
+    inputClassName
+  ]
+    .filter(Boolean)
+    .join(' ');
 
   return (
     <div className={`relative ${containerClassName}`}>
@@ -59,7 +67,7 @@ const SearchInput: React.FC<SearchInputProps> = ({
         value={value}
         disabled={disabled}
         onChange={(e) => onChangeValue(e.target.value)}
-        className={inputClassName}
+        className={resolvedInputClassName}
         {...rest}
       />
       {value.length > 0 && !disabled && (
