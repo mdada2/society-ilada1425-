@@ -57,6 +57,65 @@ const LETTER_RECIPIENT_PRESETS = [
   }
 ];
 
+type NoticeSpacingPreset = 'ultra' | 'compact' | 'normal';
+
+const NOTICE_SPACING_STYLES: Record<
+  NoticeSpacingPreset,
+  {
+    label: string;
+    cardPadding: string;
+    sectionGapPx: number;
+    headerPadBottomPx: number;
+    bodyLineHeight: number;
+    agendaHeadingGapPx: number;
+    agendaLineHeight: number;
+    agendaDenseLineHeight: number;
+    agendaItemGapPx: number;
+    agendaDenseItemGapPx: number;
+    footerTopPadPx: number;
+  }
+> = {
+  ultra: {
+    label: 'अति-घट्ट',
+    cardPadding: '5.5mm 7mm',
+    sectionGapPx: 4,
+    headerPadBottomPx: 4,
+    bodyLineHeight: 1.28,
+    agendaHeadingGapPx: 2,
+    agendaLineHeight: 1.24,
+    agendaDenseLineHeight: 1.2,
+    agendaItemGapPx: 1,
+    agendaDenseItemGapPx: 0.5,
+    footerTopPadPx: 6
+  },
+  compact: {
+    label: 'घट्ट (Compact)',
+    cardPadding: '7.5mm 7mm',
+    sectionGapPx: 6,
+    headerPadBottomPx: 5,
+    bodyLineHeight: 1.42,
+    agendaHeadingGapPx: 4,
+    agendaLineHeight: 1.38,
+    agendaDenseLineHeight: 1.32,
+    agendaItemGapPx: 2,
+    agendaDenseItemGapPx: 1.5,
+    footerTopPadPx: 10
+  },
+  normal: {
+    label: 'सामान्य',
+    cardPadding: '9mm 7mm',
+    sectionGapPx: 10,
+    headerPadBottomPx: 7,
+    bodyLineHeight: 1.65,
+    agendaHeadingGapPx: 7,
+    agendaLineHeight: 1.58,
+    agendaDenseLineHeight: 1.45,
+    agendaItemGapPx: 4,
+    agendaDenseItemGapPx: 2,
+    footerTopPadPx: 16
+  }
+};
+
 const Meetings = () => {
   const {
     meetings,
@@ -176,6 +235,7 @@ const Meetings = () => {
     "मागील सभेचे इतिवृत्त वाचून कायम करणे.\nमाहे ऑक्टोबर २०२५ चा जमाखर्च वाचून मंजूर करणे.\nआधारभूत धान खरेदी करीता संस्थेला धान खरेदीस मंजुरी मिळणेबाबत.\nशासकिय परिपत्रकाचे वाचन करणे.\nमा. अध्यक्षाच्या परवानगीने वेळेवर येणाऱ्या विषयांवर चर्चा करणे."
   );
   const [noticeMainBody, setNoticeMainBody] = useState('या नोटीसाद्वारे आपणास कळविण्यात येते की, संस्थेच्या व्यवस्थापकीय संचालक मंडळाची [सभेचा प्रकार] दिनांक [तारीख] रोज [वार] ला [वेळ] वाजता [स्थळ] होईल तरी सभेला आपण वेळेवर उपस्थित राहावे ही विनंती.');
+  const [noticeSpacing, setNoticeSpacing] = useState<NoticeSpacingPreset>('compact');
 
   // --- Annual General Meeting Notice (AGM Notice) State ---
   const [agmYear, setAgmYear] = useState('३५वी');
@@ -508,7 +568,7 @@ const Meetings = () => {
 
     el.innerHTML = `
         <div style="text-align: center; border-bottom: 2px solid #000000; margin-bottom: 6px; padding-bottom: 4px; color: #000000;">
-            <h1 style="margin: 0; font-size: 16px; font-weight: bold; color: #000000;">${dvotSocietyName}</h1>
+            <h1 style="margin: 0; font-size: 16px; font-weight: bold; white-space: nowrap; color: #000000;">${dvotSocietyName}</h1>
             <p style="margin: 2px 0; font-size: ${headerFontSize}; font-weight: bold; color: #000000;">नोटीस मिळाल्याची स्वाक्षरी यादी (पावती रजिस्टर)</p>
         </div>
         
@@ -577,15 +637,6 @@ const Meetings = () => {
 
       setPrintProgress({ current: 0, total: totalPages });
 
-      // Platform-specific canvas options (higher scale preserves sharp Devanagari strokes & borders)
-      const canvasOptions = {
-        scale: Capacitor.isNativePlatform() ? 1.5 : 2.5,
-        logging: false,
-        useCORS: true,
-        backgroundColor: '#ffffff',
-        allowTaint: false
-      };
-
       const printContainer = document.createElement('div');
       printContainer.style.position = 'fixed';
       printContainer.style.top = '-10000px';
@@ -621,7 +672,10 @@ const Meetings = () => {
           await new Promise(resolve => setTimeout(resolve, 100));
         }
 
-        const canvas = await html2canvas(container, canvasOptions);
+        const canvas = await renderHighResCanvas(container, {
+        scale: Capacitor.isNativePlatform() ? 1.5 : 2.5,
+        preserveDimensions: true
+      });
         printContainer.removeChild(container);
 
         if (i > 0) pdf.addPage();
@@ -641,7 +695,10 @@ const Meetings = () => {
         await new Promise(resolve => setTimeout(resolve, 100));
       }
 
-      const sigCanvas = await html2canvas(sigPageEl, canvasOptions);
+      const sigCanvas = await renderHighResCanvas(sigPageEl, {
+        scale: Capacitor.isNativePlatform() ? 1.5 : 2.5,
+        preserveDimensions: true
+      });
       printContainer.removeChild(sigPageEl);
 
       // High quality JPEG for crisp signature register text & borders
@@ -828,14 +885,6 @@ const Meetings = () => {
       const totalPages = 1;
       setPrintProgress({ current: 1, total: totalPages });
 
-      const canvasOptions = {
-        scale: Capacitor.isNativePlatform() ? 1.5 : 2,
-        logging: false,
-        useCORS: true,
-        backgroundColor: '#ffffff',
-        allowTaint: false
-      };
-
       const printContainer = document.createElement('div');
       printContainer.style.position = 'fixed';
       printContainer.style.top = '-10000px';
@@ -846,7 +895,10 @@ const Meetings = () => {
       const container = renderSingleAgmNoticeTemplate('', true);
       printContainer.appendChild(container);
 
-      const canvas = await html2canvas(container, canvasOptions);
+      const canvas = await renderHighResCanvas(container, {
+        scale: Capacitor.isNativePlatform() ? 1.5 : 2,
+        preserveDimensions: true
+      });
       printContainer.removeChild(container);
       document.body.removeChild(printContainer);
 
@@ -1055,59 +1107,62 @@ const Meetings = () => {
     } else if (isViceChairman) {
       return `उपाध्यक्ष ${prefix} <b>${safeName} मु. ${safeVillage}</b>`;
     } else {
-      // Regular member
-      const memberTitle = director.gender === 'Female' ? 'संचालिका/सदस्या' : 'संचालक/सदस्य';
+      // Regular director
+      const memberTitle = director.gender === 'Female' ? 'संचालिका' : 'संचालक';
       return `${memberTitle} ${prefix} <b>${safeName} मु. ${safeVillage}</b>`;
     }
   };
 
   const renderSingleNoticeTemplate = (director: Member, forLandscape: boolean = false) => {
+    const sp = NOTICE_SPACING_STYLES[noticeSpacing];
     const el = document.createElement('div');
     el.style.width = '140mm';
     el.style.height = '200mm';
     el.style.border = '2px solid #000000';
-    el.style.padding = '9mm';
+    el.style.padding = sp.cardPadding;
     el.style.fontFamily = "'DVOT SurekhMR', serif";
     el.style.fontSize = '13.5px';
     el.style.fontWeight = 'bold';
     el.style.color = '#000000';
-    el.style.lineHeight = '1.55';
+    el.style.lineHeight = String(sp.bodyLineHeight);
     el.style.backgroundColor = '#ffffff';
     el.style.boxSizing = 'border-box';
     el.style.display = 'flex';
     el.style.flexDirection = 'column';
 
     const compactAgenda = agendaItems.length > 5;
-    const agendaGapStyle = compactAgenda ? 'margin-bottom: 2px; line-height: 1.45;' : 'margin-bottom: 4px; line-height: 1.65;';
+    const agendaGapStyle = compactAgenda
+      ? `margin-bottom: ${sp.agendaDenseItemGapPx}px; line-height: ${sp.agendaDenseLineHeight};`
+      : `margin-bottom: ${sp.agendaItemGapPx}px; line-height: ${sp.agendaLineHeight};`;
     const dvotSocietyName = toDvotMarathiHtml(SOCIETY_FULL_NAME);
 
     el.innerHTML = `
-      <div style="text-align: center; border-bottom: 2px solid #000000; margin-bottom: 10px; padding-bottom: 7px; color: #000000;">
-        <h2 style="margin: 0; font-size: 16.5px; font-weight: bold; color: #000000;">${dvotSocietyName}</h2>
+      <div style="text-align: center; border-bottom: 2px solid #000000; margin-bottom: ${sp.sectionGapPx}px; padding-bottom: ${sp.headerPadBottomPx}px; color: #000000;">
+        <h2 style="margin: 0; font-size: 14px; font-weight: bold; white-space: nowrap; color: #000000;">${dvotSocietyName}</h2>
         <p style="margin: 2px 0 0 0; font-size: 11px; font-weight: bold; color: #000000;">E-mail <span style="font-family: Arial, 'Segoe UI', sans-serif; font-weight: bold;">secretaryilada1425@gmail.com</span></p>
       </div>
-      <div style="display: flex; justify-content: space-between; font-weight: bold; margin-bottom: 10px; font-size: 13.5px; color: #000000;">
+      <div style="display: flex; justify-content: space-between; font-weight: bold; margin-bottom: ${sp.sectionGapPx}px; font-size: 13.5px; color: #000000;">
         <span>जा.क्र. ${renderDvotHtmlPreservingEmailsAndCodes(noticeOutwardNo)}</span>
         <span>दिनांक ${toDvotMarathiHtml(formatDateMarathi(noticeDate))}</span>
       </div>
-      <div style="text-align: center; margin-bottom: 10px; color: #000000;">
-        <h1 style="font-size: 22px; font-weight: bold; border-bottom: 2.5px solid #000000; display: inline-block; margin: 0 0 2px 0; padding-bottom: 2px; color: #000000;">सभेचे नोटीस</h1>
-        <div style="font-size: 13.5px; font-weight: bold; margin-top: 4px; color: #000000;">(साधारण/तातडीची/तहकुब सभा)</div>
+      <div style="text-align: center; margin-bottom: ${sp.sectionGapPx}px; color: #000000;">
+        <h1 style="font-size: 21px; font-weight: bold; border-bottom: 2.5px solid #000000; display: inline-block; margin: 0 0 2px 0; padding-bottom: 1px; color: #000000;">सभेचे नोटीस</h1>
+        <div style="font-size: 13px; font-weight: bold; margin-top: 2px; color: #000000;">(साधारण/तातडीची/तहकुब सभा)</div>
       </div>
-      <div style="margin-bottom: 10px; font-size: 13.5px; font-weight: bold; color: #000000;">
+      <div style="margin-bottom: ${sp.sectionGapPx}px; font-size: 13.5px; font-weight: bold; color: #000000;">
         <p style="font-weight: bold; margin: 0;">प्रति,</p>
-        <p style="font-weight: bold; margin: 2px 0 0 24px; font-size: 14.5px; color: #000000;">${getRecipientDesignation(director)}</p>
+        <p style="font-weight: bold; margin: 1px 0 0 24px; font-size: 14.5px; color: #000000;">${getRecipientDesignation(director)}</p>
       </div>
-      <div style="text-align: justify; margin-bottom: 10px; text-indent: 40px; font-size: 14px; font-weight: bold; line-height: 1.75; color: #000000;">
+      <div style="text-align: justify; margin-bottom: ${sp.sectionGapPx}px; text-indent: 40px; font-size: 14px; font-weight: bold; line-height: ${sp.bodyLineHeight}; color: #000000;">
         ${getProcessedNoticeBody()}
       </div>
-      <div style="margin-bottom: 12px; color: #000000;">
-        <h3 style="text-align: center; font-weight: bold; text-decoration: underline; text-decoration-thickness: 1.5px; margin: 0 0 8px 0; font-size: 14.5px; color: #000000;">-: सभेचे विषय :-</h3>
+      <div style="margin-bottom: ${sp.sectionGapPx + 2}px; color: #000000;">
+        <h3 style="text-align: center; font-weight: bold; text-decoration: underline; text-decoration-thickness: 1.5px; margin: 0 0 ${sp.agendaHeadingGapPx}px 0; font-size: 14.5px; color: #000000;">-: सभेचे विषय :-</h3>
         <div style="margin-left: 4px; font-size: 13.5px; font-weight: bold; color: #000000;">
           ${agendaItems.map((item, idx) => `<div style="display: flex; gap: 8px; ${agendaGapStyle}"><span style="font-weight: bold; flex-shrink: 0;">${idx + 1})</span> <span style="font-weight: bold; font-size: 14px;">${renderDvotHtmlPreservingEmailsAndCodes(item)}</span></div>`).join('')}
         </div>
       </div>
-      <div style="margin-top: auto; padding-top: 18px; color: #000000;">
+      <div style="margin-top: auto; padding-top: ${sp.footerTopPadPx}px; color: #000000;">
         <div style="display: flex; justify-content: space-between; text-align: center; margin-bottom: 6px; font-weight: bold;">
           <div style="width: 45%;">
             <p style="font-size: 13.5px; font-weight: bold; margin: 0; color: #000000;">सचिव</p>
@@ -1750,9 +1805,31 @@ const Meetings = () => {
                 />
               </div>
 
-              <div className="mb-4">
+              <div className="mb-3">
                 <label className="block text-xs font-bold text-slate-500 mb-1">सभेचे विषय (एक ओळ एक विषय)</label>
                 <textarea rows={5} value={noticeAgenda} onChange={e => setNoticeAgenda(e.target.value)} className="w-full p-2 border dark:border-slate-600 rounded dark:bg-slate-700 dark:text-white text-sm" />
+              </div>
+
+              <div className="mb-4 flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-lg bg-slate-50 dark:bg-slate-900/60 border dark:border-slate-700">
+                <span className="text-xs font-bold text-slate-600 dark:text-slate-300">
+                  ओळी व परिच्छेद अंतर (Spacing):
+                </span>
+                <div className="flex items-center gap-1">
+                  {(['ultra', 'compact', 'normal'] as const).map(key => (
+                    <button
+                      key={key}
+                      type="button"
+                      onClick={() => setNoticeSpacing(key)}
+                      className={`px-2.5 py-1 rounded-md text-xs font-bold border transition ${
+                        noticeSpacing === key
+                          ? 'bg-purple-600 text-white border-purple-600 shadow-sm'
+                          : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-600 hover:bg-slate-100 dark:hover:bg-slate-700'
+                      }`}
+                    >
+                      {NOTICE_SPACING_STYLES[key].label}
+                    </button>
+                  ))}
+                </div>
               </div>
 
               <div className="grid grid-cols-2 gap-2">
@@ -1770,53 +1847,81 @@ const Meetings = () => {
               </div>
             </div>
 
-            <div className={`bg-slate-100 dark:bg-slate-950 p-4 rounded-xl border-2 border-dashed border-slate-300 flex justify-center overflow-x-auto min-h-[600px] ${!showPreview ? 'hidden lg:flex' : ''}`}>
-              <div ref={noticePrintRef} className="bg-white text-black p-8 w-[140mm] min-h-[200mm] flex flex-col shadow-2xl relative h-fit border-2 border-black font-bold" style={{ fontFamily: "'DVOT SurekhMR', serif" }}>
-                <div className="text-center border-b-2 pb-2 mb-3 border-black">
-                  <h1 className="text-[16.5px] font-bold text-black">{normalizeLetterDigits(SOCIETY_FULL_NAME)}</h1>
-                  <div className="text-[11px] font-bold mt-0.5 text-black">
-                    E-mail <span className="font-bold" style={{ fontFamily: "Arial, 'Segoe UI', sans-serif" }}>secretaryilada1425@gmail.com</span>
-                  </div>
-                </div>
-                <div className="flex justify-between font-bold mb-3 text-[13.5px] text-black">
-                  <span dangerouslySetInnerHTML={{ __html: `जा.क्र. ${renderDvotHtmlPreservingEmailsAndCodes(noticeOutwardNo)}` }} />
-                  <span>दिनांक {normalizeLetterDigits(formatDateMarathi(noticeDate))}</span>
-                </div>
-                <div className="text-center mb-3 text-black">
-                  <h2 className="text-[22px] font-bold inline-block" style={{ borderBottom: '2.5px solid black', paddingBottom: '2px' }}>सभेचे नोटीस</h2>
-                  <div className="text-[13.5px] font-bold mt-1">(साधारण/तातडीची/तहकुब सभा)</div>
-                </div>
-                <div className="mb-3 text-[13.5px] font-bold text-black">
-                  <p className="font-bold">प्रति,</p>
-                  <p className="font-bold ml-6 text-[14.5px]" dangerouslySetInnerHTML={{ __html: selectedRecipient ? getRecipientDesignation(selectedRecipient) : 'अध्यक्ष/सचिव श्री. _____________________' }} />
-                </div>
-                <div className="mb-3 text-[14px] font-bold leading-relaxed text-justify text-black" style={{ textIndent: '40px' }}>
-                  <p dangerouslySetInnerHTML={{ __html: getProcessedNoticeBody() }} />
-                </div>
-                <div className="mb-4 text-black">
-                  <h3 className="text-center font-bold text-[14.5px] mb-2" style={{ textDecoration: 'underline' }}>-: सभेचे विषय :-</h3>
-                  <div className="space-y-1 text-[13.5px] font-bold leading-relaxed">
-                    {agendaItems.map((item, idx) => (
-                      <div key={idx} className="flex gap-2 ml-1">
-                        <span className="font-bold">{idx + 1})</span>
-                        <span className="font-bold" dangerouslySetInnerHTML={{ __html: renderDvotHtmlPreservingEmailsAndCodes(item) }} />
+            {(() => {
+              const sp = NOTICE_SPACING_STYLES[noticeSpacing];
+              const denseAgenda = agendaItems.length > 5;
+              return (
+                <div className={`bg-slate-100 dark:bg-slate-950 p-4 rounded-xl border-2 border-dashed border-slate-300 flex justify-center overflow-x-auto min-h-[600px] ${!showPreview ? 'hidden lg:flex' : ''}`}>
+                  <div
+                    ref={noticePrintRef}
+                    className="bg-white text-black w-[140mm] min-h-[200mm] flex flex-col shadow-2xl relative h-fit border-2 border-black font-bold"
+                    style={{ fontFamily: "'DVOT SurekhMR', serif", padding: sp.cardPadding, boxSizing: 'border-box' }}
+                  >
+                    <div
+                      className="text-center border-b-2 border-black"
+                      style={{ paddingBottom: `${sp.headerPadBottomPx}px`, marginBottom: `${sp.sectionGapPx}px` }}
+                    >
+                      <h1 className="text-[14px] font-bold text-black whitespace-nowrap">{normalizeLetterDigits(SOCIETY_FULL_NAME)}</h1>
+                      <div className="text-[11px] font-bold mt-0.5 text-black">
+                        E-mail <span className="font-bold" style={{ fontFamily: "Arial, 'Segoe UI', sans-serif" }}>secretaryilada1425@gmail.com</span>
                       </div>
-                    ))}
+                    </div>
+                    <div className="flex justify-between font-bold text-[13.5px] text-black" style={{ marginBottom: `${sp.sectionGapPx}px` }}>
+                      <span dangerouslySetInnerHTML={{ __html: `जा.क्र. ${renderDvotHtmlPreservingEmailsAndCodes(noticeOutwardNo)}` }} />
+                      <span>दिनांक {normalizeLetterDigits(formatDateMarathi(noticeDate))}</span>
+                    </div>
+                    <div className="text-center text-black" style={{ marginBottom: `${sp.sectionGapPx}px` }}>
+                      <h2 className="text-[21px] font-bold inline-block" style={{ borderBottom: '2.5px solid black', paddingBottom: '1px' }}>सभेचे नोटीस</h2>
+                      <div className="text-[13px] font-bold mt-0.5">(साधारण/तातडीची/तहकुब सभा)</div>
+                    </div>
+                    <div className="text-[13.5px] font-bold text-black" style={{ marginBottom: `${sp.sectionGapPx}px` }}>
+                      <p className="font-bold">प्रति,</p>
+                      <p className="font-bold ml-6 text-[14.5px]" dangerouslySetInnerHTML={{ __html: selectedRecipient ? getRecipientDesignation(selectedRecipient) : 'अध्यक्ष/सचिव श्री. _____________________' }} />
+                    </div>
+                    <div
+                      className="text-[14px] font-bold text-justify text-black"
+                      style={{ textIndent: '40px', lineHeight: sp.bodyLineHeight, marginBottom: `${sp.sectionGapPx}px` }}
+                    >
+                      <p dangerouslySetInnerHTML={{ __html: getProcessedNoticeBody() }} />
+                    </div>
+                    <div className="text-black" style={{ marginBottom: `${sp.sectionGapPx + 2}px` }}>
+                      <h3
+                        className="text-center font-bold text-[14.5px]"
+                        style={{ textDecoration: 'underline', marginBottom: `${sp.agendaHeadingGapPx}px` }}
+                      >
+                        -: सभेचे विषय :-
+                      </h3>
+                      <div
+                        className="text-[13.5px] font-bold"
+                        style={{ lineHeight: denseAgenda ? sp.agendaDenseLineHeight : sp.agendaLineHeight }}
+                      >
+                        {agendaItems.map((item, idx) => (
+                          <div
+                            key={idx}
+                            className="flex gap-2 ml-1"
+                            style={{ marginBottom: `${denseAgenda ? sp.agendaDenseItemGapPx : sp.agendaItemGapPx}px` }}
+                          >
+                            <span className="font-bold">{idx + 1})</span>
+                            <span className="font-bold" dangerouslySetInnerHTML={{ __html: renderDvotHtmlPreservingEmailsAndCodes(item) }} />
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                    <div className="mt-auto text-black" style={{ paddingTop: `${sp.footerTopPadPx}px` }}>
+                      <div className="flex justify-between text-center mb-1.5 font-bold">
+                        <div className="w-[45%]">
+                          <p className="text-[13.5px] font-bold">सचिव</p>
+                        </div>
+                        <div className="w-[45%]">
+                          <p className="text-[13.5px] font-bold">अध्यक्ष</p>
+                        </div>
+                      </div>
+                      <p className="text-[13px] font-bold text-center whitespace-nowrap text-black">{normalizeLetterDigits(SOCIETY_FULL_NAME)}</p>
+                    </div>
                   </div>
                 </div>
-                <div className="mt-auto pt-4 text-black">
-                  <div className="flex justify-between text-center mb-1.5 font-bold">
-                    <div className="w-[45%]">
-                      <p className="text-[13.5px] font-bold">सचिव</p>
-                    </div>
-                    <div className="w-[45%]">
-                      <p className="text-[13.5px] font-bold">अध्यक्ष</p>
-                    </div>
-                  </div>
-                  <p className="text-[13px] font-bold text-center whitespace-nowrap text-black">{normalizeLetterDigits(SOCIETY_FULL_NAME)}</p>
-                </div>
-              </div>
-            </div>
+              );
+            })()}
           </div>
         </div>
       )}
