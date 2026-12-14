@@ -46,7 +46,10 @@ export interface FileExportResult {
  * Renders an element offscreen at its full unclipped scrollWidth so narrow viewports,
  * scroll offsets, dark-mode wrappers, or long single-line farmer names never truncate or wrap.
  */
-const renderHighResCanvas = async (element: HTMLElement): Promise<HTMLCanvasElement> => {
+export const renderHighResCanvas = async (
+  element: HTMLElement,
+  renderOpts?: { scale?: number; preserveDimensions?: boolean }
+): Promise<HTMLCanvasElement> => {
   if (typeof document !== 'undefined' && document.fonts?.ready) {
     try {
       await document.fonts.ready;
@@ -69,9 +72,18 @@ const renderHighResCanvas = async (element: HTMLElement): Promise<HTMLCanvasElem
   wrapper.style.pointerEvents = 'none';
 
   const clone = element.cloneNode(true) as HTMLElement;
-  clone.style.width = 'max-content';
-  clone.style.minWidth = element.style.minWidth || '0';
-  clone.style.maxWidth = 'none';
+  const hasExplicitFixedWidth = Boolean(
+    element.style.width &&
+      !['auto', 'max-content', '100%', 'fit-content'].includes(element.style.width.trim())
+  );
+  if (renderOpts?.preserveDimensions || hasExplicitFixedWidth) {
+    if (element.style.width) clone.style.width = element.style.width;
+    if (element.style.height) clone.style.height = element.style.height;
+  } else {
+    clone.style.width = 'max-content';
+    clone.style.minWidth = element.style.minWidth || '0';
+    clone.style.maxWidth = 'none';
+  }
   clone.style.transform = 'none';
   clone.style.margin = '0';
   clone.style.boxShadow = 'none';
@@ -125,7 +137,7 @@ const renderHighResCanvas = async (element: HTMLElement): Promise<HTMLCanvasElem
     clone.style.width = `${measuredWidth}px`;
 
     return await html2canvas(clone, {
-      scale: Capacitor.isNativePlatform() ? 2 : 2.5,
+      scale: renderOpts?.scale ?? (Capacitor.isNativePlatform() ? 2 : 2.5),
       useCORS: true,
       backgroundColor: '#ffffff',
       logging: false,

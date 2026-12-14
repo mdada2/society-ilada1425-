@@ -1,10 +1,21 @@
 
 import React, { useState, useMemo, useRef, useEffect } from 'react';
+import { flushSync } from 'react-dom';
+import { createRoot } from 'react-dom/client';
 import { useSearchParams } from 'react-router-dom';
 import { useApp } from '../context/AppContext';
 import { format, getDay } from 'date-fns';
-import { Handshake, Calendar, Users, FileText, Plus, Trash2, Save, X, Briefcase, UserPlus, UserMinus, CheckSquare, Square, Edit, AlertTriangle, ShieldCheck, Printer, Download, Banknote, MapPin, Crown, Award, Share2, FileSpreadsheet, Settings2, Check, BellRing, ClipboardList, Mail, Eye, Loader2, Clock, Copy, Sparkles } from 'lucide-react';
+import { Handshake, Calendar, Users, FileText, Plus, Trash2, Save, X, Briefcase, UserPlus, UserMinus, CheckSquare, Square, Edit, AlertTriangle, ShieldCheck, Printer, Download, Banknote, MapPin, Crown, Award, Share2, FileSpreadsheet, Settings2, Check, BellRing, ClipboardList, Mail, Eye, Loader2, Clock, Copy, Sparkles, Image as ImageIcon } from 'lucide-react';
 import SearchInput from '../components/SearchInput';
+import FitPreviewBox from '../components/FitPreviewBox';
+import InvitationCardSheet, {
+  buildInvitationWhatsappText,
+  INVITATION_CONTENT_PRESETS,
+  INVITATION_THEMES,
+  InvitationCardSheetProps,
+  InvitationThemeId
+} from '../components/InvitationCardSheet';
+import { exportElementAsJpg, renderHighResCanvas } from '../utils/noticeExportUtils';
 import { Meeting, Member, OfficialLetterRecord, OfficialLetterTable } from '../types';
 import {
   computeOfficialLetterTableTotals,
@@ -85,6 +96,11 @@ const Meetings = () => {
 
   // --- Invitation Card State ---
   const [inviteType, setInviteType] = useState<'15aug' | '26jan' | 'custom' | 'general_custom'>('15aug');
+  const [inviteTheme, setInviteTheme] = useState<InvitationThemeId>('tricolor');
+  const [inviteShowLogo, setInviteShowLogo] = useState<boolean>(true);
+  const [invitePreviewRecipient, setInvitePreviewRecipient] = useState<string>('');
+  const [isExportingInviteJpg, setIsExportingInviteJpg] = useState<boolean>(false);
+  const invitationPreviewRef = useRef<HTMLDivElement>(null);
   const [inviteEdition, setInviteEdition] = useState('८०');
   const [inviteDate, setInviteDate] = useState(format(new Date(), 'yyyy-08-15'));
   const [inviteTime, setInviteTime] = useState('०८:१०');
@@ -849,88 +865,6 @@ const Meetings = () => {
     }
   };
 
-  const renderSingleInvitationTemplate = (recipientName: string, isForPdf = false) => {
-    const el = document.createElement('div');
-    el.className = "p-6 flex flex-col justify-between text-black relative bg-white";
-    el.style.width = '185mm';
-    el.style.height = '125mm';
-    el.style.border = '5px double #000';
-    el.style.fontFamily = "'DVOT SurekhMR', serif";
-    el.style.boxSizing = 'border-box';
-
-    const marathiDate = inviteDate.split('-').reverse().join('.');
-    const day = getInviteDay(inviteDate);
-    const isGeneralCustom = inviteType === 'general_custom';
-
-    let eventName = '';
-    if (inviteType === '15aug') {
-      eventName = `${inviteEdition} व्या स्वातंत्र्य दिनानिमित्त`;
-    } else if (inviteType === '26jan') {
-      eventName = `${inviteEdition} व्या प्रजासत्ताक दिनानिमित्त`;
-    } else {
-      eventName = customEventName || `राष्ट्रीय दिनानिमित्त`;
-    }
-
-    const flagSvgStr = `
-      <svg viewBox="0 0 100 24" style="width: 100px; height: 24px;">
-        <path d="M 0 6 Q 25 2 50 6 T 100 6 L 100 12 Q 75 12 50 16 T 0 16 Z" fill="#FF9933" />
-        <path d="M 0 11 Q 25 7 50 11 T 100 11 L 100 17 Q 75 17 50 21 T 0 21 Z" fill="#FFFFFF" />
-        <path d="M 0 16 Q 25 12 50 16 T 100 16 L 100 22 Q 75 22 50 26 T 0 26 Z" fill="#138808" />
-        <circle cx="50" cy="13.5" r="2.5" fill="none" stroke="#000080" stroke-width="0.4" />
-      </svg>
-    `;
-
-    const isBlank = recipientName.startsWith('___');
-    const displayName = isBlank ? '' : recipientName;
-    const showFlags = !isGeneralCustom || customInviteShowFlags;
-    const cardHeading = isGeneralCustom ? (customInviteHeading || '✡ निमंत्रण पत्रिका ✡') : '✡ निमंत्रण पत्रिका ✡';
-    const bodyHtml = isGeneralCustom
-      ? `<p style="text-indent: 40px; margin: 0; text-align: justify; font-weight: bold;">
-           ${String(customInviteBody || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\n/g, '<br/>')}
-         </p>
-         <p style="text-align: center; margin-top: 8px; font-weight: bold; font-size: 15px;">
-           दि. <strong>${toMarathiNumber(marathiDate)}</strong> (${day}) • ${invitePeriod !== 'none' ? invitePeriod + ' ' : ''}${toMarathiNumber(inviteTime)} वा.${customInviteVenue ? ` • स्थळ: ${String(customInviteVenue).replace(/&/g, '&amp;').replace(/</g, '&lt;')}` : ''}
-         </p>`
-      : `<p style="text-indent: 40px; margin: 0; text-align: justify; font-weight: bold;">
-           आपणास कळविण्यात येते की दि. <strong>${toMarathiNumber(marathiDate)}</strong> रोज <strong>${day}</strong> ला ${invitePeriod !== 'none' ? '<strong>' + invitePeriod + '</strong> ' : ''}ठीक <strong>${toMarathiNumber(inviteTime)}</strong> वाजता <strong>${eventName}</strong> ध्वजारोहण मा. श्री. <strong>${inviteChiefGuest}</strong> ${inviteGuestDesignation} ${SOCIETY_FULL_NAME} यांचे शुभ हस्ते होत आहे.
-         </p>
-         <p style="text-align: center; margin-top: 10px; font-weight: bold; font-size: 17px; letter-spacing: 0.5px;">
-           तरी सदर कार्यक्रमास आपली उपस्थिती प्रार्थनीय आहे.
-         </p>`;
-
-    el.innerHTML = `
-      <div style="text-align: center; border-bottom: 1.5px solid #ccc; padding-bottom: 6px; margin-bottom: 6px;">
-        <h2 style="font-size: 19px; font-weight: bold; margin: 0; color: #000; letter-spacing: 0.5px;">${SOCIETY_FULL_NAME}</h2>
-        <p style="font-size: 13px; margin: 2px 0 0 0; color: #475569; font-weight: bold;">ता. अर्जुनी/मोर. जि. गोंदिया</p>
-      </div>
-
-      <div style="display: flex; align-items: center; justify-content: ${showFlags ? 'space-between' : 'center'}; margin: 6px 0;">
-        ${showFlags ? `<div>${flagSvgStr}</div>` : ''}
-        <h3 style="font-size: 22px; font-weight: bold; text-decoration: underline; margin: 0; letter-spacing: 1px;">${cardHeading}</h3>
-        ${showFlags ? `<div>${flagSvgStr}</div>` : ''}
-      </div>
-
-      <div style="margin: 8px 0; font-size: 17px; line-height: 1.7; flex: 1; display: flex; flex-direction: column; justify-content: center;">
-        <div style="width: 100%;">
-          <p style="margin: 0 0 10px 0; font-weight: bold; font-size: 17.5px;">
-            श्री/श्रीमती <span style="border-bottom: 2px solid #000; padding: 0 10px; min-width: 440px; display: inline-block; text-align: center; font-weight: bold; margin: 0 4px;">${displayName}</span> स.न.वि.वि.
-          </p>
-          ${bodyHtml}
-        </div>
-      </div>
-
-      <div style="margin-top: auto; border-top: 1.5px solid #ddd; padding-top: 6px;">
-        <div style="text-align: center; font-size: 16px; font-weight: bold; line-height: 1.4;">
-          <p style="margin: 0; text-decoration: underline; letter-spacing: 0.5px;">आपले विनीत</p>
-          <p style="margin: 3px 0 0 0; font-size: 13.5px; color: #334155;">संचालक मंडळ तथा सचिव व कर्मचारी</p>
-          <p style="margin: 1px 0 0 0; font-size: 12px; color: #475569;">${SOCIETY_FULL_NAME}</p>
-        </div>
-      </div>
-    `;
-
-    return el;
-  };
-
   const getInviteDay = (dateStr: string) => {
     try {
       const dateObj = parseLocalIsoDate(dateStr);
@@ -941,63 +875,133 @@ const Meetings = () => {
     }
   };
 
+  const buildInvitationCardProps = (recipientName: string): InvitationCardSheetProps => {
+    const marathiDate = inviteDate.split('-').reverse().join('.');
+    const day = getInviteDay(inviteDate);
+    const isGeneralCustom = inviteType === 'general_custom';
+    const eventName =
+      inviteType === '15aug'
+        ? `${inviteEdition} व्या स्वातंत्र्य दिनानिमित्त`
+        : inviteType === '26jan'
+        ? `${inviteEdition} व्या प्रजासत्ताक दिनानिमित्त`
+        : customEventName || 'राष्ट्रीय दिनानिमित्त';
+
+    return {
+      theme: inviteTheme,
+      societyName: SOCIETY_FULL_NAME,
+      heading: isGeneralCustom ? customInviteHeading || '✡ निमंत्रण पत्रिका ✡' : '✡ निमंत्रण पत्रिका ✡',
+      recipientName,
+      isGeneralCustom,
+      formattedDate: marathiDate,
+      day,
+      period: invitePeriod,
+      time: inviteTime,
+      eventName,
+      chiefGuest: inviteChiefGuest,
+      guestDesignation: inviteGuestDesignation,
+      customBody: customInviteBody,
+      customVenue: customInviteVenue,
+      showFlags: !isGeneralCustom || customInviteShowFlags,
+      showSocietyLogo: inviteShowLogo
+    };
+  };
+
+  const handleApplyInvitationPreset = (presetId: string) => {
+    const preset = INVITATION_CONTENT_PRESETS.find(p => p.id === presetId);
+    if (!preset) return;
+    setInviteType(preset.inviteType);
+    setInviteTheme(preset.recommendedTheme);
+    setCustomInviteHeading(preset.heading);
+    setCustomInviteShowFlags(preset.showFlags);
+    setInviteShowLogo(preset.showLogo);
+    if (preset.venue !== undefined) setCustomInviteVenue(preset.venue);
+    if (preset.body !== undefined) setCustomInviteBody(preset.body);
+    if (preset.customEventName !== undefined) setCustomEventName(preset.customEventName);
+    showToast(`"${preset.label}" निमंत्रण टेंपलेट लोड केले!`, 'info');
+  };
+
+  const handleExportInvitationJpg = async (whatsappShare: boolean) => {
+    if (!invitationPreviewRef.current || isExportingInviteJpg) return;
+    setIsExportingInviteJpg(true);
+    try {
+      const cardProps = buildInvitationCardProps(invitePreviewRecipient);
+      const slugBase =
+        inviteType === '15aug'
+          ? 'Independence_Day_Invitation'
+          : inviteType === '26jan'
+          ? 'Republic_Day_Invitation'
+          : 'Society_Invitation_Card';
+      const recipientSlug = invitePreviewRecipient.trim()
+        ? `_${invitePreviewRecipient.trim().replace(/[^\w\u0900-\u097f-]+/g, '_').slice(0, 24)}`
+        : '';
+      const res = await exportElementAsJpg(invitationPreviewRef.current, `${slugBase}${recipientSlug}`, {
+        whatsappShare,
+        shareTitle: cardProps.heading,
+        shareText: buildInvitationWhatsappText(cardProps)
+      });
+      if (res.success) {
+        showToast(
+          whatsappShare
+            ? 'निमंत्रण पत्रिका JPG शेअर करण्यासाठी तयार आहे!'
+            : 'निमंत्रण पत्रिका JPG डाउनलोड झाली!',
+          'success'
+        );
+      } else {
+        showToast('JPG तयार करताना अडचण आली.', 'error');
+      }
+    } finally {
+      setIsExportingInviteJpg(false);
+    }
+  };
+
   const handlePrintInvitation = async (printType: 'directors' | 'blank') => {
     setIsPrinting(true);
+    const printContainer = document.createElement('div');
+    printContainer.style.position = 'fixed';
+    printContainer.style.top = '-12000px';
+    printContainer.style.left = '0px';
+    document.body.appendChild(printContainer);
+    const root = createRoot(printContainer);
+
     try {
       const pdf = new jsPDF('p', 'mm', 'a4');
-      try {
-        await loadDVOTFont(pdf);
-        pdf.setFont('DVOT SurekhMR', 'normal');
-      } catch (fontError) {
-        console.warn('Could not load custom font, using default:', fontError);
-      }
-
-      const recipients = printType === 'directors' 
-        ? currentDirectors.map(d => d.name) 
-        : ['________________________________________'];
+      const recipients =
+        printType === 'directors'
+          ? currentDirectors.map(d => d.name)
+          : ['________________________________________'];
 
       const totalPages = Math.ceil(recipients.length / 2);
       setPrintProgress({ current: 0, total: totalPages });
 
-      const canvasOptions = {
-        scale: Capacitor.isNativePlatform() ? 1.5 : 2,
-        logging: false,
-        useCORS: true,
-        backgroundColor: '#ffffff',
-        allowTaint: false
-      };
-
-      const printContainer = document.createElement('div');
-      printContainer.style.position = 'fixed';
-      printContainer.style.top = '-10000px';
-      printContainer.style.left = '-10000px';
-      document.body.appendChild(printContainer);
-
       for (let i = 0; i < recipients.length; i += 2) {
-        const container = document.createElement('div');
-        container.style.width = '210mm';
-        container.style.height = '297mm';
-        container.style.display = 'flex';
-        container.style.flexDirection = 'column';
-        container.style.backgroundColor = 'white';
-        container.style.padding = '15mm 10mm';
-        container.style.gap = '25mm';
-        container.style.alignItems = 'center';
-        container.style.justifyContent = 'flex-start';
+        const firstProps = buildInvitationCardProps(recipients[i]);
+        const secondProps = buildInvitationCardProps(
+          recipients[i + 1] || '________________________________________'
+        );
 
-        const card1 = renderSingleInvitationTemplate(recipients[i], true);
-        container.appendChild(card1);
+        flushSync(() => {
+          root.render(
+            <div
+              style={{
+                width: '210mm',
+                height: '297mm',
+                display: 'flex',
+                flexDirection: 'column',
+                backgroundColor: '#ffffff',
+                padding: '15mm 10mm',
+                gap: '22mm',
+                alignItems: 'center',
+                justifyContent: 'flex-start',
+                boxSizing: 'border-box'
+              }}
+            >
+              <InvitationCardSheet {...firstProps} />
+              <InvitationCardSheet {...secondProps} />
+            </div>
+          );
+        });
 
-        if (recipients[i + 1]) {
-          const card2 = renderSingleInvitationTemplate(recipients[i + 1], true);
-          container.appendChild(card2);
-        } else {
-          const cardBlank = renderSingleInvitationTemplate('________________________________________', true);
-          container.appendChild(cardBlank);
-        }
-
-        printContainer.appendChild(container);
-
+        const pageEl = printContainer.firstElementChild as HTMLElement;
         const currentPage = Math.floor(i / 2) + 1;
         setPrintProgress({ current: currentPage, total: totalPages });
 
@@ -1005,24 +1009,34 @@ const Meetings = () => {
           await new Promise(resolve => setTimeout(resolve, 100));
         }
 
-        const canvas = await html2canvas(container, canvasOptions);
-        printContainer.removeChild(container);
+        const canvas = await renderHighResCanvas(pageEl, {
+          scale: Capacitor.isNativePlatform() ? 1.5 : 2,
+          preserveDimensions: true
+        });
 
         if (i > 0) pdf.addPage();
-        
         const imgData = canvas.toDataURL('image/jpeg', 0.95);
         pdf.addImage(imgData, 'JPEG', 0, 0, 210, 297);
       }
 
-      document.body.removeChild(printContainer);
-      
-      const filename = inviteType === '15aug' ? 'Independence_Day_Invitation.pdf' : inviteType === '26jan' ? 'Republic_Day_Invitation.pdf' : 'Invitation_Card.pdf';
+      const filename =
+        inviteType === '15aug'
+          ? 'Independence_Day_Invitation.pdf'
+          : inviteType === '26jan'
+          ? 'Republic_Day_Invitation.pdf'
+          : 'Invitation_Card.pdf';
       const blob = pdf.output('blob');
       await downloadBlob(blob, filename);
     } catch (err) {
       console.error(err);
       showToast('प्रिंट करताना अडचण आली!', 'error', 'प्रिंट त्रुटी');
     } finally {
+      try {
+        root.unmount();
+      } catch {}
+      if (printContainer.parentNode) {
+        document.body.removeChild(printContainer);
+      }
       setIsPrinting(false);
       setPrintProgress({ current: 0, total: 0 });
     }
@@ -2104,15 +2118,72 @@ const Meetings = () => {
       )}
 
       {activeTab === 'invitation' && (
-        <div className="animate-fade-in space-y-6">
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
+        <div className="animate-fade-in space-y-5">
+          {/* Quick Content Presets Bar */}
+          <div className="bg-white dark:bg-slate-800 p-3 rounded-xl shadow-sm border dark:border-slate-700 flex flex-wrap items-center gap-2">
+            <span className="text-xs font-bold text-slate-600 dark:text-slate-300 flex items-center gap-1 mr-1">
+              <Sparkles size={14} className="text-rose-500" /> झटपट निमंत्रण नमुने (Quick Presets):
+            </span>
+            {INVITATION_CONTENT_PRESETS.map(preset => (
+              <button
+                key={preset.id}
+                type="button"
+                onClick={() => handleApplyInvitationPreset(preset.id)}
+                className="px-2.5 py-1 rounded-lg text-xs font-bold bg-slate-100 hover:bg-rose-50 dark:bg-slate-700 dark:hover:bg-rose-900/30 text-slate-700 dark:text-slate-200 hover:text-rose-700 dark:hover:text-rose-300 border border-slate-200 dark:border-slate-600 transition"
+              >
+                {preset.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
             {/* Invitation Details Form */}
-            <div className="bg-white dark:bg-slate-800 p-4 rounded-xl shadow-sm border dark:border-slate-700">
-              <h3 className="font-bold text-lg text-slate-800 dark:text-white mb-4 flex items-center gap-2 border-b dark:border-slate-700 pb-2">
-                <Mail className="text-rose-600" /> निमंत्रण पत्रिका माहिती भरा (Invitation Details)
+            <div className="xl:col-span-5 bg-white dark:bg-slate-800 p-4 rounded-xl shadow-sm border dark:border-slate-700">
+              <h3 className="font-bold text-base sm:text-lg text-slate-800 dark:text-white mb-4 flex items-center gap-2 border-b dark:border-slate-700 pb-2">
+                <Mail className="text-rose-600" /> निमंत्रण पत्रिका माहिती व डिझाइन
               </h3>
 
               <div className="space-y-4">
+                {/* Visual Card Theme Picker */}
+                <div>
+                  <label className="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1.5">
+                    आकर्षक कार्ड टेंपलेट निवडा (Card Design Theme)
+                  </label>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                    {INVITATION_THEMES.map(t => {
+                      const active = inviteTheme === t.id;
+                      return (
+                        <button
+                          key={t.id}
+                          type="button"
+                          onClick={() => setInviteTheme(t.id)}
+                          className={`text-left p-2 rounded-xl border transition-all ${
+                            active
+                              ? 'border-rose-600 ring-2 ring-rose-500/20 bg-rose-50/70 dark:bg-rose-950/30'
+                              : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/50 hover:border-slate-400'
+                          }`}
+                        >
+                          <div className="flex items-center gap-1 mb-1">
+                            {t.swatchColors.map((hex, i) => (
+                              <span
+                                key={i}
+                                className="w-3.5 h-2 rounded-sm border border-black/15"
+                                style={{ backgroundColor: hex }}
+                              />
+                            ))}
+                          </div>
+                          <div className="text-[11px] font-bold text-slate-800 dark:text-white leading-tight">
+                            {t.label}
+                          </div>
+                          <div className="text-[10px] text-slate-500 dark:text-slate-400 leading-tight mt-0.5 truncate">
+                            {t.subtitle}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
                 <div>
                   <label className="block text-xs font-bold text-slate-500 mb-1">कार्यक्रम प्रकार (Event Type)</label>
                   <select
@@ -2123,8 +2194,10 @@ const Meetings = () => {
                       const currentYear = new Date().getFullYear();
                       if (val === '15aug') {
                         setInviteDate(`${currentYear}-08-15`);
+                        setInviteTheme('tricolor');
                       } else if (val === '26jan') {
                         setInviteDate(`${currentYear + 1}-01-26`);
+                        setInviteTheme('tricolor');
                       }
                     }}
                     className="w-full p-2 border dark:border-slate-600 rounded bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-white text-sm"
@@ -2272,96 +2345,103 @@ const Meetings = () => {
                   </>
                 )}
 
-                <div className="pt-4 border-t dark:border-slate-700 space-y-3">
+                {/* Recipient selector for single Preview / WhatsApp JPG + Logo option */}
+                <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-900/50 border dark:border-slate-700 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="text-xs font-bold text-slate-600 dark:text-slate-300">
+                      सिंगल कार्ड / WhatsApp नाव (ऐच्छिक)
+                    </label>
+                    <label className="flex items-center gap-1.5 text-[11px] font-bold text-slate-700 dark:text-slate-200 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={inviteShowLogo}
+                        onChange={e => setInviteShowLogo(e.target.checked)}
+                        className="accent-rose-600"
+                      />
+                      संस्थेचा लोगो दाखवा
+                    </label>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <select
+                      value={currentDirectors.some(d => d.name === invitePreviewRecipient) ? invitePreviewRecipient : ''}
+                      onChange={e => setInvitePreviewRecipient(e.target.value)}
+                      className="w-full p-2 border dark:border-slate-600 rounded bg-white dark:bg-slate-900 text-slate-800 dark:text-white text-xs font-bold"
+                    >
+                      <option value="">कोरे कार्ड (नाव मोकळे ठेवा)</option>
+                      {currentDirectors.map(d => (
+                        <option key={d.id} value={d.name}>
+                          {d.name}
+                        </option>
+                      ))}
+                    </select>
+                    <input
+                      type="text"
+                      value={invitePreviewRecipient}
+                      onChange={e => setInvitePreviewRecipient(e.target.value)}
+                      placeholder="किंवा प्राप्तकर्त्याचे नाव लिहा..."
+                      className="w-full p-2 border dark:border-slate-600 rounded bg-white dark:bg-slate-900 text-slate-800 dark:text-white text-xs font-bold"
+                    />
+                  </div>
+                </div>
+
+                <div className="pt-3 border-t dark:border-slate-700 space-y-2.5">
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      disabled={isExportingInviteJpg}
+                      onClick={() => handleExportInvitationJpg(false)}
+                      className="bg-amber-600 hover:bg-amber-700 text-white py-2 px-3 rounded-lg flex items-center justify-center gap-1.5 transition shadow-sm font-bold text-xs disabled:opacity-50"
+                    >
+                      <ImageIcon size={16} /> JPG डाउनलोड
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isExportingInviteJpg}
+                      onClick={() => handleExportInvitationJpg(true)}
+                      className="bg-emerald-600 hover:bg-emerald-700 text-white py-2 px-3 rounded-lg flex items-center justify-center gap-1.5 transition shadow-sm font-bold text-xs disabled:opacity-50"
+                    >
+                      <Share2 size={16} /> WhatsApp (JPG)
+                    </button>
+                  </div>
+
                   <button
+                    type="button"
                     onClick={() => handlePrintInvitation('directors')}
                     className="w-full bg-rose-600 text-white py-2.5 rounded-lg flex items-center justify-center gap-2 hover:bg-rose-700 transition shadow-sm font-bold text-sm"
                   >
-                    <Printer size={18} /> संचालक निमंत्रण पत्रिका प्रिंट करा (Print for Directors)
+                    <Printer size={18} /> संचालक निमंत्रण पत्रिका PDF (A4 वर २ कार्ड)
                   </button>
 
                   <button
+                    type="button"
                     onClick={() => handlePrintInvitation('blank')}
                     className="w-full bg-slate-100 dark:bg-slate-700 text-slate-800 dark:text-slate-200 py-2.5 rounded-lg flex items-center justify-center gap-2 hover:bg-slate-200 dark:hover:bg-slate-600 transition font-bold text-sm border dark:border-slate-600"
                   >
-                    <Download size={18} /> कोरी निमंत्रण पत्रिका प्रिंट करा (Print Blank Card)
+                    <Download size={18} /> कोरी निमंत्रण पत्रिका PDF (Print Blank Card)
                   </button>
                 </div>
               </div>
             </div>
 
-            {/* Live Interactive Card Preview */}
-            <div className="flex flex-col items-center justify-center p-4 bg-slate-50 dark:bg-slate-900 rounded-xl border dark:border-slate-700">
-              <span className="text-xs font-bold text-slate-400 mb-3 uppercase tracking-wider">Live Preview (निमंत्रण पत्रिका स्वरूप)</span>
-              
-              <div
-                className="bg-white text-black p-4 rounded-lg shadow-xl relative border-2 border-dashed border-slate-400 w-full max-w-[420px] min-h-[275px] flex flex-col justify-between"
-                style={{ fontFamily: "'DVOT SurekhMR', serif" }}
-              >
-                {/* Header Block */}
-                <div className="text-center border-b pb-1 mb-1 border-slate-300">
-                  <h4 className="text-[11px] font-bold text-slate-800 leading-tight">{SOCIETY_FULL_NAME}</h4>
-                  <p className="text-[8.5px] text-slate-500 mt-0.5">ता. अर्जुनी/मोर. जि. गोंदिया</p>
-                </div>
-
-                {/* Flags and Title Row */}
-                <div className={`flex items-center my-1 ${inviteType === 'general_custom' && !customInviteShowFlags ? 'justify-center' : 'justify-between'}`}>
-                  {(inviteType !== 'general_custom' || customInviteShowFlags) && (
-                    <svg viewBox="0 0 100 24" className="w-14 h-5 opacity-90">
-                      <path d="M 0 6 Q 25 2 50 6 T 100 6 L 100 12 Q 75 12 50 16 T 0 16 Z" fill="#FF9933" />
-                      <path d="M 0 11 Q 25 7 50 11 T 100 11 L 100 17 Q 75 17 50 21 T 0 21 Z" fill="#FFFFFF" />
-                      <path d="M 0 16 Q 25 12 50 16 T 100 16 L 100 22 Q 75 22 50 26 T 0 26 Z" fill="#138808" />
-                      <circle cx="50" cy="13.5" r="2.5" fill="none" stroke="#000080" strokeWidth="0.4" />
-                    </svg>
-                  )}
-
-                  <h3 className="text-xs font-bold text-black text-center underline">
-                    {inviteType === 'general_custom' ? (customInviteHeading || '✡ निमंत्रण पत्रिका ✡') : '✡ निमंत्रण पत्रिका ✡'}
-                  </h3>
-
-                  {(inviteType !== 'general_custom' || customInviteShowFlags) && (
-                    <svg viewBox="0 0 100 24" className="w-14 h-5 opacity-90">
-                      <path d="M 0 6 Q 25 2 50 6 T 100 6 L 100 12 Q 75 12 50 16 T 0 16 Z" fill="#FF9933" />
-                      <path d="M 0 11 Q 25 7 50 11 T 100 11 L 100 17 Q 75 17 50 21 T 0 21 Z" fill="#FFFFFF" />
-                      <path d="M 0 16 Q 25 12 50 16 T 100 16 L 100 22 Q 75 22 50 26 T 0 26 Z" fill="#138808" />
-                      <circle cx="50" cy="13.5" r="2.5" fill="none" stroke="#000080" strokeWidth="0.4" />
-                    </svg>
-                  )}
-                </div>
-
-                {/* Content Block */}
-                <div className="flex-1 flex flex-col justify-center text-[10.5px] leading-relaxed my-1.5">
-                  <p className="mb-1.5 font-bold">
-                    श्री/श्रीमती <span className="border-b border-dashed border-black px-3 py-0.5 inline-block text-center font-bold text-slate-800 min-w-[120px]">_________________</span> स.न.वि.वि.
-                  </p>
-                  {inviteType === 'general_custom' ? (
-                    <>
-                      <p className="text-justify indent-6 whitespace-pre-line font-bold">
-                        {customInviteBody}
-                      </p>
-                      <p className="text-center font-bold mt-2 text-[10px]">
-                        दि. <strong>{inviteDate.split('-').reverse().join('.')}</strong> ({getInviteDay(inviteDate)}) • {invitePeriod !== 'none' ? `${invitePeriod} ` : ''}{inviteTime} वा.{customInviteVenue ? ` • स्थळ: ${customInviteVenue}` : ''}
-                      </p>
-                    </>
-                  ) : (
-                    <>
-                      <p className="text-justify indent-6">
-                        आपणास कळविण्यात येते की दि. <strong>{inviteDate.split('-').reverse().join('.')}</strong> रोज <strong>{getInviteDay(inviteDate)}</strong> ला {invitePeriod !== 'none' ? <strong>{invitePeriod} </strong> : ''}ठीक <strong>{inviteTime}</strong> वाजता <strong>{inviteType === '15aug' ? `${inviteEdition} व्या स्वातंत्र्य दिनानिमित्त` : inviteType === '26jan' ? `${inviteEdition} व्या प्रजासत्ताक दिनानिमित्त` : (customEventName || 'राष्ट्रीय दिनानिमित्त')}</strong> ध्वजारोहण मा. श्री. <strong>{inviteChiefGuest}</strong> {inviteGuestDesignation} {SOCIETY_FULL_NAME} यांचे शुभ हस्ते होत आहे.
-                      </p>
-                      <p className="text-center font-bold mt-2 text-[11px]">
-                        तरी सदर कार्यक्रमास आपली उपस्थिती प्रार्थनीय आहे.
-                      </p>
-                    </>
-                  )}
-                </div>
-
-                {/* Footer Signature Block */}
-                <div className="border-t pt-1 mt-1 text-center text-[9px] font-bold">
-                  <p className="underline text-slate-700">आपले विनीत</p>
-                  <p className="text-slate-600 mt-0.5">संचालक मंडळ तथा सचिव व कर्मचारी</p>
-                  <p className="text-slate-500 mt-0.5">{SOCIETY_FULL_NAME}</p>
-                </div>
+            {/* Live Card Preview (1:1 identical with PDF & JPG export) */}
+            <div className="xl:col-span-7 flex flex-col items-center justify-center p-3 sm:p-5 bg-slate-200/80 dark:bg-slate-950 rounded-xl border border-slate-300 dark:border-slate-800">
+              <div className="w-full flex items-center justify-between mb-3">
+                <span className="text-xs font-bold text-slate-600 dark:text-slate-400 uppercase tracking-wider">
+                  Live Preview (निमंत्रण पत्रिका स्वरूप • {INVITATION_THEMES.find(t => t.id === inviteTheme)?.label})
+                </span>
+                <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                  185 × 125 mm • PDF / JPG तंतोतंत जुळणारे
+                </span>
               </div>
+
+              <FitPreviewBox>
+                <div className="shadow-xl mx-auto" style={{ width: 'max-content' }}>
+                  <InvitationCardSheet
+                    ref={invitationPreviewRef}
+                    {...buildInvitationCardProps(invitePreviewRecipient)}
+                  />
+                </div>
+              </FitPreviewBox>
             </div>
           </div>
         </div>
