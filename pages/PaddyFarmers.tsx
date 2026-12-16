@@ -1174,7 +1174,9 @@ const PaddyFarmers: React.FC = () => {
                     aadhar: matchedProfile?.aadhar,
                     bankAccountNo: matchedProfile?.bankAccountNo,
                     ifscCode: matchedProfile?.ifscCode,
-                    isTribal: matchedProfile?.isTribal
+                    isTribal: matchedProfile?.isTribal,
+                    suggestedBags: f.bags,
+                    purchaseDate: f.noticeDate
                   });
                   setShowTokenModal(true);
                 }}

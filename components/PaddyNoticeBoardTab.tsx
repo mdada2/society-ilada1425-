@@ -43,11 +43,15 @@ import {
   buildDefaultScheduleNoticeTemplate,
   buildScheduleNoticeWhatsappText,
   computeDailyNoticeTotals,
+  computeSavedNoticeComparisonSummary,
   DEFAULT_BAGS_PER_HECTOR,
+  evaluateNoticeEntryComparison,
   getFarmerSuggestionsForNotice,
   NoticeFarmerSuggestion,
   resolveScheduleRowDates,
-  suggestBagsFromHector
+  suggestBagsFromHector,
+  summarizeFarmerPriorNotices,
+  summarizeFarmerTokensInSeason
 } from '../utils/paddyNoticeUtils';
 
 interface PaddyNoticeBoardTabProps {
@@ -63,7 +67,13 @@ interface PaddyNoticeBoardTabProps {
   onAddNotice: (notice: PaddyNoticeRecord) => void;
   onUpdateNotice: (notice: PaddyNoticeRecord) => void;
   onDeleteNotice: (id: string) => void;
-  onQuickCreateToken?: (farmer: { paddyFarmerId: string; farmerName: string; village: string }) => void;
+  onQuickCreateToken?: (farmer: {
+    paddyFarmerId: string;
+    farmerName: string;
+    village: string;
+    bags?: number;
+    noticeDate?: string;
+  }) => void;
 }
 
 type NoticeSubTab = 'daily' | 'schedule' | 'history';
@@ -165,15 +175,10 @@ const PaddyNoticeBoardTab: React.FC<PaddyNoticeBoardTabProps> = ({
     return Array.from(set).sort((a, b) => a.localeCompare(b, 'mr'));
   }, [profiles, members, selectedSeason]);
 
-  const tokenCountMap = useMemo(() => {
-    const map = new Map<string, number>();
-    tokens.forEach(t => {
-      if (selectedSeason !== 'ALL' && t.season !== selectedSeason) return;
-      const key = String(t.paddyFarmerId || '').trim().toUpperCase();
-      if (key) map.set(key, (map.get(key) || 0) + 1);
-    });
-    return map;
-  }, [tokens, selectedSeason]);
+  const farmerTokenSummaryMap = useMemo(
+    () => summarizeFarmerTokensInSeason(tokens, selectedSeason),
+    [tokens, selectedSeason]
+  );
 
   // --- DAILY VILLAGE NOTICE STATE (PDF 1 FORMAT) ---
   const dailyPreviewRef = useRef<HTMLDivElement>(null);
@@ -184,6 +189,11 @@ const PaddyNoticeBoardTab: React.FC<PaddyNoticeBoardTabProps> = ({
   const [dailyMarathiDate, setDailyMarathiDate] = useState<boolean>(true);
   const [dailyStyle, setDailyStyle] = useState<'classic' | 'poster'>('classic');
   const [dailyEntries, setDailyEntries] = useState<PaddyDailyNoticeEntry[]>([]);
+
+  const priorNoticeMap = useMemo(
+    () => summarizeFarmerPriorNotices(notices, selectedSeason, editingDailyId),
+    [notices, selectedSeason, editingDailyId]
+  );
 
   // Farmer Search Controls for Daily Notice
   const [pickerVillage, setPickerVillage] = useState<string>('ALL');
@@ -343,6 +353,22 @@ const PaddyNoticeBoardTab: React.FC<PaddyNoticeBoardTabProps> = ({
     setDailyEntries(prev => [...prev, newEntry]);
     if (f.village && (!dailyVillage || dailyEntries.length === 0)) {
       setDailyVillage(f.village);
+    }
+
+    const prior = pidUpper ? priorNoticeMap.get(pidUpper) : undefined;
+    const tokSummary = pidUpper ? farmerTokenSummaryMap.get(pidUpper) : undefined;
+    if (tokSummary && tokSummary.tokenCount > 0) {
+      showToast(
+        `टीप: "${f.name}" यांचे या हंगामात आधीच ${tokSummary.tokenCount} टोकन (${tokSummary.actualBags} पोती) झाले आहेत.`,
+        'warning',
+        'आधीच टोकन नोंद आहे'
+      );
+    } else if (prior) {
+      showToast(
+        `टीप: "${f.name}" आधी ${prior.noticeCount} नोटीसमध्ये (शेवटची दि. ${formatNoticeDateDMY(prior.lastNoticeDate, true)}) घेतले आहेत.`,
+        'info',
+        'पूर्वीची नोटीस नोंद'
+      );
     }
   };
 
@@ -780,8 +806,10 @@ const PaddyNoticeBoardTab: React.FC<PaddyNoticeBoardTabProps> = ({
 
               <div className="max-h-56 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-700 border dark:border-slate-700 rounded-lg">
                 {farmerSuggestions.map(f => {
-                  const alreadyInList =
-                    Boolean(f.paddyFarmerId) && selectedFarmerIdSet.has(f.paddyFarmerId.toUpperCase());
+                  const pidUpper = String(f.paddyFarmerId || '').trim().toUpperCase();
+                  const alreadyInList = Boolean(pidUpper) && selectedFarmerIdSet.has(pidUpper);
+                  const priorNotice = pidUpper ? priorNoticeMap.get(pidUpper) : undefined;
+                  const tokInfo = pidUpper ? farmerTokenSummaryMap.get(pidUpper) : undefined;
                   return (
                     <div
                       key={`${f.profileId}_${f.paddyFarmerId}`}
@@ -794,11 +822,19 @@ const PaddyNoticeBoardTab: React.FC<PaddyNoticeBoardTabProps> = ({
                           </span>
                           {f.tokenCount > 0 ? (
                             <span className="px-1.5 py-0.5 rounded bg-emerald-100 dark:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300 text-[10px] font-bold inline-flex items-center gap-0.5">
-                              <FileCheck2 size={10} /> टोकन: {f.tokenCount}
+                              <FileCheck2 size={10} /> टोकन: {f.tokenCount}{tokInfo?.actualBags ? ` (${tokInfo.actualBags} पोती)` : ''}
                             </span>
                           ) : (
                             <span className="px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-900/40 text-amber-800 dark:text-amber-300 text-[10px] font-bold inline-flex items-center gap-0.5">
                               <Clock size={10} /> टोकन बाकी
+                            </span>
+                          )}
+                          {priorNotice && (
+                            <span
+                              className="px-1.5 py-0.5 rounded bg-indigo-100 dark:bg-indigo-900/40 text-indigo-700 dark:text-indigo-300 text-[10px] font-bold"
+                              title={`शेवटची नोटीस: ${priorNotice.lastVillage} (${formatNoticeDateDMY(priorNotice.lastNoticeDate, true)})`}
+                            >
+                              📋 आधी नोटीस ({priorNotice.noticeCount}× • {formatNoticeDateDMY(priorNotice.lastNoticeDate, true)})
                             </span>
                           )}
                         </div>
@@ -866,74 +902,115 @@ const PaddyNoticeBoardTab: React.FC<PaddyNoticeBoardTabProps> = ({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 dark:divide-slate-700">
-                    {dailyEntries.map((entry, idx) => (
-                      <tr key={entry.id} className="hover:bg-slate-50 dark:hover:bg-slate-700/30">
-                        <td className="p-1.5 text-center font-bold">{idx + 1}</td>
-                        <td className="p-1.5">
-                          <input
-                            type="text"
-                            value={entry.paddyFarmerId}
-                            onChange={e => handleUpdateDailyEntry(entry.id, { paddyFarmerId: e.target.value })}
-                            placeholder="TAF..."
-                            className="w-full min-w-[120px] p-1 text-[11px] font-mono border dark:border-slate-600 rounded bg-white dark:bg-slate-900 dark:text-white"
-                          />
-                        </td>
-                        <td className="p-1.5">
-                          <input
-                            type="text"
-                            value={entry.farmerName}
-                            onChange={e => handleUpdateDailyEntry(entry.id, { farmerName: e.target.value })}
-                            placeholder="शेतकऱ्याचे नाव"
-                            className="w-full min-w-[140px] p-1 text-[11px] font-semibold border dark:border-slate-600 rounded bg-white dark:bg-slate-900 dark:text-white"
-                          />
-                        </td>
-                        <td className="p-1.5">
-                          <input
-                            type="number"
-                            step="0.01"
-                            value={entry.hector}
-                            onChange={e => handleUpdateDailyEntry(entry.id, { hector: parseFloat(e.target.value) || 0 })}
-                            className="w-20 p-1 text-[11px] text-right font-mono border dark:border-slate-600 rounded bg-white dark:bg-slate-900 dark:text-white"
-                          />
-                        </td>
-                        <td className="p-1.5">
-                          <input
-                            type="number"
-                            step="1"
-                            value={entry.bags}
-                            onChange={e => handleUpdateDailyEntry(entry.id, { bags: parseInt(e.target.value, 10) || 0 })}
-                            className="w-20 p-1 text-[11px] text-right font-mono font-bold border dark:border-slate-600 rounded bg-white dark:bg-slate-900 dark:text-white"
-                          />
-                        </td>
-                        <td className="p-1.5 text-right whitespace-nowrap">
-                          <div className="inline-flex items-center gap-0.5">
-                            <button
-                              type="button"
-                              onClick={() => handleMoveDailyEntry(idx, -1)}
-                              disabled={idx === 0}
-                              className="p-1 text-slate-400 hover:text-slate-700 disabled:opacity-30"
-                            >
-                              <ArrowUp size={13} />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleMoveDailyEntry(idx, 1)}
-                              disabled={idx === dailyEntries.length - 1}
-                              className="p-1 text-slate-400 hover:text-slate-700 disabled:opacity-30"
-                            >
-                              <ArrowDown size={13} />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setDailyEntries(prev => prev.filter(x => x.id !== entry.id))}
-                              className="p-1 text-red-500 hover:bg-red-50 rounded"
-                            >
-                              <Trash2 size={13} />
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
-                    ))}
+                    {dailyEntries.map((entry, idx) => {
+                      const entryKey = String(entry.paddyFarmerId || '').trim().toUpperCase();
+                      const tokComp = evaluateNoticeEntryComparison(entry, farmerTokenSummaryMap);
+                      const priorNotice = entryKey ? priorNoticeMap.get(entryKey) : undefined;
+                      return (
+                        <tr key={entry.id} className="hover:bg-slate-50 dark:hover:bg-slate-700/30">
+                          <td className="p-1.5 text-center font-bold">{idx + 1}</td>
+                          <td className="p-1.5">
+                            <input
+                              type="text"
+                              value={entry.paddyFarmerId}
+                              onChange={e => handleUpdateDailyEntry(entry.id, { paddyFarmerId: e.target.value })}
+                              placeholder="TAF..."
+                              className="w-full min-w-[120px] p-1 text-[11px] font-mono border dark:border-slate-600 rounded bg-white dark:bg-slate-900 dark:text-white"
+                            />
+                          </td>
+                          <td className="p-1.5">
+                            <input
+                              type="text"
+                              value={entry.farmerName}
+                              onChange={e => handleUpdateDailyEntry(entry.id, { farmerName: e.target.value })}
+                              placeholder="शेतकऱ्याचे नाव"
+                              className="w-full min-w-[140px] p-1 text-[11px] font-semibold border dark:border-slate-600 rounded bg-white dark:bg-slate-900 dark:text-white"
+                            />
+                            {(tokComp.tokenCount > 0 || priorNotice) && (
+                              <div className="flex flex-wrap gap-1 mt-0.5">
+                                {tokComp.tokenCount > 0 && (
+                                  <span className="px-1.5 py-0.2 rounded bg-emerald-100 dark:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300 text-[9px] font-bold">
+                                    ✓ टोकन: {tokComp.actualBags} पोती ({tokComp.actualQtl.toFixed(2)} Qtl)
+                                  </span>
+                                )}
+                                {priorNotice && (
+                                  <span className="px-1.5 py-0.2 rounded bg-indigo-100 dark:bg-indigo-900/40 text-indigo-700 dark:text-indigo-300 text-[9px] font-bold">
+                                    📋 आधीची नोटीस ({formatNoticeDateDMY(priorNotice.lastNoticeDate, true)})
+                                  </span>
+                                )}
+                              </div>
+                            )}
+                          </td>
+                          <td className="p-1.5">
+                            <input
+                              type="number"
+                              step="0.01"
+                              value={entry.hector}
+                              onChange={e => handleUpdateDailyEntry(entry.id, { hector: parseFloat(e.target.value) || 0 })}
+                              className="w-20 p-1 text-[11px] text-right font-mono border dark:border-slate-600 rounded bg-white dark:bg-slate-900 dark:text-white"
+                            />
+                          </td>
+                          <td className="p-1.5">
+                            <input
+                              type="number"
+                              step="1"
+                              value={entry.bags}
+                              onChange={e => handleUpdateDailyEntry(entry.id, { bags: parseInt(e.target.value, 10) || 0 })}
+                              className="w-20 p-1 text-[11px] text-right font-mono font-bold border dark:border-slate-600 rounded bg-white dark:bg-slate-900 dark:text-white"
+                            />
+                          </td>
+                          <td className="p-1.5 text-right whitespace-nowrap">
+                            <div className="inline-flex items-center gap-0.5">
+                              {isAdminUser && onQuickCreateToken && entry.farmerName.trim() && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    onQuickCreateToken({
+                                      paddyFarmerId: entry.paddyFarmerId,
+                                      farmerName: entry.farmerName,
+                                      village: entry.village || dailyVillage,
+                                      bags: entry.bags,
+                                      noticeDate: dailyDate
+                                    })
+                                  }
+                                  className={`px-1.5 py-0.5 rounded text-[10px] font-bold mr-1 transition ${
+                                    tokComp.tokenCount === 0
+                                      ? 'bg-blue-600 hover:bg-blue-700 text-white shadow-xs'
+                                      : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300'
+                                  }`}
+                                  title="या शेतकऱ्याची नोटीस पोती व दिनांकासह टोकन नोंद उघडा"
+                                >
+                                  {tokComp.tokenCount === 0 ? '+ टोकन' : '+ अजून'}
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => handleMoveDailyEntry(idx, -1)}
+                                disabled={idx === 0}
+                                className="p-1 text-slate-400 hover:text-slate-700 disabled:opacity-30"
+                              >
+                                <ArrowUp size={13} />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleMoveDailyEntry(idx, 1)}
+                                disabled={idx === dailyEntries.length - 1}
+                                className="p-1 text-slate-400 hover:text-slate-700 disabled:opacity-30"
+                              >
+                                <ArrowDown size={13} />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setDailyEntries(prev => prev.filter(x => x.id !== entry.id))}
+                                className="p-1 text-red-500 hover:bg-red-50 rounded"
+                              >
+                                <Trash2 size={13} />
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
                     {dailyEntries.length === 0 && (
                       <tr>
                         <td colSpan={6} className="p-6 text-center text-slate-400">
@@ -2006,6 +2083,9 @@ const PaddyNoticeBoardTab: React.FC<PaddyNoticeBoardTabProps> = ({
                 const totals = n.noticeType === 'daily_farmers'
                   ? computeDailyNoticeTotals(n.entries || [], bagWeightQtl)
                   : null;
+                const compSummary = n.noticeType === 'daily_farmers'
+                  ? computeSavedNoticeComparisonSummary(n.entries || [], farmerTokenSummaryMap)
+                  : null;
                 return (
                   <div
                     key={n.id}
@@ -2029,10 +2109,30 @@ const PaddyNoticeBoardTab: React.FC<PaddyNoticeBoardTabProps> = ({
                           <span className="text-xs font-mono text-slate-500">
                             दि. {formatNoticeDateDMY(n.noticeDate, true)}
                           </span>
+                          {compSummary && compSummary.totalFarmers > 0 && (
+                            <span
+                              className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                compSummary.pendingFarmers === 0
+                                  ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300'
+                                  : 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300'
+                              }`}
+                            >
+                              {compSummary.pendingFarmers === 0
+                                ? `✓ सर्व ${compSummary.totalFarmers} टोकन पूर्ण`
+                                : `टोकन: ${compSummary.tokenizedFarmers}/${compSummary.totalFarmers} (${compSummary.pendingFarmers} बाकी)`}
+                            </span>
+                          )}
                         </div>
                         {totals && (
-                          <div className="text-[11px] text-slate-500 mt-1">
-                            {totals.count} शेतकरी • {totals.totalHector.toFixed(2)} Ha • {totals.totalBags} पोती (≈ {totals.estimatedQtl} Qtl)
+                          <div className="text-[11px] text-slate-500 mt-1 flex flex-wrap gap-2">
+                            <span>
+                              नोटीस: {totals.count} शेतकरी • {totals.totalHector.toFixed(2)} Ha • {totals.totalBags} पोती (≈ {totals.estimatedQtl} Qtl)
+                            </span>
+                            {compSummary && compSummary.totalActualBags > 0 && (
+                              <span className="font-bold text-emerald-700 dark:text-emerald-400">
+                                • प्रत्यक्ष खरेदी: {compSummary.totalActualBags} पोती ({compSummary.totalActualQtl.toFixed(2)} Qtl)
+                              </span>
+                            )}
                           </div>
                         )}
                       </div>
@@ -2098,42 +2198,79 @@ const PaddyNoticeBoardTab: React.FC<PaddyNoticeBoardTabProps> = ({
                               <th className="p-1.5 text-left">Farmer ID</th>
                               <th className="p-1.5 text-left">शेतकरी</th>
                               <th className="p-1.5 text-right">Hector</th>
-                              <th className="p-1.5 text-right">पोती</th>
+                              <th className="p-1.5 text-right">नोटीस पोती</th>
+                              <th className="p-1.5 text-right">प्रत्यक्ष टोकन (पोती / Qtl)</th>
                               <th className="p-1.5 text-right">टोकन स्थिती</th>
                             </tr>
                           </thead>
                           <tbody className="divide-y divide-slate-200 dark:divide-slate-700">
                             {(n.entries || []).map((entry, idx) => {
-                              const tokCount = tokenCountMap.get(String(entry.paddyFarmerId || '').trim().toUpperCase()) || 0;
+                              const comp = evaluateNoticeEntryComparison(entry, farmerTokenSummaryMap);
                               return (
                                 <tr key={entry.id}>
                                   <td className="p-1.5 text-center font-bold">{idx + 1}</td>
                                   <td className="p-1.5 font-mono text-indigo-600 dark:text-indigo-300">{entry.paddyFarmerId}</td>
                                   <td className="p-1.5 font-semibold text-slate-800 dark:text-white">{entry.farmerName}</td>
                                   <td className="p-1.5 text-right">{Number(entry.hector || 0).toFixed(2)}</td>
-                                  <td className="p-1.5 text-right font-bold">{entry.bags}</td>
+                                  <td className="p-1.5 text-right font-bold">{comp.noticedBags}</td>
                                   <td className="p-1.5 text-right">
-                                    {tokCount > 0 ? (
-                                      <span className="px-2 py-0.5 rounded bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300 text-[10px] font-bold">
-                                        ✓ टोकन पूर्ण ({tokCount})
+                                    {comp.tokenCount > 0 ? (
+                                      <span className="font-bold text-emerald-700 dark:text-emerald-300">
+                                        {comp.actualBags} पोती ({comp.actualQtl.toFixed(2)} Qtl)
                                       </span>
-                                    ) : onQuickCreateToken ? (
-                                      <button
-                                        type="button"
-                                        onClick={() =>
-                                          onQuickCreateToken({
-                                            paddyFarmerId: entry.paddyFarmerId,
-                                            farmerName: entry.farmerName,
-                                            village: entry.village || n.village || ''
-                                          })
-                                        }
-                                        className="px-2 py-0.5 rounded bg-blue-600 hover:bg-blue-700 text-white text-[10px] font-bold"
-                                      >
-                                        + टोकन नोंदवा
-                                      </button>
                                     ) : (
-                                      <span className="text-amber-600 text-[10px] font-bold">बाकी</span>
+                                      <span className="text-slate-400">—</span>
                                     )}
+                                  </td>
+                                  <td className="p-1.5 text-right whitespace-nowrap">
+                                    <div className="inline-flex items-center gap-1 justify-end">
+                                      {comp.status === 'completed' ? (
+                                        <span className="px-2 py-0.5 rounded bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300 text-[10px] font-bold">
+                                          ✓ पूर्ण ({comp.tokenCount})
+                                        </span>
+                                      ) : comp.status === 'partial' ? (
+                                        <>
+                                          <span className="px-2 py-0.5 rounded bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300 text-[10px] font-bold">
+                                            ✓ {comp.actualBags}/{comp.noticedBags} पोती
+                                          </span>
+                                          {isAdminUser && onQuickCreateToken && (
+                                            <button
+                                              type="button"
+                                              onClick={() =>
+                                                onQuickCreateToken({
+                                                  paddyFarmerId: entry.paddyFarmerId,
+                                                  farmerName: entry.farmerName,
+                                                  village: entry.village || n.village || '',
+                                                  bags: Math.max(0, comp.noticedBags - comp.actualBags),
+                                                  noticeDate: n.noticeDate
+                                                })
+                                              }
+                                              className="px-1.5 py-0.5 rounded bg-blue-600 hover:bg-blue-700 text-white text-[10px] font-bold"
+                                            >
+                                              + बाकी ({comp.noticedBags - comp.actualBags})
+                                            </button>
+                                          )}
+                                        </>
+                                      ) : isAdminUser && onQuickCreateToken ? (
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            onQuickCreateToken({
+                                              paddyFarmerId: entry.paddyFarmerId,
+                                              farmerName: entry.farmerName,
+                                              village: entry.village || n.village || '',
+                                              bags: entry.bags,
+                                              noticeDate: n.noticeDate
+                                            })
+                                          }
+                                          className="px-2 py-0.5 rounded bg-blue-600 hover:bg-blue-700 text-white text-[10px] font-bold"
+                                        >
+                                          + टोकन नोंदवा
+                                        </button>
+                                      ) : (
+                                        <span className="text-amber-600 text-[10px] font-bold">बाकी</span>
+                                      )}
+                                    </div>
                                   </td>
                                 </tr>
                               );

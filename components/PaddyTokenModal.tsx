@@ -57,6 +57,8 @@ export interface PaddyTokenPrefillFarmer {
   bankAccountNo?: string;
   ifscCode?: string;
   isTribal?: boolean;
+  suggestedBags?: number;
+  purchaseDate?: string;
 }
 
 export interface PaddyTokenModalProps {
@@ -294,16 +296,29 @@ const PaddyTokenModal: React.FC<PaddyTokenModalProps> = ({
 
     const targetSeason = prefillFarmer?.season || defaultSeasonCode;
     const { commonMsp } = getSeasonRates(targetSeason);
+    const hasPrefillDate = Boolean(
+      prefillFarmer?.purchaseDate && /^\d{4}-\d{2}-\d{2}$/.test(prefillFarmer.purchaseDate)
+    );
+    const prefillBagsCount =
+      prefillFarmer?.suggestedBags && prefillFarmer.suggestedBags > 0
+        ? Math.round(prefillFarmer.suggestedBags)
+        : 0;
+    const prefillWeightStr = prefillBagsCount > 0 ? (prefillBagsCount * activeBagWeight).toFixed(2) : '';
+    const prefillGrossStr =
+      prefillWeightStr && commonMsp > 0
+        ? String(Math.round(Number(prefillWeightStr) * commonMsp))
+        : '';
+
     setTkSeason(targetSeason);
     setMemberLookupSearch('');
     setSelectedSavedFarmerTag('');
     setTkTokenNo('');
-    setTkPurchaseDate(format(new Date(), 'yyyy-MM-dd'));
+    setTkPurchaseDate(hasPrefillDate ? prefillFarmer!.purchaseDate! : format(new Date(), 'yyyy-MM-dd'));
     setTkVariety('सामान्य (Common)');
-    setTkBags('');
-    setTkWeightQtl('');
+    setTkBags(prefillBagsCount > 0 ? String(prefillBagsCount) : '');
+    setTkWeightQtl(prefillWeightStr);
     setTkRatePerQtl(String(commonMsp));
-    setTkGrossAmount('');
+    setTkGrossAmount(prefillGrossStr);
     setTkPaidAmount('0');
     setTkPaymentDate('');
     setTkUtrRef('');
@@ -874,6 +889,11 @@ const PaddyTokenModal: React.FC<PaddyTokenModalProps> = ({
                 <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
                   महामंडळ ID: {tkPaddyFarmerId || '-'} {tkGovtFarmerId ? `• AgriStack ID: ${tkGovtFarmerId}` : ''}
                 </div>
+                {Boolean(prefillFarmer.suggestedBags && prefillFarmer.suggestedBags > 0) && (
+                  <div className="mt-1 inline-flex items-center gap-1 px-2 py-0.5 rounded bg-blue-50 dark:bg-blue-900/40 text-blue-700 dark:text-blue-300 text-[10px] font-bold w-fit">
+                    📋 नोटीसवरून {Math.round(prefillFarmer.suggestedBags!)} पोती व दिनांक भरले आहेत — कृपया टोकन क्र. व काटा वजन तपासा
+                  </div>
+                )}
               </div>
             ) : !editingToken ? (
               <div className="sm:col-span-2">

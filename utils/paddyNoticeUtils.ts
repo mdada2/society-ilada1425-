@@ -241,6 +241,176 @@ export const buildDailyNoticeWhatsappText = (
   return lines.join('\n');
 };
 
+export interface FarmerSeasonTokenSummary {
+  tokenCount: number;
+  actualBags: number;
+  actualQtl: number;
+  paidCount: number;
+}
+
+export interface FarmerPriorNoticeSummary {
+  noticeCount: number;
+  totalNoticedBags: number;
+  lastNoticeDate: string;
+  lastVillage: string;
+}
+
+export type NoticeEntryStatus = 'pending' | 'partial' | 'completed';
+
+export interface NoticeEntryComparison {
+  noticedBags: number;
+  actualBags: number;
+  actualQtl: number;
+  tokenCount: number;
+  status: NoticeEntryStatus;
+  bagsDiff: number;
+}
+
+export interface SavedNoticeComparisonSummary {
+  totalFarmers: number;
+  tokenizedFarmers: number;
+  pendingFarmers: number;
+  totalNoticedBags: number;
+  totalActualBags: number;
+  totalActualQtl: number;
+}
+
+const normalizeNoticeFarmerId = (id?: string): string =>
+  String(id || '').trim().toUpperCase();
+
+/**
+ * Aggregates token count, purchased bags, weight (Qtl), and paid status per farmer ID for a season.
+ */
+export const summarizeFarmerTokensInSeason = (
+  tokens: PaddyTokenRecord[],
+  season: string
+): Map<string, FarmerSeasonTokenSummary> => {
+  const map = new Map<string, FarmerSeasonTokenSummary>();
+  tokens.forEach(t => {
+    if (season !== 'ALL' && t.season !== season) return;
+    const key = normalizeNoticeFarmerId(t.paddyFarmerId);
+    if (!key) return;
+    const prev = map.get(key) || { tokenCount: 0, actualBags: 0, actualQtl: 0, paidCount: 0 };
+    const nextQtl = Number((prev.actualQtl + (Number(t.weightQtl) || 0)).toFixed(2));
+    map.set(key, {
+      tokenCount: prev.tokenCount + 1,
+      actualBags: prev.actualBags + Math.round(Number(t.bags) || 0),
+      actualQtl: nextQtl,
+      paidCount: prev.paidCount + (t.paymentStatus === 'Paid' ? 1 : 0)
+    });
+  });
+  return map;
+};
+
+/**
+ * Finds farmers already included in other saved daily notices in the selected season
+ * to prevent accidental duplicate scheduling while still allowing split deliveries.
+ */
+export const summarizeFarmerPriorNotices = (
+  notices: PaddyNoticeRecord[],
+  season: string,
+  excludeNoticeId?: string | null
+): Map<string, FarmerPriorNoticeSummary> => {
+  const map = new Map<string, FarmerPriorNoticeSummary>();
+  notices.forEach(n => {
+    if (n.noticeType !== 'daily_farmers') return;
+    if (excludeNoticeId && n.id === excludeNoticeId) return;
+    if (season !== 'ALL' && n.season && n.season !== season) return;
+    const noticeDate = n.noticeDate || '';
+    const noticeVillage = n.village || n.title || '';
+
+    (n.entries || []).forEach(entry => {
+      const key = normalizeNoticeFarmerId(entry.paddyFarmerId);
+      if (!key) return;
+      const prev = map.get(key);
+      const entryBags = Math.round(Number(entry.bags) || 0);
+      if (!prev) {
+        map.set(key, {
+          noticeCount: 1,
+          totalNoticedBags: entryBags,
+          lastNoticeDate: noticeDate,
+          lastVillage: entry.village || noticeVillage
+        });
+      } else {
+        const isNewer = noticeDate >= prev.lastNoticeDate;
+        map.set(key, {
+          noticeCount: prev.noticeCount + 1,
+          totalNoticedBags: prev.totalNoticedBags + entryBags,
+          lastNoticeDate: isNewer ? noticeDate : prev.lastNoticeDate,
+          lastVillage: isNewer ? (entry.village || noticeVillage) : prev.lastVillage
+        });
+      }
+    });
+  });
+  return map;
+};
+
+/**
+ * Compares one notice entry's planned bags against actual purchased tokens for that farmer.
+ */
+export const evaluateNoticeEntryComparison = (
+  entry: Pick<PaddyDailyNoticeEntry, 'paddyFarmerId' | 'bags'>,
+  tokenSummaryMap: Map<string, FarmerSeasonTokenSummary>
+): NoticeEntryComparison => {
+  const noticedBags = Math.round(Number(entry.bags) || 0);
+  const key = normalizeNoticeFarmerId(entry.paddyFarmerId);
+  const tok = key ? tokenSummaryMap.get(key) : undefined;
+  const tokenCount = tok?.tokenCount || 0;
+  const actualBags = tok?.actualBags || 0;
+  const actualQtl = tok?.actualQtl || 0;
+
+  let status: NoticeEntryStatus = 'pending';
+  if (tokenCount > 0) {
+    status = noticedBags > 0 && actualBags < noticedBags ? 'partial' : 'completed';
+  }
+
+  return {
+    noticedBags,
+    actualBags,
+    actualQtl,
+    tokenCount,
+    status,
+    bagsDiff: actualBags - noticedBags
+  };
+};
+
+/**
+ * Computes aggregate notice vs procurement progress across all entries of a saved daily notice.
+ */
+export const computeSavedNoticeComparisonSummary = (
+  entries: PaddyDailyNoticeEntry[],
+  tokenSummaryMap: Map<string, FarmerSeasonTokenSummary>
+): SavedNoticeComparisonSummary => {
+  let tokenizedFarmers = 0;
+  let totalNoticedBags = 0;
+  let totalActualBags = 0;
+  let totalActualQtl = 0;
+
+  const countedFarmerKeys = new Set<string>();
+  entries.forEach(e => {
+    const comp = evaluateNoticeEntryComparison(e, tokenSummaryMap);
+    totalNoticedBags += comp.noticedBags;
+    if (comp.tokenCount > 0) {
+      tokenizedFarmers += 1;
+      const key = normalizeNoticeFarmerId(e.paddyFarmerId);
+      if (key && !countedFarmerKeys.has(key)) {
+        countedFarmerKeys.add(key);
+        totalActualBags += comp.actualBags;
+        totalActualQtl += comp.actualQtl;
+      }
+    }
+  });
+
+  return {
+    totalFarmers: entries.length,
+    tokenizedFarmers,
+    pendingFarmers: Math.max(0, entries.length - tokenizedFarmers),
+    totalNoticedBags,
+    totalActualBags,
+    totalActualQtl: Number(totalActualQtl.toFixed(2))
+  };
+};
+
 export const resolveScheduleRowDates = (
   row: PaddyScheduleNoticeRow,
   colCount: number
