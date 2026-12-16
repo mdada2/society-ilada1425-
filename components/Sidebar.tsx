@@ -3,7 +3,7 @@ import React from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { LayoutDashboard, Users, UserCheck, IndianRupee, FileText, Settings, LogOut, X, Calculator, Handshake, Receipt, ShoppingBag, Cloud, CloudOff, AlertTriangle, RefreshCw, Loader2, Landmark, Truck, Package, Wrench, Search, Table2, ShieldCheck, UserCircle } from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import { canAccessRoute } from '../utils/accessControl';
+import { canAccessRoute, getDefaultRouteForAccess } from '../utils/accessControl';
 
 interface SidebarProps {
   isOpen: boolean;
@@ -26,6 +26,7 @@ const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose, onOpenSearch }) => {
     allMembersForAdmin,
   } = useApp();
   const location = useLocation();
+  const homeRoute = getDefaultRouteForAccess(currentAccess);
 
   const mainNavItems = [
     { path: '/my-account', label: 'माझे खाते', icon: <UserCircle size={22} />, shortLabel: 'माझे खाते', memberOnly: true },
@@ -112,22 +113,30 @@ const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose, onOpenSearch }) => {
         style={{ paddingTop: 'env(safe-area-inset-top, 0px)' }}
       >
         <div className="px-4 py-3 border-b border-ios-gray-800 flex items-center justify-between gap-2 shrink-0">
-          <div className="min-w-0">
-            <h1 className="text-xl font-bold text-ios-blue leading-tight truncate">Society Ilada</h1>
-            <p className="text-[11px] text-ios-gray-400 leading-tight mt-0.5 truncate">Management System</p>
-          </div>
-          <div className="flex items-center gap-2 shrink-0">
-            <div className="w-11 h-11 rounded-full overflow-hidden ring-2 ring-ios-blue/40 bg-amber-50 shadow-md shrink-0">
+          <Link
+            to={homeRoute}
+            onClick={() => {
+              onClose();
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            title="डॅशबोर्डवर जा (Dashboard)"
+            className="flex items-center justify-between gap-2 flex-1 min-w-0 group hover:opacity-90 active:scale-[0.98] transition cursor-pointer"
+          >
+            <div className="min-w-0">
+              <h1 className="text-xl font-bold text-ios-blue leading-tight truncate group-hover:text-blue-400 transition-colors">Society Ilada</h1>
+              <p className="text-[11px] text-ios-gray-400 leading-tight mt-0.5 truncate">Management System</p>
+            </div>
+            <div className="w-11 h-11 rounded-full overflow-hidden ring-2 ring-ios-blue/40 bg-amber-50 shadow-md shrink-0 group-hover:ring-blue-400 transition">
               <img
                 src="./icon-512.png"
                 alt="Society Ilada Logo"
                 className="w-full h-full object-cover scale-[1.03]"
               />
             </div>
-            <button onClick={onClose} className="md:hidden p-1 text-ios-gray-400 hover:text-white ios-touch" aria-label="Close sidebar">
-              <X size={20} />
-            </button>
-          </div>
+          </Link>
+          <button onClick={onClose} className="md:hidden p-1 text-ios-gray-400 hover:text-white ios-touch shrink-0" aria-label="Close sidebar">
+            <X size={20} />
+          </button>
         </div>
 
         {/* Global Quick Search Trigger (Admin only) */}
