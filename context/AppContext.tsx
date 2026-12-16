@@ -7,7 +7,9 @@ import {
   PaddyCommissionConfig, PaddySocietyBill, PaddyFarmerProfile, PaddyTokenRecord,
   CustomRegister, CustomRegisterRow, OfficialLetterRecord,
   PaddyNoticeRecord,
-  CurrentUserAccess, UserRole
+  CurrentUserAccess,
+  UserRole,
+  LoginSessionRecord
 } from '../types';
 import {
   db, auth, signInWithEmail, signUpWithEmail, signOutUser,
@@ -63,6 +65,24 @@ import {
   SyncDomainVersions,
   TrackedSyncState
 } from '../utils/cloudSyncPlanner';
+import {
+  buildSessionRecord,
+  detectLiveDeviceMetadata,
+  getOrCreateActiveSessionId,
+  getStoredCustomDeviceLabel,
+  isSessionRevoked,
+  LOGIN_SESSIONS_LOCAL_KEY,
+  markSessionLoggedOut,
+  parseDeviceMetadata,
+  ParsedDeviceMetadata,
+  pruneAndSortLoginSessions,
+  revokeLoginSessions,
+  rotateActiveSessionId,
+  SESSION_HEARTBEAT_INTERVAL_MS,
+  setStoredCustomDeviceLabel,
+  updateSessionCustomLabel,
+  upsertLoginSession
+} from '../utils/deviceSessionUtils';
 
 const MEMBER_CHUNK_SIZE = 800;
 const MEMBER_CHUNK_SLOTS = 10;
@@ -256,6 +276,12 @@ interface AppContextType {
     totalUsed: number;
     totalLimit: number;
   };
+  loginSessions: LoginSessionRecord[];
+  currentSessionId: string;
+  revokeLoginSession: (sessionId: string) => Promise<void>;
+  revokeAllOtherLoginSessions: () => Promise<number>;
+  updateLoginSessionLabel: (sessionId: string, label: string) => Promise<void>;
+  clearInactiveLoginHistory: () => Promise<void>;
 }
 
 export const defaultSettings: AppSettings = {
@@ -454,6 +480,25 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const syncDebounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const isCloudSyncedRef = useRef<boolean>(isCloudSynced);
   isCloudSyncedRef.current = isCloudSynced;
+
+  const [loginSessions, setLoginSessions] = useState<LoginSessionRecord[]>(() => {
+    try {
+      const saved = localStorage.getItem(LOGIN_SESSIONS_LOCAL_KEY);
+      return saved ? JSON.parse(saved) : [];
+    } catch {
+      return [];
+    }
+  });
+  const [currentSessionId, setCurrentSessionId] = useState<string>(() => getOrCreateActiveSessionId());
+  const currentSessionIdRef = useRef<string>(currentSessionId);
+  currentSessionIdRef.current = currentSessionId;
+  const loginSessionsRef = useRef<LoginSessionRecord[]>(loginSessions);
+  loginSessionsRef.current = loginSessions;
+  const isHandlingRemoteRevokeRef = useRef<boolean>(false);
+  const lastSessionHeartbeatRef = useRef<number>(0);
+  const deviceMetaRef = useRef<ParsedDeviceMetadata>(
+    parseDeviceMetadata({ isNativePlatform: Capacitor.isNativePlatform() })
+  );
 
   const settingsRef = useRef<AppSettings>(settings);
   settingsRef.current = settings;
@@ -842,6 +887,144 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     const unsubscribe = setupListener();
     return () => unsubscribe();
   }, [currentUser?.uid]);
+
+  // Real-time Login Session History & Remote Logout Listener (isolated in `ilada_sessions`)
+  const persistLoginSessionsToCloud = async (nextSessions: LoginSessionRecord[]) => {
+    const cleaned = pruneAndSortLoginSessions(nextSessions);
+    loginSessionsRef.current = cleaned;
+    setLoginSessions(cleaned);
+    safeLocalStorageSet(LOGIN_SESSIONS_LOCAL_KEY, JSON.stringify(cleaned));
+    if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+    try {
+      await setDoc(
+        doc(db, 'societies', 'ilada_sessions'),
+        JSON.parse(JSON.stringify({ sessions: cleaned, lastUpdated: Date.now() }))
+      );
+    } catch (err) {
+      console.warn('Login sessions cloud sync warning:', err);
+    }
+  };
+
+  useEffect(() => {
+    if (!isAuthenticated || !currentAccess) return;
+    let cancelled = false;
+
+    const triggerRemoteForcedLogout = async () => {
+      if (isHandlingRemoteRevokeRef.current) return;
+      isHandlingRemoteRevokeRef.current = true;
+      const rotatedId = rotateActiveSessionId();
+      currentSessionIdRef.current = rotatedId;
+      setCurrentSessionId(rotatedId);
+      lastSessionHeartbeatRef.current = 0;
+
+      showAppToast(
+        'इतर डिव्हाइसवरून हा सेशन लॉगआउट करण्यात आला आहे. सुरक्षिततेसाठी कृपया पुन्हा लॉगिन करा.',
+        'warning',
+        'रिमोट लॉगआउट'
+      );
+
+      try {
+        if (isLocalHost && !currentUser) {
+          setDevPreviewRole('logged_out');
+        } else {
+          setDevPreviewRole(null);
+          if (Capacitor.isNativePlatform()) {
+            await SocialLogin.logout({ provider: 'google' }).catch(() => {});
+          }
+          await signOutUser();
+        }
+      } finally {
+        setTimeout(() => {
+          isHandlingRemoteRevokeRef.current = false;
+        }, 1500);
+      }
+    };
+
+    const ensureCurrentSessionRegistered = async (remoteSessions: LoginSessionRecord[], forceRefresh = false) => {
+      if (cancelled || isHandlingRemoteRevokeRef.current) return;
+      const sid = currentSessionIdRef.current;
+      if (isSessionRevoked(remoteSessions, sid)) {
+        await triggerRemoteForcedLogout();
+        return;
+      }
+
+      const existing = remoteSessions.find(s => s.sessionId === sid);
+      const now = Date.now();
+      const customLbl = getStoredCustomDeviceLabel();
+      const needsModelUpgrade = Boolean(deviceMetaRef.current.deviceModel && existing && !existing.deviceModel);
+      const needsIdentityUpdate =
+        !existing ||
+        existing.userEmail !== currentAccess.email ||
+        existing.role !== currentAccess.role ||
+        existing.status !== 'active' ||
+        needsModelUpgrade;
+      const needsHeartbeat =
+        existing &&
+        now - Math.max(existing.lastSeenAt || 0, lastSessionHeartbeatRef.current) >= SESSION_HEARTBEAT_INTERVAL_MS;
+
+      if (!forceRefresh && !needsIdentityUpdate && !needsHeartbeat) return;
+
+      lastSessionHeartbeatRef.current = now;
+      const nextRec = buildSessionRecord({
+        sessionId: sid,
+        userEmail: currentAccess.email,
+        displayName: currentAccess.displayName,
+        role: currentAccess.role,
+        meta: deviceMetaRef.current,
+        customLabel: customLbl || undefined,
+        existing,
+        now
+      });
+      const updatedList = upsertLoginSession(remoteSessions, nextRec);
+      await persistLoginSessionsToCloud(updatedList);
+    };
+
+    detectLiveDeviceMetadata(Capacitor.isNativePlatform()).then(meta => {
+      if (cancelled) return;
+      const hadModel = Boolean(deviceMetaRef.current.deviceModel);
+      deviceMetaRef.current = meta;
+      if (meta.deviceModel && !hadModel) {
+        ensureCurrentSessionRegistered(loginSessionsRef.current, true);
+      }
+    });
+
+    const unsubSessions = onSnapshot(
+      doc(db, 'societies', 'ilada_sessions'),
+      (docSnap) => {
+        if (cancelled) return;
+        const remoteList: LoginSessionRecord[] =
+          docSnap.exists() && Array.isArray(docSnap.data()?.sessions)
+            ? docSnap.data().sessions
+            : [];
+        const sorted = pruneAndSortLoginSessions(remoteList);
+        loginSessionsRef.current = sorted;
+        setLoginSessions(sorted);
+        safeLocalStorageSet(LOGIN_SESSIONS_LOCAL_KEY, JSON.stringify(sorted));
+
+        if (isSessionRevoked(sorted, currentSessionIdRef.current)) {
+          triggerRemoteForcedLogout();
+          return;
+        }
+        ensureCurrentSessionRegistered(sorted);
+      },
+      (error) => {
+        console.warn('Login sessions listener warning:', error.code);
+        if (typeof navigator !== 'undefined' && !navigator.onLine) {
+          ensureCurrentSessionRegistered(loginSessionsRef.current);
+        }
+      }
+    );
+
+    const heartbeatTimer = setInterval(() => {
+      ensureCurrentSessionRegistered(loginSessionsRef.current);
+    }, SESSION_HEARTBEAT_INTERVAL_MS);
+
+    return () => {
+      cancelled = true;
+      unsubSessions();
+      clearInterval(heartbeatTimer);
+    };
+  }, [isAuthenticated, currentAccess?.email, currentAccess?.role, currentUser?.uid, isLocalHost]);
 
   // Season-isolated & auto-sharded Firestore listeners for Farmer Profiles & Paddy Tokens
   const seasonCodesKey = useMemo(() => {
@@ -1743,6 +1926,15 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         console.warn('Auto backup on logout warning:', e);
       }
     }
+    const sid = currentSessionIdRef.current;
+    if (sid) {
+      const nextSessions = markSessionLoggedOut(loginSessionsRef.current, sid);
+      await persistLoginSessionsToCloud(nextSessions);
+      const nextSid = rotateActiveSessionId();
+      currentSessionIdRef.current = nextSid;
+      setCurrentSessionId(nextSid);
+      lastSessionHeartbeatRef.current = 0;
+    }
     if (isLocalHost && !currentUser) {
       setDevPreviewRole('logged_out');
       return;
@@ -1752,6 +1944,54 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       await SocialLogin.logout({ provider: 'google' }).catch(() => {});
     }
     await signOutUser();
+  };
+
+  const revokeLoginSession = async (sessionId: string): Promise<void> => {
+    if (!guardWrite('admin')) return;
+    if (sessionId === currentSessionIdRef.current) {
+      showAppToast('सध्याचे डिव्हाइस लॉगआउट करण्यासाठी मुख्य Logout बटण वापरा.', 'info');
+      return;
+    }
+    const next = revokeLoginSessions(
+      loginSessionsRef.current,
+      new Set([sessionId]),
+      currentAccess?.email
+    );
+    await persistLoginSessionsToCloud(next);
+  };
+
+  const revokeAllOtherLoginSessions = async (): Promise<number> => {
+    if (!guardWrite('admin')) return 0;
+    const otherActiveIds = new Set<string>(
+      loginSessionsRef.current
+        .filter(s => s.status === 'active' && s.sessionId !== currentSessionIdRef.current)
+        .map(s => s.sessionId)
+    );
+    if (otherActiveIds.size === 0) return 0;
+    const next = revokeLoginSessions(
+      loginSessionsRef.current,
+      otherActiveIds,
+      currentAccess?.email
+    );
+    await persistLoginSessionsToCloud(next);
+    return otherActiveIds.size;
+  };
+
+  const updateLoginSessionLabel = async (sessionId: string, label: string): Promise<void> => {
+    if (!guardWrite('admin')) return;
+    if (sessionId === currentSessionIdRef.current) {
+      setStoredCustomDeviceLabel(label);
+    }
+    const next = updateSessionCustomLabel(loginSessionsRef.current, sessionId, label);
+    await persistLoginSessionsToCloud(next);
+  };
+
+  const clearInactiveLoginHistory = async (): Promise<void> => {
+    if (!guardWrite('admin')) return;
+    const kept = loginSessionsRef.current.filter(
+      s => s.status === 'active' || s.sessionId === currentSessionIdRef.current
+    );
+    await persistLoginSessionsToCloud(kept);
   };
 
   const resetPassword = async (email: string): Promise<void> => {
@@ -2740,7 +2980,13 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       addNclRecord, updateNclRecord, deleteNclRecord,
       addCustomRegister, updateCustomRegister, deleteCustomRegister, addCustomRegisterRow, updateCustomRegisterRow, deleteCustomRegisterRow,
       addPaddyNotice, updatePaddyNotice, deletePaddyNotice,
-      updateMember, updateMembers, updateSettings, updateLocalSettings, resetData, getMember, importMembers, syncToCloud, restoreFromCloud, getFullBackupData, restoreFromJsonBackup, getStorageMetrics, archivePastTransactions, startNewFinancialYear
+      updateMember, updateMembers, updateSettings, updateLocalSettings, resetData, getMember, importMembers, syncToCloud, restoreFromCloud, getFullBackupData, restoreFromJsonBackup, getStorageMetrics, archivePastTransactions, startNewFinancialYear,
+      loginSessions: currentAccess?.isAdmin ? loginSessions : [],
+      currentSessionId,
+      revokeLoginSession,
+      revokeAllOtherLoginSessions,
+      updateLoginSessionLabel,
+      clearInactiveLoginHistory
     }}>
       {children}
     </AppContext.Provider>

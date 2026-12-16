@@ -613,6 +613,27 @@ export interface LocalSettings {
   aiBlurStrength: 'none' | 'sm' | 'md' | 'xl' | '2xl';
 }
 
+export type DeviceCategory = 'desktop' | 'mobile' | 'tablet';
+
+export interface LoginSessionRecord {
+  sessionId: string;
+  userEmail: string;
+  displayName?: string;
+  role: UserRole;
+  deviceCategory: DeviceCategory;
+  deviceLabel: string;
+  customLabel?: string;
+  osName: string;
+  browserName: string;
+  deviceModel?: string;
+  isNativeApp?: boolean;
+  status: 'active' | 'logged_out' | 'revoked';
+  loginAt: number;
+  lastSeenAt: number;
+  loggedOutAt?: number;
+  revokedByEmail?: string;
+}
+
 export interface LoanCalculationResult {
   interest: number;
   breakdown: string[];

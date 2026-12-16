@@ -5,7 +5,8 @@ import {
     Lock, Unlock, Moon, Sun, Monitor, Download, Upload, HardDrive,
     CalendarRange, Loader2, Check, AlertTriangle, AlertCircle, Copy,
     CloudDownload, RefreshCw, Sliders, Bot, Smartphone, CheckCircle2,
-    ShieldCheck, Palette, Percent, Eye, EyeOff, Archive, ExternalLink
+    ShieldCheck, Palette, Percent, Eye, EyeOff, Archive, ExternalLink,
+    LogOut, History, Clock, Edit3, Trash2, X, Tablet
 } from 'lucide-react';
 import { ThemeMode } from '../types';
 import { format } from 'date-fns';
@@ -110,6 +111,12 @@ const Settings = () => {
         archivePastTransactions,
         startNewFinancialYear,
         currentAccess,
+        loginSessions,
+        currentSessionId,
+        revokeLoginSession,
+        revokeAllOtherLoginSessions,
+        updateLoginSessionLabel,
+        clearInactiveLoginHistory,
     } = useApp();
     const { showConfirm, showToast } = useDialog();
 
@@ -120,6 +127,10 @@ const Settings = () => {
     const [isRestoringCloud, setIsRestoringCloud] = useState(false);
     const [isArchiving, setIsArchiving] = useState(false);
     const [editingProvider, setEditingProvider] = useState<string | null>(null);
+    const [editingSessionId, setEditingSessionId] = useState<string | null>(null);
+    const [sessionLabelDraft, setSessionLabelDraft] = useState('');
+    const [isRevokingSessions, setIsRevokingSessions] = useState(false);
+    const [showAllSessions, setShowAllSessions] = useState(false);
 
     // Draft interest rate inputs so multi-digit typing never pops up confirm per keystroke
     const savedFirstRate = settings.firstYearInterestRate ?? 6;
@@ -1421,7 +1432,302 @@ const Settings = () => {
 
                             {/* User Access & Google Login Manager */}
                             {currentAccess?.isAdmin ? (
-                                <UserAccessManager />
+                                <>
+                                    <UserAccessManager />
+
+                                    {/* Login History & Remote Device Logout Card */}
+                                    {(() => {
+                                        const otherActiveSessions = loginSessions.filter(
+                                            s => s.status === 'active' && s.sessionId !== currentSessionId
+                                        );
+                                        const activeCount = loginSessions.filter(s => s.status === 'active').length;
+                                        const inactiveCount = loginSessions.filter(
+                                            s => s.status !== 'active' && s.sessionId !== currentSessionId
+                                        ).length;
+                                        const visibleSessions = showAllSessions
+                                            ? loginSessions
+                                            : loginSessions.slice(0, 6);
+
+                                        return (
+                                            <div className="bg-white dark:bg-slate-800 p-4 sm:p-5 rounded-2xl shadow-sm border border-slate-200/80 dark:border-slate-700 space-y-4">
+                                                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                                                    <div>
+                                                        <h3 className="font-bold text-base md:text-lg flex items-center gap-2 text-slate-800 dark:text-white">
+                                                            <History size={19} className="text-indigo-600 dark:text-indigo-400" />
+                                                            Login हिस्ट्री व सक्रिय डिव्हाइस (PC / मोबाईल)
+                                                        </h3>
+                                                        <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                                                            कोणत्या PC किंवा मोबाईलवर App लॉगिन आहे ते पहा आणि एका क्लिकमध्ये इतर डिव्हाइसवरून Logout करा
+                                                        </p>
+                                                    </div>
+
+                                                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                                                        <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
+                                                            सक्रिय: {activeCount} डिव्हाइस
+                                                        </span>
+                                                        {otherActiveSessions.length > 0 && (
+                                                            <button
+                                                                type="button"
+                                                                disabled={isRevokingSessions}
+                                                                onClick={async () => {
+                                                                    const ok = await showConfirm({
+                                                                        title: 'Logout Other Devices',
+                                                                        titleMr: 'इतर सर्व डिव्हाइस लॉगआउट करायची?',
+                                                                        message: `Log out ${otherActiveSessions.length} other active device(s)?`,
+                                                                        messageMr: `सध्याचे हे डिव्हाइस सोडून इतर ${otherActiveSessions.length} सक्रिय डिव्हाइसवरून App तात्काळ लॉगआउट होईल. पुढे जायचे का?`,
+                                                                        icon: '📱',
+                                                                        confirmText: 'Logout All Others',
+                                                                        confirmTextMr: 'होय, सर्व Logout करा',
+                                                                        cancelTextMr: 'रद्द करा',
+                                                                        confirmColor: 'red',
+                                                                    });
+                                                                    if (!ok) return;
+                                                                    setIsRevokingSessions(true);
+                                                                    try {
+                                                                        const count = await revokeAllOtherLoginSessions();
+                                                                        showToast(
+                                                                            `${count} इतर डिव्हाइसवरून लॉगआउट आदेश पाठवला!`,
+                                                                            'success',
+                                                                            'रिमोट लॉगआउट'
+                                                                        );
+                                                                    } finally {
+                                                                        setIsRevokingSessions(false);
+                                                                    }
+                                                                }}
+                                                                className="px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-sm transition disabled:opacity-50"
+                                                            >
+                                                                <LogOut size={13} /> इतर सर्व Logout ({otherActiveSessions.length})
+                                                            </button>
+                                                        )}
+                                                    </div>
+                                                </div>
+
+                                                {visibleSessions.length === 0 ? (
+                                                    <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-900/50 border border-dashed border-slate-300 dark:border-slate-700 text-center text-xs text-slate-500">
+                                                        सध्याच्या सेशनची नोंद तयार होत आहे...
+                                                    </div>
+                                                ) : (
+                                                    <div className="space-y-2.5">
+                                                        {visibleSessions.map(sess => {
+                                                            const isThisDevice = sess.sessionId === currentSessionId;
+                                                            const isActive = sess.status === 'active';
+                                                            const isEditingLabel = editingSessionId === sess.sessionId;
+                                                            const DeviceIcon =
+                                                                sess.deviceCategory === 'mobile'
+                                                                    ? Smartphone
+                                                                    : sess.deviceCategory === 'tablet'
+                                                                    ? Tablet
+                                                                    : Monitor;
+                                                            const roleLabel =
+                                                                sess.role === 'admin'
+                                                                    ? 'Admin'
+                                                                    : sess.role === 'limited_entry'
+                                                                    ? 'Limited'
+                                                                    : 'Member';
+
+                                                            return (
+                                                                <div
+                                                                    key={sess.sessionId}
+                                                                    className={`p-3 rounded-xl border transition flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+                                                                        isThisDevice
+                                                                            ? 'bg-emerald-50/50 dark:bg-emerald-950/20 border-emerald-200 dark:border-emerald-800'
+                                                                            : isActive
+                                                                            ? 'bg-slate-50/80 dark:bg-slate-900/50 border-slate-200 dark:border-slate-700'
+                                                                            : 'bg-slate-50/40 dark:bg-slate-900/20 border-slate-200/70 dark:border-slate-800 opacity-80'
+                                                                    }`}
+                                                                >
+                                                                    <div className="flex items-start gap-3 min-w-0">
+                                                                        <div
+                                                                            className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 mt-0.5 ${
+                                                                                isThisDevice
+                                                                                    ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/60 dark:text-emerald-300'
+                                                                                    : isActive
+                                                                                    ? 'bg-indigo-100 text-indigo-700 dark:bg-indigo-900/60 dark:text-indigo-300'
+                                                                                    : 'bg-slate-200 text-slate-500 dark:bg-slate-800 dark:text-slate-400'
+                                                                            }`}
+                                                                        >
+                                                                            <DeviceIcon size={18} />
+                                                                        </div>
+                                                                        <div className="min-w-0 space-y-1">
+                                                                            {isEditingLabel ? (
+                                                                                <div className="flex flex-wrap items-center gap-1.5">
+                                                                                    <input
+                                                                                        type="text"
+                                                                                        value={sessionLabelDraft}
+                                                                                        onChange={e => setSessionLabelDraft(e.target.value)}
+                                                                                        placeholder="उदा. ऑफिस संगणक / सचिवाचा फोन"
+                                                                                        maxLength={40}
+                                                                                        className="px-2.5 py-1 text-xs border dark:border-slate-600 rounded-lg bg-white dark:bg-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-indigo-500"
+                                                                                    />
+                                                                                    <button
+                                                                                        type="button"
+                                                                                        onClick={async () => {
+                                                                                            await updateLoginSessionLabel(sess.sessionId, sessionLabelDraft);
+                                                                                            setEditingSessionId(null);
+                                                                                            showToast('डिव्हाइसचे नाव जतन झाले!', 'success');
+                                                                                        }}
+                                                                                        className="px-2 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold inline-flex items-center gap-1"
+                                                                                    >
+                                                                                        <Check size={12} /> जतन
+                                                                                    </button>
+                                                                                    <button
+                                                                                        type="button"
+                                                                                        onClick={() => setEditingSessionId(null)}
+                                                                                        className="p-1 text-slate-500 hover:text-slate-700"
+                                                                                        aria-label="रद्द करा"
+                                                                                    >
+                                                                                        <X size={14} />
+                                                                                    </button>
+                                                                                </div>
+                                                                            ) : (
+                                                                                <div className="flex flex-wrap items-center gap-1.5">
+                                                                                    <span className="font-bold text-xs sm:text-sm text-slate-800 dark:text-white break-words">
+                                                                                        {sess.customLabel || sess.deviceLabel}
+                                                                                    </span>
+                                                                                    {isThisDevice && (
+                                                                                        <span className="px-1.5 py-0.5 rounded bg-emerald-600 text-white text-[10px] font-bold">
+                                                                                            ✓ हे सध्याचे डिव्हाइस
+                                                                                        </span>
+                                                                                    )}
+                                                                                    {sess.status === 'active' ? (
+                                                                                        <span className="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-700 dark:bg-emerald-900/50 dark:text-emerald-300 text-[10px] font-bold">
+                                                                                            ● सक्रिय
+                                                                                        </span>
+                                                                                    ) : sess.status === 'revoked' ? (
+                                                                                        <span className="px-1.5 py-0.5 rounded bg-rose-100 text-rose-700 dark:bg-rose-900/40 dark:text-rose-300 text-[10px] font-bold">
+                                                                                            रिमोट लॉगआउट
+                                                                                        </span>
+                                                                                    ) : (
+                                                                                        <span className="px-1.5 py-0.5 rounded bg-slate-200 text-slate-600 dark:bg-slate-700 dark:text-slate-300 text-[10px] font-bold">
+                                                                                            लॉगआउट
+                                                                                        </span>
+                                                                                    )}
+                                                                                    {sess.deviceModel && (
+                                                                                        <span className="px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-700 dark:bg-indigo-900/40 dark:text-indigo-300 text-[10px] font-mono font-bold">
+                                                                                            {sess.deviceModel}
+                                                                                        </span>
+                                                                                    )}
+                                                                                </div>
+                                                                            )}
+
+                                                                            {sess.customLabel && (
+                                                                                <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                                                                                    {sess.deviceLabel}
+                                                                                </div>
+                                                                            )}
+
+                                                                            <div className="text-[11px] text-slate-500 dark:text-slate-400 flex flex-wrap items-center gap-x-3 gap-y-0.5">
+                                                                                <span className="font-mono text-slate-700 dark:text-slate-300">
+                                                                                    {sess.userEmail} ({roleLabel})
+                                                                                </span>
+                                                                                <span className="inline-flex items-center gap-1">
+                                                                                    <Clock size={10} /> लॉगिन: {format(new Date(sess.loginAt), 'dd-MM-yy hh:mm a')}
+                                                                                </span>
+                                                                                <span>
+                                                                                    सक्रिय: {format(new Date(sess.lastSeenAt), 'dd-MM-yy hh:mm a')}
+                                                                                </span>
+                                                                                {sess.loggedOutAt && sess.status !== 'active' && (
+                                                                                    <span>
+                                                                                        बंद: {format(new Date(sess.loggedOutAt), 'dd-MM-yy hh:mm a')}
+                                                                                    </span>
+                                                                                )}
+                                                                            </div>
+                                                                        </div>
+                                                                    </div>
+
+                                                                    <div className="flex items-center gap-1.5 shrink-0 self-end sm:self-center">
+                                                                        {!isEditingLabel && (
+                                                                            <button
+                                                                                type="button"
+                                                                                onClick={() => {
+                                                                                    setEditingSessionId(sess.sessionId);
+                                                                                    setSessionLabelDraft(sess.customLabel || '');
+                                                                                }}
+                                                                                className="px-2 py-1 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 text-[11px] font-bold flex items-center gap-1"
+                                                                                title="डिव्हाइसला ओळखण्यासाठी नाव द्या"
+                                                                            >
+                                                                                <Edit3 size={12} /> नाव द्या
+                                                                            </button>
+                                                                        )}
+                                                                        {isActive && !isThisDevice && (
+                                                                            <button
+                                                                                type="button"
+                                                                                onClick={async () => {
+                                                                                    const label = sess.customLabel || sess.deviceLabel;
+                                                                                    const ok = await showConfirm({
+                                                                                        title: 'Remote Device Logout',
+                                                                                        titleMr: 'या डिव्हाइसवरून Logout करायचे?',
+                                                                                        message: `Force logout "${label}"?`,
+                                                                                        messageMr: `"${label}" (${sess.userEmail}) हा सेशन तात्काळ बंद करून त्या डिव्हाइसवरून लॉगआउट करायचे का?`,
+                                                                                        icon: '🔒',
+                                                                                        confirmText: 'Logout Device',
+                                                                                        confirmTextMr: 'होय, Logout करा',
+                                                                                        cancelTextMr: 'रद्द',
+                                                                                        confirmColor: 'red',
+                                                                                    });
+                                                                                    if (!ok) return;
+                                                                                    await revokeLoginSession(sess.sessionId);
+                                                                                    showToast(`"${label}" वरून रिमोट लॉगआउट पाठवला आहे.`, 'success', 'सेशन बंद');
+                                                                                }}
+                                                                                className="px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 dark:bg-rose-900/30 dark:hover:bg-rose-900/50 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800 text-[11px] font-bold flex items-center gap-1 transition"
+                                                                            >
+                                                                                <LogOut size={12} /> Logout करा
+                                                                            </button>
+                                                                        )}
+                                                                    </div>
+                                                                </div>
+                                                            );
+                                                        })}
+                                                    </div>
+                                                )}
+
+                                                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t dark:border-slate-700">
+                                                    <div className="flex flex-wrap items-center gap-2">
+                                                        {loginSessions.length > 6 && (
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => setShowAllSessions(s => !s)}
+                                                                className="text-xs font-bold text-indigo-600 dark:text-indigo-400 hover:underline"
+                                                            >
+                                                                {showAllSessions
+                                                                    ? 'कमी नोंदी पहा'
+                                                                    : `सर्व ${loginSessions.length} लॉगिन नोंदी पहा`}
+                                                            </button>
+                                                        )}
+                                                        {inactiveCount > 0 && (
+                                                            <button
+                                                                type="button"
+                                                                onClick={async () => {
+                                                                    const ok = await showConfirm({
+                                                                        title: 'Clear Inactive History',
+                                                                        titleMr: 'जुनी लॉगआउट हिस्ट्री साफ करायची?',
+                                                                        message: `Remove ${inactiveCount} inactive session entries?`,
+                                                                        messageMr: `अलीकडील ${inactiveCount} बंद झालेल्या (Logged out / Revoked) लॉगिन नोंदी काढायच्या का? (सक्रिय डिव्हाइस राहतील.)`,
+                                                                        icon: '🧹',
+                                                                        confirmText: 'Clear',
+                                                                        confirmTextMr: 'होय, साफ करा',
+                                                                        cancelTextMr: 'रद्द',
+                                                                        confirmColor: 'amber',
+                                                                    });
+                                                                    if (ok) {
+                                                                        await clearInactiveLoginHistory();
+                                                                        showToast('जुनी निष्क्रिय Login हिस्ट्री साफ केली.', 'info');
+                                                                    }
+                                                                }}
+                                                                className="text-xs font-bold text-slate-500 hover:text-rose-600 dark:text-slate-400 inline-flex items-center gap-1"
+                                                            >
+                                                                <Trash2 size={12} /> जुनी हिस्ट्री साफ करा ({inactiveCount})
+                                                            </button>
+                                                        )}
+                                                    </div>
+                                                    <span className="text-[10px] text-slate-400 dark:text-slate-500">
+                                                        टीप: काही मोबाईल ब्राउझर गोपनीयतेमुळे अचूक मॉडेल लपवतात; आपण &quot;नाव द्या&quot; ने डिव्हाइस ओळख ठेवू शकता.
+                                                    </span>
+                                                </div>
+                                            </div>
+                                        );
+                                    })()}
+                                </>
                             ) : (
                                 <div className="bg-white dark:bg-slate-800 p-5 rounded-2xl border border-slate-200 dark:border-slate-700 text-xs text-slate-500 text-center">
                                     वापरकर्ता प्रवेश व Google Sign-In नियंत्रण फक्त मुख्य Admin साठी उपलब्ध आहे.
