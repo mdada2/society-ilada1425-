@@ -465,22 +465,23 @@ function ReportTable<T extends { id?: string | number }>({
                 </table>
             </div>
 
-            {/* Footer / Pagination (simplified for now) */}
-            <div className="px-3.5 py-2.5 border-t dark:border-slate-700 bg-slate-50 dark:bg-slate-900 rounded-b-xl text-xs text-slate-500 dark:text-slate-400 flex justify-between">
+            {/* Footer / Pagination */}
+            <div className="px-3.5 py-2.5 border-t dark:border-slate-700 bg-slate-50 dark:bg-slate-900 rounded-b-xl text-xs text-slate-500 dark:text-slate-400 flex items-center justify-between gap-2">
                 <span>Showing {sortedData.length} entries</span>
-                <span>{title} System Report</span>
+                <div className="flex items-center gap-3">
+                    {showScroll && (
+                        <button
+                            type="button"
+                            onClick={scrollToTop}
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-blue-50 dark:bg-blue-900/40 text-blue-600 dark:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-900/60 font-bold transition print:hidden"
+                            title="टेबलच्या वर जा (Scroll Table Top)"
+                        >
+                            <ArrowUp size={12} /> वर जा
+                        </button>
+                    )}
+                    <span>{title} System Report</span>
+                </div>
             </div>
-            
-            {/* Scroll to Top Button */}
-            {showScroll && (
-                <button
-                    onClick={scrollToTop}
-                    className="absolute bottom-16 right-6 p-3 bg-blue-600 hover:bg-blue-700 text-white rounded-full shadow-xl transition-all z-50 animate-fade-in-up"
-                    title="वर जा (Scroll to Top)"
-                >
-                    <ArrowUp size={24} />
-                </button>
-            )}
         </div>
     );
 }

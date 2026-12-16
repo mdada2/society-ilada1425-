@@ -25,13 +25,17 @@ export const resolveColumnLabel = (
 export const inferCustomColumnType = (label: string): CustomRegisterColumn['type'] => {
   const s = label.trim().toLowerCase();
   if (/(दिनांक|तारीख|मुदत|date|dob)/i.test(s)) return 'date';
-  if (/(शेतकऱ्याचे\s*नाव|शेतकरी\s*नाव|farmer\s*name|सभासदाचे\s*नाव|सभासद\s*नाव|member\s*name)/i.test(s)) {
+  if (/(शेतकऱ्याचे\s*नाव|शेतकरी\s*नाव|farmer\s*name)/i.test(s)) {
     return 'farmer';
   }
+  if (/(सभासदाचे\s*नाव|सभासद\s*नाव|खातेदार|कर्जदार|member\s*name)/i.test(s)) {
+    return 'member';
+  }
   if (
-    /(रक्कम|पैसे|रुपये|पोती|पोते|वजन|क्विंटल|दर|संख्या|नग|किंमत|एकर|हेक्टर|आराजी|एकूण|जमा|बाकी|टक्के|टक्केवारी|कमिशन|व्याज|सरासरी|%|amount|qty|quantity|bags|weight|qtl|price|rate|total|count|area|hector|hectare|percent|pct|avg|rs|₹)/i.test(
+    /(रक्कम|पैसे|रुपये|पोती|पोते|वजन|क्विंटल|दर|संख्या|नग|किंमत|एकर|हेक्टर|आराजी|एकूण|जमा|बाकी|थकबाकी|कर्ज|मुद्दल|व्याज|शेअर्स|शेअर|भागभांडवल|बचत|ठेव|टक्के|टक्केवारी|कमिशन|सरासरी|%|amount|qty|quantity|bags|weight|qtl|price|rate|total|count|area|hector|hectare|acre|acres|loan|principal|interest|share|shares|saving|savings|fd|due|balance|percent|pct|avg|rs|₹)/i.test(
       s
-    )
+    ) &&
+    !/(खाते\s*क्र|account\s*no|खाते\s*नंबर|दिनांक|तारीख|date)/i.test(s)
   ) {
     return 'number';
   }
@@ -188,6 +192,30 @@ export const computeCustomRegisterTable = (
   });
 
   return { evaluatedRows, totals, averages };
+};
+
+/**
+ * Moves a custom register column from `fromIdx` to `toIdx` while returning a new array.
+ * Returns the original array unchanged if either index is out of bounds or equal.
+ */
+export const reorderCustomColumns = (
+  columns: CustomRegisterColumn[],
+  fromIdx: number,
+  toIdx: number
+): CustomRegisterColumn[] => {
+  if (
+    fromIdx === toIdx ||
+    fromIdx < 0 ||
+    toIdx < 0 ||
+    fromIdx >= columns.length ||
+    toIdx >= columns.length
+  ) {
+    return columns;
+  }
+  const next = [...columns];
+  const [moved] = next.splice(fromIdx, 1);
+  next.splice(toIdx, 0, moved);
+  return next;
 };
 
 export const getColumnLetter = (index: number): string => {

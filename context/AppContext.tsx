@@ -51,9 +51,22 @@ import {
   sanitizeFirestoreKeyPart as sanitizeSeasonCode,
   splitStringByUtf8Bytes
 } from '../utils/firestoreStorageUtils';
+import {
+  bumpDomainVersions,
+  createEmptyDomainVersions,
+  diffTrackedAppState,
+  hasPendingSyncWork,
+  markVersionsSynced,
+  selectPendingSyncWork,
+  shouldApplyRemoteSnapshot,
+  SyncDomainKey,
+  SyncDomainVersions,
+  TrackedSyncState
+} from '../utils/cloudSyncPlanner';
 
 const MEMBER_CHUNK_SIZE = 800;
 const MEMBER_CHUNK_SLOTS = 10;
+const FAST_SYNC_DEBOUNCE_MS = 1200;
 
 const safeLocalStorageSet = (key: string, value: string): boolean => {
   try {
@@ -430,6 +443,71 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const lastCloudTimestamp = useRef<number>(0);
   const membersChunksRef = useRef<Member[][]>(Array.from({ length: MEMBER_CHUNK_SLOTS }, () => []));
 
+  const domainVersionsRef = useRef<SyncDomainVersions>(createEmptyDomainVersions());
+  const syncedVersionsRef = useRef<SyncDomainVersions>(createEmptyDomainVersions());
+  const cloudOriginatedObjectsRef = useRef<WeakSet<object>>(new WeakSet());
+  const lastAppliedDocTsRef = useRef<Record<string, number>>({});
+  const myPushTimestampsRef = useRef<Set<number>>(new Set());
+  const lastGeneratedPushTsRef = useRef<number>(0);
+  const isSyncingRef = useRef<boolean>(false);
+  const pendingResyncAfterFlightRef = useRef<boolean>(false);
+  const syncDebounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const isCloudSyncedRef = useRef<boolean>(isCloudSynced);
+  isCloudSyncedRef.current = isCloudSynced;
+
+  const settingsRef = useRef<AppSettings>(settings);
+  settingsRef.current = settings;
+  const rawProfilesRef = useRef<PaddyFarmerProfile[]>(rawPaddyFarmerProfiles);
+  rawProfilesRef.current = rawPaddyFarmerProfiles;
+  const rawTokensRef = useRef<PaddyTokenRecord[]>(rawPaddyTokens);
+  rawTokensRef.current = rawPaddyTokens;
+
+  const markCloudOriginated = <T,>(val: T): T => {
+    if (val && typeof val === 'object') {
+      cloudOriginatedObjectsRef.current.add(val as unknown as object);
+    }
+    return val;
+  };
+
+  const nextMonotonicPushTimestamp = (): number => {
+    const ts = Math.max(Date.now(), lastGeneratedPushTsRef.current + 1);
+    lastGeneratedPushTsRef.current = ts;
+    myPushTimestampsRef.current.add(ts);
+    if (myPushTimestampsRef.current.size > 30) {
+      const oldest = myPushTimestampsRef.current.values().next().value;
+      if (oldest !== undefined) myPushTimestampsRef.current.delete(oldest);
+    }
+    return ts;
+  };
+
+  const currentTrackedState: TrackedSyncState = {
+    members,
+    activeTransactions,
+    archivedTransactions,
+    meetings,
+    paddyPurchases,
+    paddySeasons,
+    dispatches,
+    paddyDOs,
+    inventoryAdjustments,
+    paddyCommissionConfigs,
+    paddySocietyBills,
+    rawPaddyFarmerProfiles,
+    rawPaddyTokens,
+    societyBanks,
+    auditNotes,
+    officialLetters,
+    staffSalaries,
+    nclRecords,
+    customRegisters,
+    paddyNotices,
+    settings
+  };
+  const latestTrackedStateRef = useRef<TrackedSyncState>(currentTrackedState);
+  latestTrackedStateRef.current = currentTrackedState;
+  const prevTrackedStateRef = useRef<TrackedSyncState>(currentTrackedState);
+  const hasBootstrappedEffectRef = useRef<boolean>(false);
+
   const loadActiveTxnFromCloudData = async (data: any): Promise<Transaction[]> => {
     if (data?.formatVersion === 2 && typeof data?.chunkCount === 'number') {
       const snaps = await Promise.all(
@@ -618,23 +696,26 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     const setupListener = () => {
       const unsubCore = onSnapshot(doc(db, "societies", "ilada_main"), (docSnap) => {
         retryCount = 0;
+        isInitialized.current = true;
         if (docSnap.exists()) {
           const data = docSnap.data();
-          const cloudTS = data.lastUpdated || 0;
-          if (cloudTS > lastCloudTimestamp.current) {
-            lastCloudTimestamp.current = cloudTS;
-            isRestoring.current = true;
-            if (data.meetings) setMeetings(data.meetings);
-            if (data.societyBanks) setSocietyBanks(data.societyBanks);
-            if (data.auditNotes) setAuditNotes(data.auditNotes);
-            if (data.officialLetters) setOfficialLetters(data.officialLetters);
-            if (data.settings) setSettings(prev => ({ ...prev, ...data.settings }));
-            setIsCloudSynced(true);
-            isInitialized.current = true;
-            setTimeout(() => { isRestoring.current = false; }, 1000);
+          const cloudTS = Number(data.lastUpdated) || 0;
+          if (shouldApplyRemoteSnapshot('core', cloudTS, myPushTimestampsRef.current, lastAppliedDocTsRef.current)) {
+            lastAppliedDocTsRef.current['core'] = Math.max(0, cloudTS);
+            if (cloudTS > lastCloudTimestamp.current) lastCloudTimestamp.current = cloudTS;
+            if (data.meetings) setMeetings(markCloudOriginated(data.meetings));
+            if (data.societyBanks) setSocietyBanks(markCloudOriginated(data.societyBanks));
+            if (data.auditNotes) setAuditNotes(markCloudOriginated(data.auditNotes));
+            if (data.officialLetters) setOfficialLetters(markCloudOriginated(data.officialLetters));
+            if (data.settings) {
+              const mergedSettings = markCloudOriginated({ ...settingsRef.current, ...data.settings });
+              settingsRef.current = mergedSettings;
+              setSettings(mergedSettings);
+            }
+          } else if (myPushTimestampsRef.current.has(cloudTS)) {
+            lastAppliedDocTsRef.current['core'] = Math.max(lastAppliedDocTsRef.current['core'] || 0, cloudTS);
           }
-        } else {
-          isInitialized.current = true;
+          setIsCloudSynced(!hasPendingSyncWork(domainVersionsRef.current, syncedVersionsRef.current));
         }
       }, (error) => {
         console.warn('Firebase connection error (core):', error.code);
@@ -658,16 +739,17 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         onSnapshot(doc(db, "societies", `ilada_main_members_${chunkIndex}`), (docSnap) => {
           if (docSnap.exists()) {
             const data = docSnap.data();
-            const cloudTS = data.lastUpdated || 0;
-            if (cloudTS > (lastCloudTimestamp.current - 5000)) {
-              isRestoring.current = true;
+            const cloudTS = Number(data.lastUpdated) || 0;
+            const docKey = `members_${chunkIndex}`;
+            if (shouldApplyRemoteSnapshot(docKey, cloudTS, myPushTimestampsRef.current, lastAppliedDocTsRef.current)) {
+              lastAppliedDocTsRef.current[docKey] = Math.max(0, cloudTS);
               membersChunksRef.current[chunkIndex] = data.members || [];
-              
               const allMembers = membersChunksRef.current.flat();
               if (allMembers.length > 0) {
-                setMembers(allMembers);
+                setMembers(markCloudOriginated(allMembers));
               }
-              setTimeout(() => { isRestoring.current = false; }, 1000);
+            } else if (myPushTimestampsRef.current.has(cloudTS)) {
+              lastAppliedDocTsRef.current[docKey] = Math.max(lastAppliedDocTsRef.current[docKey] || 0, cloudTS);
             }
           }
         }, (error) => { console.warn(`Firebase error (members chunk ${chunkIndex}):`, error.code); })
@@ -677,14 +759,15 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       const unsubMembers = onSnapshot(doc(db, "societies", "ilada_main_members"), (docSnap) => {
         if (docSnap.exists()) {
           const data = docSnap.data();
-          const cloudTS = data.lastUpdated || 0;
-          if (cloudTS > (lastCloudTimestamp.current - 5000)) {
+          const cloudTS = Number(data.lastUpdated) || 0;
+          if (shouldApplyRemoteSnapshot('members_legacy', cloudTS, myPushTimestampsRef.current, lastAppliedDocTsRef.current)) {
+            lastAppliedDocTsRef.current['members_legacy'] = Math.max(0, cloudTS);
             // Only use legacy if chunks haven't loaded any members
-            if (membersChunksRef.current.flat().length === 0) {
-              isRestoring.current = true;
-              if (data.members) setMembers(data.members);
-              setTimeout(() => { isRestoring.current = false; }, 1000);
+            if (membersChunksRef.current.flat().length === 0 && data.members) {
+              setMembers(markCloudOriginated(data.members));
             }
+          } else if (myPushTimestampsRef.current.has(cloudTS)) {
+            lastAppliedDocTsRef.current['members_legacy'] = Math.max(lastAppliedDocTsRef.current['members_legacy'] || 0, cloudTS);
           }
         }
       }, (error) => { console.warn('Firebase connection error (members):', error.code); });
@@ -692,16 +775,17 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       const unsubTxn = onSnapshot(doc(db, "societies", "ilada_main_txn"), async (docSnap) => {
         if (docSnap.exists()) {
           const data = docSnap.data();
-          const cloudTS = data.lastUpdated || 0;
-          if (cloudTS > (lastCloudTimestamp.current - 5000)) {
-            isRestoring.current = true;
+          const cloudTS = Number(data.lastUpdated) || 0;
+          if (shouldApplyRemoteSnapshot('txn', cloudTS, myPushTimestampsRef.current, lastAppliedDocTsRef.current)) {
+            lastAppliedDocTsRef.current['txn'] = Math.max(0, cloudTS);
             try {
               const loadedTxns = await loadActiveTxnFromCloudData(data);
-              setActiveTransactions(loadedTxns);
+              setActiveTransactions(markCloudOriginated(loadedTxns));
             } catch (err) {
               console.warn('Error loading chunked active transactions:', err);
             }
-            setTimeout(() => { isRestoring.current = false; }, 1000);
+          } else if (myPushTimestampsRef.current.has(cloudTS)) {
+            lastAppliedDocTsRef.current['txn'] = Math.max(lastAppliedDocTsRef.current['txn'] || 0, cloudTS);
           }
         }
       }, (error) => { console.warn('Firebase connection error (txn):', error.code); });
@@ -709,16 +793,17 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       const unsubArchive = onSnapshot(doc(db, "societies", "ilada_main_txn_archive"), async (docSnap) => {
         if (docSnap.exists()) {
           const data = docSnap.data();
-          const cloudTS = data.lastUpdated || 0;
-          if (cloudTS > (lastCloudTimestamp.current - 5000)) {
-            isRestoring.current = true;
+          const cloudTS = Number(data.lastUpdated) || 0;
+          if (shouldApplyRemoteSnapshot('archive', cloudTS, myPushTimestampsRef.current, lastAppliedDocTsRef.current)) {
+            lastAppliedDocTsRef.current['archive'] = Math.max(0, cloudTS);
             try {
               const loadedArchive = await loadArchiveFromCloudData(data);
-              setArchivedTransactions(loadedArchive);
+              setArchivedTransactions(markCloudOriginated(loadedArchive));
             } catch (err) {
               console.warn('Error loading year-wise archived transactions:', err);
             }
-            setTimeout(() => { isRestoring.current = false; }, 1000);
+          } else if (myPushTimestampsRef.current.has(cloudTS)) {
+            lastAppliedDocTsRef.current['archive'] = Math.max(lastAppliedDocTsRef.current['archive'] || 0, cloudTS);
           }
         }
       }, (error) => { console.warn('Firebase connection error (archive):', error.code); });
@@ -726,26 +811,27 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       const unsubPaddy = onSnapshot(doc(db, "societies", "ilada_main_paddy"), async (docSnap) => {
         if (docSnap.exists()) {
           const rawMeta = docSnap.data();
-          const cloudTS = rawMeta.lastUpdated || 0;
-          if (cloudTS > (lastCloudTimestamp.current - 5000)) {
-            isRestoring.current = true;
+          const cloudTS = Number(rawMeta.lastUpdated) || 0;
+          if (shouldApplyRemoteSnapshot('paddyOps', cloudTS, myPushTimestampsRef.current, lastAppliedDocTsRef.current)) {
+            lastAppliedDocTsRef.current['paddyOps'] = Math.max(0, cloudTS);
             try {
               const data = await loadPaddyOpsFromCloudData(rawMeta);
-              if (data.paddyPurchases) setPaddyPurchases(data.paddyPurchases);
-              if (data.paddySeasons) setPaddySeasons(data.paddySeasons);
-              if (data.dispatches) setDispatches(data.dispatches);
-              if (data.paddyDOs) setPaddyDOs(data.paddyDOs);
-              if (data.inventoryAdjustments) setInventoryAdjustments(data.inventoryAdjustments);
-              if (data.staffSalaries) setStaffSalaries(data.staffSalaries);
-              if (data.nclRecords) setNclRecords(data.nclRecords);
-              if (data.customRegisters) setCustomRegisters(data.customRegisters);
-              if (data.paddyNotices) setPaddyNotices(data.paddyNotices);
-              if (data.paddyCommissionConfigs) setPaddyCommissionConfigs(data.paddyCommissionConfigs);
-              if (data.paddySocietyBills) setPaddySocietyBills(data.paddySocietyBills);
+              if (data.paddyPurchases) setPaddyPurchases(markCloudOriginated(data.paddyPurchases));
+              if (data.paddySeasons) setPaddySeasons(markCloudOriginated(data.paddySeasons));
+              if (data.dispatches) setDispatches(markCloudOriginated(data.dispatches));
+              if (data.paddyDOs) setPaddyDOs(markCloudOriginated(data.paddyDOs));
+              if (data.inventoryAdjustments) setInventoryAdjustments(markCloudOriginated(data.inventoryAdjustments));
+              if (data.staffSalaries) setStaffSalaries(markCloudOriginated(data.staffSalaries));
+              if (data.nclRecords) setNclRecords(markCloudOriginated(data.nclRecords));
+              if (data.customRegisters) setCustomRegisters(markCloudOriginated(data.customRegisters));
+              if (data.paddyNotices) setPaddyNotices(markCloudOriginated(data.paddyNotices));
+              if (data.paddyCommissionConfigs) setPaddyCommissionConfigs(markCloudOriginated(data.paddyCommissionConfigs));
+              if (data.paddySocietyBills) setPaddySocietyBills(markCloudOriginated(data.paddySocietyBills));
             } catch (err) {
               console.warn('Error loading chunked paddy ops:', err);
             }
-            setTimeout(() => { isRestoring.current = false; }, 1000);
+          } else if (myPushTimestampsRef.current.has(cloudTS)) {
+            lastAppliedDocTsRef.current['paddyOps'] = Math.max(lastAppliedDocTsRef.current['paddyOps'] || 0, cloudTS);
           }
         }
       }, (error) => { console.warn('Firebase connection error (paddy):', error.code); });
@@ -775,23 +861,29 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       onSnapshot(doc(db, "societies", `ilada_paddy_season_${code}`), async (docSnap) => {
         if (docSnap.exists()) {
           const data = docSnap.data();
-          const cloudTS = data.lastUpdated || 0;
-          if (cloudTS > (lastCloudTimestamp.current - 5000)) {
-            isRestoring.current = true;
+          const cloudTS = Number(data.lastUpdated) || 0;
+          const docKey = `season_${code}`;
+          if (shouldApplyRemoteSnapshot(docKey, cloudTS, myPushTimestampsRef.current, lastAppliedDocTsRef.current)) {
+            lastAppliedDocTsRef.current[docKey] = Math.max(0, cloudTS);
             try {
               const loaded = await loadSeasonFromCloudData(code, data);
-              setRawPaddyFarmerProfiles(prev => [
-                ...prev.filter(p => sanitizeSeasonCode(p.season) !== code),
+              const nextProfiles = markCloudOriginated([
+                ...rawProfilesRef.current.filter(p => sanitizeSeasonCode(p.season) !== code),
                 ...loaded.profiles
               ]);
-              setRawPaddyTokens(prev => [
-                ...prev.filter(t => sanitizeSeasonCode(t.season) !== code),
+              const nextTokens = markCloudOriginated([
+                ...rawTokensRef.current.filter(t => sanitizeSeasonCode(t.season) !== code),
                 ...loaded.tokens
               ]);
+              rawProfilesRef.current = nextProfiles;
+              rawTokensRef.current = nextTokens;
+              setRawPaddyFarmerProfiles(nextProfiles);
+              setRawPaddyTokens(nextTokens);
             } catch (err) {
               console.warn(`Error loading sharded paddy season ${code}:`, err);
             }
-            setTimeout(() => { isRestoring.current = false; }, 1000);
+          } else if (myPushTimestampsRef.current.has(cloudTS)) {
+            lastAppliedDocTsRef.current[docKey] = Math.max(lastAppliedDocTsRef.current[docKey] || 0, cloudTS);
           }
         }
       }, (error) => { console.warn(`Firebase connection error (paddy season ${code}):`, error.code); })
@@ -823,257 +915,345 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     auditNotes: AuditNote[];
     officialLetters: OfficialLetterRecord[];
     includeArchive?: boolean;
+    domains?: SyncDomainKey[];
+    seasonCodes?: string[];
   }) => {
+    const fallback = latestTrackedStateRef.current;
     const d = snapData || {
-      settings,
-      members,
-      activeTransactions,
-      archivedTransactions,
-      meetings,
-      paddyPurchases,
-      paddySeasons,
-      dispatches,
-      paddyDOs,
-      inventoryAdjustments,
-      staffSalaries,
-      nclRecords,
-      customRegisters,
-      paddyNotices,
-      paddyCommissionConfigs,
-      paddySocietyBills,
-      paddyFarmerProfiles,
-      paddyTokens,
-      societyBanks,
-      auditNotes,
-      officialLetters,
+      settings: fallback.settings,
+      members: fallback.members,
+      activeTransactions: fallback.activeTransactions,
+      archivedTransactions: fallback.archivedTransactions,
+      meetings: fallback.meetings,
+      paddyPurchases: fallback.paddyPurchases,
+      paddySeasons: fallback.paddySeasons,
+      dispatches: fallback.dispatches,
+      paddyDOs: fallback.paddyDOs,
+      inventoryAdjustments: fallback.inventoryAdjustments,
+      staffSalaries: fallback.staffSalaries,
+      nclRecords: fallback.nclRecords,
+      customRegisters: fallback.customRegisters,
+      paddyNotices: fallback.paddyNotices,
+      paddyCommissionConfigs: fallback.paddyCommissionConfigs,
+      paddySocietyBills: fallback.paddySocietyBills,
+      paddyFarmerProfiles: fallback.rawPaddyFarmerProfiles,
+      paddyTokens: fallback.rawPaddyTokens,
+      societyBanks: fallback.societyBanks,
+      auditNotes: fallback.auditNotes,
+      officialLetters: fallback.officialLetters,
       includeArchive: false,
+      domains: undefined as SyncDomainKey[] | undefined,
+      seasonCodes: undefined as string[] | undefined
     };
 
-    const timestamp = Date.now();
+    const allowedDomains = Array.isArray(d.domains) ? new Set<SyncDomainKey>(d.domains) : null;
+    const allowedSeasons = Array.isArray(d.seasonCodes)
+      ? new Set<string>(d.seasonCodes.map(c => sanitizeSeasonCode(c)))
+      : null;
 
-    // Prepare settings for sync - exclude interest rates if not locked
-    let settingsToSync = { ...d.settings };
-    if (!d.settings.interestRatesLocked) {
-      const { firstYearInterestRate, subsequentYearInterestRate, ...restSettings } = settingsToSync;
-      settingsToSync = restSettings;
-    }
+    const shouldPushCore = Boolean(currentAccess?.isAdmin && (!allowedDomains || allowedDomains.has('core')));
+    const shouldPushMembers = !allowedDomains || allowedDomains.has('members');
+    const shouldPushTxn = !allowedDomains || allowedDomains.has('txn');
+    const shouldPushPaddyOps = !allowedDomains || allowedDomains.has('paddyOps');
+    const shouldPushArchive =
+      (Boolean(d.includeArchive) || Boolean(allowedDomains?.has('archive'))) &&
+      Array.isArray(d.archivedTransactions);
 
+    const timestamp = nextMonotonicPushTimestamp();
     const sanitize = (data: any) => JSON.parse(JSON.stringify(data));
 
-    const coreDoc = sanitize({
-      settings: settingsToSync,
-      societyBanks: d.societyBanks,
-      meetings: d.meetings,
-      auditNotes: d.auditNotes,
-      officialLetters: d.officialLetters,
-      lastUpdated: timestamp
-    });
+    const syncPromises: Promise<any>[] = [];
 
-    const totalMemberChunksNeeded = Math.max(5, Math.min(MEMBER_CHUNK_SLOTS, Math.ceil(d.members.length / MEMBER_CHUNK_SIZE)));
-    const memberChunkPromises: Promise<void>[] = [];
-    for (let i = 0; i < totalMemberChunksNeeded; i++) {
-      const chunk = d.members.slice(i * MEMBER_CHUNK_SIZE, (i + 1) * MEMBER_CHUNK_SIZE);
-      memberChunkPromises.push(
-        setDoc(doc(db, "societies", `ilada_main_members_${i}`), sanitize({ members: chunk, lastUpdated: timestamp }))
-      );
-    }
-
-    const syncActiveTxnDoc = async () => {
-      const cleanTxns = sanitize(d.activeTransactions);
-      const inlinePayload = { transactions: cleanTxns, lastUpdated: timestamp };
-      if (getUtf8ByteLength(inlinePayload) <= INLINE_DOC_THRESHOLD_BYTES) {
-        await setDoc(doc(db, "societies", "ilada_main_txn"), inlinePayload);
-        return;
+    if (shouldPushCore) {
+      let settingsToSync = { ...d.settings };
+      if (!d.settings.interestRatesLocked) {
+        const { firstYearInterestRate, subsequentYearInterestRate, ...restSettings } = settingsToSync;
+        settingsToSync = restSettings;
       }
-      const chunks = chunkArrayByByteBudget<Transaction>(cleanTxns, SAFE_CHUNK_BUDGET_BYTES);
-      await Promise.all(
-        chunks.map((chunk, idx) =>
-          setDoc(doc(db, "societies", `ilada_main_txn_c_${idx}`), {
-            chunkIndex: idx,
-            transactions: chunk,
-            lastUpdated: timestamp
-          })
-        )
-      );
-      await setDoc(doc(db, "societies", "ilada_main_txn"), {
-        formatVersion: 2,
-        chunkCount: chunks.length,
-        totalCount: cleanTxns.length,
+      const coreDoc = sanitize({
+        settings: settingsToSync,
+        societyBanks: d.societyBanks,
+        meetings: d.meetings,
+        auditNotes: d.auditNotes,
+        officialLetters: d.officialLetters,
         lastUpdated: timestamp
       });
-    };
+      lastAppliedDocTsRef.current['core'] = timestamp;
+      syncPromises.push(setDoc(doc(db, "societies", "ilada_main"), coreDoc));
+    }
 
-    const syncArchiveTxnDocs = async (archivedList: Transaction[], fyStart?: string) => {
-      const fyMap = new Map<string, Transaction[]>();
-      archivedList.forEach(t => {
-        const fyKey = getFinancialYearKeyFromDate(t.date, fyStart);
-        const arr = fyMap.get(fyKey) || [];
-        arr.push(t);
-        fyMap.set(fyKey, arr);
-      });
+    if (shouldPushMembers) {
+      const totalMemberChunksNeeded = Math.max(5, Math.min(MEMBER_CHUNK_SLOTS, Math.ceil(d.members.length / MEMBER_CHUNK_SIZE)));
+      for (let i = 0; i < totalMemberChunksNeeded; i++) {
+        const chunk = d.members.slice(i * MEMBER_CHUNK_SIZE, (i + 1) * MEMBER_CHUNK_SIZE);
+        lastAppliedDocTsRef.current[`members_${i}`] = timestamp;
+        syncPromises.push(
+          setDoc(doc(db, "societies", `ilada_main_members_${i}`), sanitize({ members: chunk, lastUpdated: timestamp }))
+        );
+      }
+    }
 
-      const yearsMeta: Array<{ fyKey: string; fyLabel: string; chunkCount: number; count: number; sizeBytes: number }> = [];
-      const chunkWrites: Promise<void>[] = [];
-
-      Array.from(fyMap.keys()).sort().forEach(fyKey => {
-        const yrTxns = sanitize(fyMap.get(fyKey) || []);
-        const fyLabel = formatFyKeyLabel(fyKey);
-        const chunks = chunkArrayByByteBudget<Transaction>(yrTxns, SAFE_CHUNK_BUDGET_BYTES);
-        yearsMeta.push({
-          fyKey,
-          fyLabel,
-          chunkCount: chunks.length,
-          count: yrTxns.length,
-          sizeBytes: getUtf8ByteLength(yrTxns)
-        });
-        chunks.forEach((chunk, idx) => {
-          chunkWrites.push(
-            setDoc(doc(db, "societies", `ilada_main_txn_archive_${fyKey}_c_${idx}`), {
-              fyKey,
-              fyLabel,
+    if (shouldPushTxn) {
+      const syncActiveTxnDoc = async () => {
+        const cleanTxns = sanitize(d.activeTransactions);
+        const inlinePayload = { transactions: cleanTxns, lastUpdated: timestamp };
+        lastAppliedDocTsRef.current['txn'] = timestamp;
+        if (getUtf8ByteLength(inlinePayload) <= INLINE_DOC_THRESHOLD_BYTES) {
+          await setDoc(doc(db, "societies", "ilada_main_txn"), inlinePayload);
+          return;
+        }
+        const chunks = chunkArrayByByteBudget<Transaction>(cleanTxns, SAFE_CHUNK_BUDGET_BYTES);
+        await Promise.all(
+          chunks.map((chunk, idx) =>
+            setDoc(doc(db, "societies", `ilada_main_txn_c_${idx}`), {
               chunkIndex: idx,
               transactions: chunk,
               lastUpdated: timestamp
             })
-          );
-        });
-      });
-
-      await Promise.all(chunkWrites);
-      await setDoc(doc(db, "societies", "ilada_main_txn_archive"), {
-        formatVersion: 2,
-        yearsMeta,
-        totalCount: archivedList.length,
-        archivedTransactions: [],
-        lastUpdated: timestamp
-      });
-    };
-
-    const syncPaddyOpsDoc = async () => {
-      const paddyOpsObj = sanitize({
-        paddyPurchases: d.paddyPurchases,
-        paddySeasons: d.paddySeasons,
-        dispatches: d.dispatches,
-        paddyDOs: d.paddyDOs,
-        inventoryAdjustments: d.inventoryAdjustments,
-        staffSalaries: d.staffSalaries,
-        nclRecords: d.nclRecords,
-        customRegisters: d.customRegisters,
-        paddyNotices: d.paddyNotices || [],
-        paddyCommissionConfigs: d.paddyCommissionConfigs,
-        paddySocietyBills: d.paddySocietyBills
-      });
-      const jsonStr = JSON.stringify(paddyOpsObj);
-      if (getUtf8ByteLength(jsonStr) <= INLINE_DOC_THRESHOLD_BYTES) {
-        await setDoc(doc(db, "societies", "ilada_main_paddy"), { ...paddyOpsObj, lastUpdated: timestamp });
-        return;
-      }
-      const parts = splitStringByUtf8Bytes(jsonStr, SAFE_CHUNK_BUDGET_BYTES);
-      await Promise.all(
-        parts.map((part, idx) =>
-          setDoc(doc(db, "societies", `ilada_main_paddy_part_${idx}`), {
-            partIndex: idx,
-            chunk: part,
-            lastUpdated: timestamp
-          })
-        )
-      );
-      await setDoc(doc(db, "societies", "ilada_main_paddy"), {
-        formatVersion: 2,
-        partCount: parts.length,
-        payloadBytes: getUtf8ByteLength(jsonStr),
-        lastUpdated: timestamp
-      });
-    };
-
-    const seasonCodesToSync = new Set<string>();
-    d.paddySeasons.forEach(s => { if (s.code) seasonCodesToSync.add(sanitizeSeasonCode(s.code)); });
-    if (d.settings.paddySettings?.currentSeason) seasonCodesToSync.add(sanitizeSeasonCode(d.settings.paddySettings.currentSeason));
-    d.paddyFarmerProfiles.forEach(p => { if (p.season) seasonCodesToSync.add(sanitizeSeasonCode(p.season)); });
-    d.paddyTokens.forEach(t => { if (t.season) seasonCodesToSync.add(sanitizeSeasonCode(t.season)); });
-
-    const currentSeasonCode = sanitizeSeasonCode(d.settings.paddySettings?.currentSeason);
-    const seasonDocPromises: Promise<void>[] = [];
-    seasonCodesToSync.forEach(code => {
-      const seasonProfilesRaw = d.paddyFarmerProfiles.filter(p => sanitizeSeasonCode(p.season) === code);
-      const seasonTokensRaw = d.paddyTokens.filter(t => sanitizeSeasonCode(t.season) === code);
-      if (seasonProfilesRaw.length > 0 || seasonTokensRaw.length > 0 || code === currentSeasonCode) {
-        const compacted = compactPaddySeasonForStorage(
-          sanitize(seasonProfilesRaw),
-          sanitize(seasonTokensRaw),
-          d.members
+          )
         );
-        const profileChunks = chunkArrayByByteBudget<PaddyFarmerProfile>(compacted.profiles, SAFE_CHUNK_BUDGET_BYTES);
-        const tokenChunks = chunkArrayByByteBudget<PaddyTokenRecord>(compacted.tokens, SAFE_CHUNK_BUDGET_BYTES);
+        await setDoc(doc(db, "societies", "ilada_main_txn"), {
+          formatVersion: 2,
+          chunkCount: chunks.length,
+          totalCount: cleanTxns.length,
+          lastUpdated: timestamp
+        });
+      };
+      syncPromises.push(syncActiveTxnDoc());
+    }
 
-        const syncSingleSeason = async () => {
-          await Promise.all([
-            ...profileChunks.map((items, idx) =>
-              setDoc(doc(db, "societies", `ilada_paddy_season_${code}_p_${idx}`), sanitize({
-                season: code,
-                chunkIndex: idx,
-                items,
-                lastUpdated: timestamp
-              }))
-            ),
-            ...tokenChunks.map((items, idx) =>
-              setDoc(doc(db, "societies", `ilada_paddy_season_${code}_t_${idx}`), sanitize({
-                season: code,
-                chunkIndex: idx,
-                items,
-                lastUpdated: timestamp
-              }))
-            )
-          ]);
-          await setDoc(doc(db, "societies", `ilada_paddy_season_${code}`), sanitize({
-            season: code,
-            formatVersion: 2,
-            profileChunkCount: profileChunks.length,
-            tokenChunkCount: tokenChunks.length,
-            profileCount: compacted.profiles.length,
-            tokenCount: compacted.tokens.length,
-            rawBytes: compacted.rawBytes,
-            compactBytes: compacted.compactBytes,
-            lastUpdated: timestamp
-          }));
-        };
-        seasonDocPromises.push(syncSingleSeason());
-      }
-    });
+    if (shouldPushArchive) {
+      const syncArchiveTxnDocs = async (archivedList: Transaction[], fyStart?: string) => {
+        const fyMap = new Map<string, Transaction[]>();
+        archivedList.forEach(t => {
+          const fyKey = getFinancialYearKeyFromDate(t.date, fyStart);
+          const arr = fyMap.get(fyKey) || [];
+          arr.push(t);
+          fyMap.set(fyKey, arr);
+        });
 
-    const syncPromises: Promise<any>[] = [
-      ...memberChunkPromises,
-      syncActiveTxnDoc(),
-      syncPaddyOpsDoc(),
-      ...seasonDocPromises,
-    ];
-    if (d.includeArchive && Array.isArray(d.archivedTransactions)) {
+        const yearsMeta: Array<{ fyKey: string; fyLabel: string; chunkCount: number; count: number; sizeBytes: number }> = [];
+        const chunkWrites: Promise<void>[] = [];
+
+        Array.from(fyMap.keys()).sort().forEach(fyKey => {
+          const yrTxns = sanitize(fyMap.get(fyKey) || []);
+          const fyLabel = formatFyKeyLabel(fyKey);
+          const chunks = chunkArrayByByteBudget<Transaction>(yrTxns, SAFE_CHUNK_BUDGET_BYTES);
+          yearsMeta.push({
+            fyKey,
+            fyLabel,
+            chunkCount: chunks.length,
+            count: yrTxns.length,
+            sizeBytes: getUtf8ByteLength(yrTxns)
+          });
+          chunks.forEach((chunk, idx) => {
+            chunkWrites.push(
+              setDoc(doc(db, "societies", `ilada_main_txn_archive_${fyKey}_c_${idx}`), {
+                fyKey,
+                fyLabel,
+                chunkIndex: idx,
+                transactions: chunk,
+                lastUpdated: timestamp
+              })
+            );
+          });
+        });
+
+        await Promise.all(chunkWrites);
+        lastAppliedDocTsRef.current['archive'] = timestamp;
+        await setDoc(doc(db, "societies", "ilada_main_txn_archive"), {
+          formatVersion: 2,
+          yearsMeta,
+          totalCount: archivedList.length,
+          archivedTransactions: [],
+          lastUpdated: timestamp
+        });
+      };
       syncPromises.push(syncArchiveTxnDocs(d.archivedTransactions, d.settings?.financialYearStart));
     }
-    if (currentAccess?.isAdmin) {
-      syncPromises.unshift(setDoc(doc(db, "societies", "ilada_main"), coreDoc));
+
+    if (shouldPushPaddyOps) {
+      const syncPaddyOpsDoc = async () => {
+        const paddyOpsObj = sanitize({
+          paddyPurchases: d.paddyPurchases,
+          paddySeasons: d.paddySeasons,
+          dispatches: d.dispatches,
+          paddyDOs: d.paddyDOs,
+          inventoryAdjustments: d.inventoryAdjustments,
+          staffSalaries: d.staffSalaries,
+          nclRecords: d.nclRecords,
+          customRegisters: d.customRegisters,
+          paddyNotices: d.paddyNotices || [],
+          paddyCommissionConfigs: d.paddyCommissionConfigs,
+          paddySocietyBills: d.paddySocietyBills
+        });
+        const jsonStr = JSON.stringify(paddyOpsObj);
+        lastAppliedDocTsRef.current['paddyOps'] = timestamp;
+        if (getUtf8ByteLength(jsonStr) <= INLINE_DOC_THRESHOLD_BYTES) {
+          await setDoc(doc(db, "societies", "ilada_main_paddy"), { ...paddyOpsObj, lastUpdated: timestamp });
+          return;
+        }
+        const parts = splitStringByUtf8Bytes(jsonStr, SAFE_CHUNK_BUDGET_BYTES);
+        await Promise.all(
+          parts.map((part, idx) =>
+            setDoc(doc(db, "societies", `ilada_main_paddy_part_${idx}`), {
+              partIndex: idx,
+              chunk: part,
+              lastUpdated: timestamp
+            })
+          )
+        );
+        await setDoc(doc(db, "societies", "ilada_main_paddy"), {
+          formatVersion: 2,
+          partCount: parts.length,
+          payloadBytes: getUtf8ByteLength(jsonStr),
+          lastUpdated: timestamp
+        });
+      };
+      syncPromises.push(syncPaddyOpsDoc());
     }
 
-    await Promise.all(syncPromises);
+    const shouldCheckSeasons = !allowedSeasons || allowedSeasons.size > 0;
+    if (shouldCheckSeasons) {
+      const seasonCodesToSync = new Set<string>();
+      if (allowedSeasons) {
+        allowedSeasons.forEach(c => { if (c) seasonCodesToSync.add(c); });
+      } else {
+        d.paddySeasons.forEach(s => { if (s.code) seasonCodesToSync.add(sanitizeSeasonCode(s.code)); });
+        if (d.settings.paddySettings?.currentSeason) seasonCodesToSync.add(sanitizeSeasonCode(d.settings.paddySettings.currentSeason));
+        d.paddyFarmerProfiles.forEach(p => { if (p.season) seasonCodesToSync.add(sanitizeSeasonCode(p.season)); });
+        d.paddyTokens.forEach(t => { if (t.season) seasonCodesToSync.add(sanitizeSeasonCode(t.season)); });
+      }
+
+      const currentSeasonCode = sanitizeSeasonCode(d.settings.paddySettings?.currentSeason);
+      seasonCodesToSync.forEach(code => {
+        const seasonProfilesRaw = d.paddyFarmerProfiles.filter(p => sanitizeSeasonCode(p.season) === code);
+        const seasonTokensRaw = d.paddyTokens.filter(t => sanitizeSeasonCode(t.season) === code);
+        if (seasonProfilesRaw.length > 0 || seasonTokensRaw.length > 0 || code === currentSeasonCode || allowedSeasons?.has(code)) {
+          const compacted = compactPaddySeasonForStorage(
+            sanitize(seasonProfilesRaw),
+            sanitize(seasonTokensRaw),
+            d.members
+          );
+          const profileChunks = chunkArrayByByteBudget<PaddyFarmerProfile>(compacted.profiles, SAFE_CHUNK_BUDGET_BYTES);
+          const tokenChunks = chunkArrayByByteBudget<PaddyTokenRecord>(compacted.tokens, SAFE_CHUNK_BUDGET_BYTES);
+
+          const syncSingleSeason = async () => {
+            await Promise.all([
+              ...profileChunks.map((items, idx) =>
+                setDoc(doc(db, "societies", `ilada_paddy_season_${code}_p_${idx}`), sanitize({
+                  season: code,
+                  chunkIndex: idx,
+                  items,
+                  lastUpdated: timestamp
+                }))
+              ),
+              ...tokenChunks.map((items, idx) =>
+                setDoc(doc(db, "societies", `ilada_paddy_season_${code}_t_${idx}`), sanitize({
+                  season: code,
+                  chunkIndex: idx,
+                  items,
+                  lastUpdated: timestamp
+                }))
+              )
+            ]);
+            lastAppliedDocTsRef.current[`season_${code}`] = timestamp;
+            await setDoc(doc(db, "societies", `ilada_paddy_season_${code}`), sanitize({
+              season: code,
+              formatVersion: 2,
+              profileChunkCount: profileChunks.length,
+              tokenChunkCount: tokenChunks.length,
+              profileCount: compacted.profiles.length,
+              tokenCount: compacted.tokens.length,
+              rawBytes: compacted.rawBytes,
+              compactBytes: compacted.compactBytes,
+              lastUpdated: timestamp
+            }));
+          };
+          syncPromises.push(syncSingleSeason());
+        }
+      });
+    }
+
+    if (syncPromises.length === 0) return;
     lastCloudTimestamp.current = timestamp;
+    await Promise.all(syncPromises);
+  };
+
+  const getAllTrackedSeasonCodes = (): string[] => {
+    const snap = latestTrackedStateRef.current;
+    const set = new Set<string>();
+    snap.paddySeasons.forEach(s => { if (s.code) set.add(sanitizeSeasonCode(s.code)); });
+    if (snap.settings.paddySettings?.currentSeason) {
+      set.add(sanitizeSeasonCode(snap.settings.paddySettings.currentSeason));
+    }
+    snap.rawPaddyFarmerProfiles.forEach(p => { if (p.season) set.add(sanitizeSeasonCode(p.season)); });
+    snap.rawPaddyTokens.forEach(t => { if (t.season) set.add(sanitizeSeasonCode(t.season)); });
+    return Array.from(set);
   };
 
   const syncToCloud = async () => {
+    if (syncDebounceTimerRef.current) {
+      clearTimeout(syncDebounceTimerRef.current);
+      syncDebounceTimerRef.current = null;
+    }
     if (!isInitialized.current || !navigator.onLine || isRestoring.current) return;
     if (!currentAccess || !currentAccess.canCreate) return;
+    if (isSyncingRef.current) {
+      pendingResyncAfterFlightRef.current = true;
+      return;
+    }
+
+    const forceIfPendingFlag = !isCloudSyncedRef.current;
+    const { domains, seasonCodes, attemptVersions } = selectPendingSyncWork(
+      domainVersionsRef.current,
+      syncedVersionsRef.current,
+      forceIfPendingFlag,
+      getAllTrackedSeasonCodes()
+    );
+
+    if (domains.length === 0 && seasonCodes.length === 0) {
+      setIsCloudSynced(true);
+      setCloudPermissionError(false);
+      return;
+    }
+
+    isSyncingRef.current = true;
     setIsSyncing(true);
     try {
-      await pushSnapshotToCloud();
-      setIsCloudSynced(true);
+      const snap = latestTrackedStateRef.current;
+      await pushSnapshotToCloud({
+        ...snap,
+        paddyFarmerProfiles: snap.rawPaddyFarmerProfiles,
+        paddyTokens: snap.rawPaddyTokens,
+        includeArchive: domains.includes('archive'),
+        domains,
+        seasonCodes
+      });
+      syncedVersionsRef.current = markVersionsSynced(syncedVersionsRef.current, attemptVersions);
+      const stillPending = hasPendingSyncWork(domainVersionsRef.current, syncedVersionsRef.current);
+      setIsCloudSynced(!stillPending);
+      if (stillPending) {
+        pendingResyncAfterFlightRef.current = true;
+      }
       setCloudPermissionError(false);
     } catch (e: any) {
       console.error("Cloud Sync Failed: ", e);
       if (e.code === 'permission-denied') setCloudPermissionError(true);
       setIsCloudSynced(false);
     } finally {
+      isSyncingRef.current = false;
       setIsSyncing(false);
+      if (pendingResyncAfterFlightRef.current && navigator.onLine && !isRestoring.current) {
+        pendingResyncAfterFlightRef.current = false;
+        syncDebounceTimerRef.current = setTimeout(() => {
+          latestSyncToCloudRef.current();
+        }, 250);
+      }
     }
   };
+  const latestSyncToCloudRef = useRef(syncToCloud);
+  latestSyncToCloudRef.current = syncToCloud;
 
   const restoreFromCloud = async (): Promise<boolean> => {
     if (currentAccess && !currentAccess.isAdmin && !isLocalHost) {
@@ -1099,55 +1279,70 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       let restoredSettings = settings;
       if (coreSnap.exists()) {
         const data = coreSnap.data();
-        setSocietyBanks(data.societyBanks || []);
-        setMeetings(data.meetings || []);
-        setAuditNotes(data.auditNotes || []);
-        setOfficialLetters(data.officialLetters || []);
+        lastAppliedDocTsRef.current['core'] = Math.max(0, Number(data.lastUpdated) || 0);
+        setSocietyBanks(markCloudOriginated(data.societyBanks || []));
+        setMeetings(markCloudOriginated(data.meetings || []));
+        setAuditNotes(markCloudOriginated(data.auditNotes || []));
+        setOfficialLetters(markCloudOriginated(data.officialLetters || []));
         if (data.settings) {
-          setSettings(data.settings);
-          restoredSettings = data.settings;
+          const markedSettings = markCloudOriginated(data.settings);
+          settingsRef.current = markedSettings;
+          setSettings(markedSettings);
+          restoredSettings = markedSettings;
         }
       }
       
       let loadedChunkedMembers: Member[] = [];
-      chunkSnaps.forEach(snap => {
+      chunkSnaps.forEach((snap, idx) => {
         if (snap.exists()) {
           const data = snap.data();
-          if (data.members) loadedChunkedMembers = [...loadedChunkedMembers, ...data.members];
+          lastAppliedDocTsRef.current[`members_${idx}`] = Math.max(0, Number(data.lastUpdated) || 0);
+          if (data.members) {
+            membersChunksRef.current[idx] = data.members;
+            loadedChunkedMembers = [...loadedChunkedMembers, ...data.members];
+          }
         }
       });
 
       if (loadedChunkedMembers.length > 0) {
-        setMembers(loadedChunkedMembers);
+        setMembers(markCloudOriginated(loadedChunkedMembers));
       } else if (membersSnap.exists()) {
         const data = membersSnap.data();
-        setMembers(data.members || []);
+        lastAppliedDocTsRef.current['members_legacy'] = Math.max(0, Number(data.lastUpdated) || 0);
+        setMembers(markCloudOriginated(data.members || []));
       }
       if (txnSnap.exists()) {
-        const loadedTxns = await loadActiveTxnFromCloudData(txnSnap.data());
-        setActiveTransactions(loadedTxns);
+        const txnData = txnSnap.data();
+        lastAppliedDocTsRef.current['txn'] = Math.max(0, Number(txnData.lastUpdated) || 0);
+        const loadedTxns = await loadActiveTxnFromCloudData(txnData);
+        setActiveTransactions(markCloudOriginated(loadedTxns));
       }
       if (archiveSnap.exists()) {
-        const loadedArchive = await loadArchiveFromCloudData(archiveSnap.data());
-        setArchivedTransactions(loadedArchive);
+        const arcData = archiveSnap.data();
+        lastAppliedDocTsRef.current['archive'] = Math.max(0, Number(arcData.lastUpdated) || 0);
+        const loadedArchive = await loadArchiveFromCloudData(arcData);
+        setArchivedTransactions(markCloudOriginated(loadedArchive));
       }
       let restoredSeasons = paddySeasons;
       if (paddySnap.exists()) {
-        const data = await loadPaddyOpsFromCloudData(paddySnap.data());
-        setPaddyPurchases(data.paddyPurchases || []);
+        const paddyRaw = paddySnap.data();
+        lastAppliedDocTsRef.current['paddyOps'] = Math.max(0, Number(paddyRaw.lastUpdated) || 0);
+        const data = await loadPaddyOpsFromCloudData(paddyRaw);
+        setPaddyPurchases(markCloudOriginated(data.paddyPurchases || []));
         if (data.paddySeasons) {
-          setPaddySeasons(data.paddySeasons);
-          restoredSeasons = data.paddySeasons;
+          const ms = markCloudOriginated(data.paddySeasons);
+          setPaddySeasons(ms);
+          restoredSeasons = ms;
         }
-        setDispatches(data.dispatches || []);
-        setPaddyDOs(data.paddyDOs || []);
-        setInventoryAdjustments(data.inventoryAdjustments || []);
-        setStaffSalaries(data.staffSalaries || []);
-        setNclRecords(data.nclRecords || []);
-        setCustomRegisters(data.customRegisters || []);
-        setPaddyNotices(data.paddyNotices || []);
-        setPaddyCommissionConfigs(data.paddyCommissionConfigs || []);
-        setPaddySocietyBills(data.paddySocietyBills || []);
+        setDispatches(markCloudOriginated(data.dispatches || []));
+        setPaddyDOs(markCloudOriginated(data.paddyDOs || []));
+        setInventoryAdjustments(markCloudOriginated(data.inventoryAdjustments || []));
+        setStaffSalaries(markCloudOriginated(data.staffSalaries || []));
+        setNclRecords(markCloudOriginated(data.nclRecords || []));
+        setCustomRegisters(markCloudOriginated(data.customRegisters || []));
+        setPaddyNotices(markCloudOriginated(data.paddyNotices || []));
+        setPaddyCommissionConfigs(markCloudOriginated(data.paddyCommissionConfigs || []));
+        setPaddySocietyBills(markCloudOriginated(data.paddySocietyBills || []));
       }
 
       // Restore season-isolated & sharded farmer profiles + tokens
@@ -1166,18 +1361,30 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         const restoredProfiles: PaddyFarmerProfile[] = [];
         const restoredTokens: PaddyTokenRecord[] = [];
         const seasonDataList = await Promise.all(
-          seasonSnaps.map((snap, idx) =>
-            snap.exists() ? loadSeasonFromCloudData(codesArr[idx], snap.data()) : Promise.resolve({ profiles: [], tokens: [] })
-          )
+          seasonSnaps.map((snap, idx) => {
+            if (snap.exists()) {
+              lastAppliedDocTsRef.current[`season_${codesArr[idx]}`] = Math.max(0, Number(snap.data().lastUpdated) || 0);
+              return loadSeasonFromCloudData(codesArr[idx], snap.data());
+            }
+            return Promise.resolve({ profiles: [], tokens: [] });
+          })
         );
         seasonDataList.forEach(loaded => {
           if (loaded.profiles.length > 0) restoredProfiles.push(...loaded.profiles);
           if (loaded.tokens.length > 0) restoredTokens.push(...loaded.tokens);
         });
-        setRawPaddyFarmerProfiles(restoredProfiles);
-        setRawPaddyTokens(restoredTokens);
+        const markedProfiles = markCloudOriginated(restoredProfiles);
+        const markedTokens = markCloudOriginated(restoredTokens);
+        rawProfilesRef.current = markedProfiles;
+        rawTokensRef.current = markedTokens;
+        setRawPaddyFarmerProfiles(markedProfiles);
+        setRawPaddyTokens(markedTokens);
       }
 
+      syncedVersionsRef.current = {
+        ...domainVersionsRef.current,
+        seasons: { ...domainVersionsRef.current.seasons }
+      };
       isRestoring.current = false;
       setIsCloudSynced(true);
       return coreSnap.exists() || membersSnap.exists() || txnSnap.exists() || archiveSnap.exists() || paddySnap.exists();
@@ -1185,33 +1392,70 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   };
 
   useEffect(() => {
-    if (!isInitialized.current || isRestoring.current) return;
-    if (!currentAccess || !currentAccess.canCreate) return;
-    const compactedForLocal = compactPaddySeasonForStorage(rawPaddyFarmerProfiles, rawPaddyTokens, members);
-    safeLocalStorageSet('members', JSON.stringify(members));
-    safeLocalStorageSet('transactions', JSON.stringify(activeTransactions));
-    safeLocalStorageSet('archived_transactions', JSON.stringify(archivedTransactions));
-    safeLocalStorageSet('meetings', JSON.stringify(meetings));
-    safeLocalStorageSet('paddyPurchases', JSON.stringify(paddyPurchases));
-    safeLocalStorageSet('paddySeasons', JSON.stringify(paddySeasons));
-    safeLocalStorageSet('dispatches', JSON.stringify(dispatches));
-    safeLocalStorageSet('paddyDOs', JSON.stringify(paddyDOs));
-    safeLocalStorageSet('inventoryAdjustments', JSON.stringify(inventoryAdjustments));
-    safeLocalStorageSet('paddyCommissionConfigs', JSON.stringify(paddyCommissionConfigs));
-    safeLocalStorageSet('paddySocietyBills', JSON.stringify(paddySocietyBills));
-    safeLocalStorageSet('paddyFarmerProfiles', JSON.stringify(compactedForLocal.profiles));
-    safeLocalStorageSet('paddyTokens', JSON.stringify(compactedForLocal.tokens));
-    safeLocalStorageSet('societyBanks', JSON.stringify(societyBanks));
-    safeLocalStorageSet('auditNotes', JSON.stringify(auditNotes));
-    safeLocalStorageSet('officialLetters', JSON.stringify(officialLetters));
-    safeLocalStorageSet('staffSalaries', JSON.stringify(staffSalaries));
-    safeLocalStorageSet('nclRecords', JSON.stringify(nclRecords));
-    safeLocalStorageSet('customRegisters', JSON.stringify(customRegisters));
-    safeLocalStorageSet('paddyNotices', JSON.stringify(paddyNotices));
-    safeLocalStorageSet('settings', JSON.stringify(settings));
-    setIsCloudSynced(false);
-    const timeout = setTimeout(syncToCloud, 3000);
-    return () => clearTimeout(timeout);
+    const handleOnline = () => {
+      if (hasPendingSyncWork(domainVersionsRef.current, syncedVersionsRef.current)) {
+        latestSyncToCloudRef.current();
+      }
+    };
+    window.addEventListener('online', handleOnline);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      if (syncDebounceTimerRef.current) clearTimeout(syncDebounceTimerRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!hasBootstrappedEffectRef.current) {
+      hasBootstrappedEffectRef.current = true;
+      prevTrackedStateRef.current = currentTrackedState;
+      return;
+    }
+
+    if (!isInitialized.current && typeof navigator !== 'undefined' && !navigator.onLine) {
+      isInitialized.current = true;
+    }
+
+    const prev = prevTrackedStateRef.current;
+    prevTrackedStateRef.current = currentTrackedState;
+
+    const canWriteCloud = Boolean(currentAccess && currentAccess.canCreate);
+    if (!canWriteCloud) return;
+
+    const diff = diffTrackedAppState(prev, currentTrackedState, {}, {
+      skipCloudDiff: !isInitialized.current || isRestoring.current,
+      isCloudOriginated: (v) => Boolean(v && typeof v === 'object' && cloudOriginatedObjectsRef.current.has(v))
+    });
+
+    // Save only the changed keys locally so untouched large datasets are never re-stringified
+    diff.simpleStorageWrites.forEach(({ storageKey, value }) => {
+      safeLocalStorageSet(storageKey, JSON.stringify(value));
+    });
+
+    if (diff.needsPaddySeasonLocalCompaction) {
+      const compactedForLocal = compactPaddySeasonForStorage(
+        rawPaddyFarmerProfiles,
+        rawPaddyTokens,
+        members
+      );
+      safeLocalStorageSet('paddyFarmerProfiles', JSON.stringify(compactedForLocal.profiles));
+      safeLocalStorageSet('paddyTokens', JSON.stringify(compactedForLocal.tokens));
+    }
+
+    if (diff.dirtyDomains.length > 0 || diff.dirtySeasonCodes.length > 0) {
+      domainVersionsRef.current = bumpDomainVersions(
+        domainVersionsRef.current,
+        diff.dirtyDomains,
+        diff.dirtySeasonCodes
+      );
+      setIsCloudSynced(false);
+      if (syncDebounceTimerRef.current) {
+        clearTimeout(syncDebounceTimerRef.current);
+      }
+      syncDebounceTimerRef.current = setTimeout(() => {
+        syncDebounceTimerRef.current = null;
+        latestSyncToCloudRef.current();
+      }, FAST_SYNC_DEBOUNCE_MS);
+    }
   }, [members, activeTransactions, archivedTransactions, meetings, paddyPurchases, paddySeasons, dispatches, paddyDOs, inventoryAdjustments, paddyCommissionConfigs, paddySocietyBills, rawPaddyFarmerProfiles, rawPaddyTokens, societyBanks, auditNotes, officialLetters, staffSalaries, nclRecords, customRegisters, paddyNotices, settings]);
 
   // Database Auto-Repair Migration for Negative Loan Principal or Interest
@@ -1385,27 +1629,32 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     };
 
     isRestoring.current = true;
-    setMembers(nextMembers);
-    setActiveTransactions(nextActiveTxns);
-    setArchivedTransactions(nextArchivedTxns);
-    setMeetings(nextMeetings);
-    setPaddyPurchases(nextPaddyPurchases);
-    setPaddySeasons(nextPaddySeasons);
-    setDispatches(nextDispatches);
-    setPaddyDOs(nextPaddyDOs);
-    setInventoryAdjustments(nextInventory);
-    setPaddyCommissionConfigs(nextCommissionConfigs);
-    setPaddySocietyBills(nextSocietyBills);
-    setRawPaddyFarmerProfiles(nextFarmerProfiles);
-    setRawPaddyTokens(nextPaddyTokens);
-    setSocietyBanks(nextBanks);
-    setAuditNotes(nextAuditNotes);
-    setOfficialLetters(nextOfficialLetters);
-    setStaffSalaries(nextStaffSalaries);
-    setNclRecords(nextNclRecords);
-    setCustomRegisters(nextCustomRegisters);
-    setPaddyNotices(nextPaddyNotices);
-    setSettings(nextSettings);
+    setMembers(markCloudOriginated(nextMembers));
+    setActiveTransactions(markCloudOriginated(nextActiveTxns));
+    setArchivedTransactions(markCloudOriginated(nextArchivedTxns));
+    setMeetings(markCloudOriginated(nextMeetings));
+    setPaddyPurchases(markCloudOriginated(nextPaddyPurchases));
+    setPaddySeasons(markCloudOriginated(nextPaddySeasons));
+    setDispatches(markCloudOriginated(nextDispatches));
+    setPaddyDOs(markCloudOriginated(nextPaddyDOs));
+    setInventoryAdjustments(markCloudOriginated(nextInventory));
+    setPaddyCommissionConfigs(markCloudOriginated(nextCommissionConfigs));
+    setPaddySocietyBills(markCloudOriginated(nextSocietyBills));
+    const markedProfiles = markCloudOriginated(nextFarmerProfiles);
+    const markedTokens = markCloudOriginated(nextPaddyTokens);
+    rawProfilesRef.current = markedProfiles;
+    rawTokensRef.current = markedTokens;
+    setRawPaddyFarmerProfiles(markedProfiles);
+    setRawPaddyTokens(markedTokens);
+    setSocietyBanks(markCloudOriginated(nextBanks));
+    setAuditNotes(markCloudOriginated(nextAuditNotes));
+    setOfficialLetters(markCloudOriginated(nextOfficialLetters));
+    setStaffSalaries(markCloudOriginated(nextStaffSalaries));
+    setNclRecords(markCloudOriginated(nextNclRecords));
+    setCustomRegisters(markCloudOriginated(nextCustomRegisters));
+    setPaddyNotices(markCloudOriginated(nextPaddyNotices));
+    settingsRef.current = nextSettings;
+    setSettings(markCloudOriginated(nextSettings));
 
     const compactedBackupPaddy = compactPaddySeasonForStorage(nextFarmerProfiles, nextPaddyTokens, nextMembers);
     safeLocalStorageSet('members', JSON.stringify(nextMembers));
@@ -1430,6 +1679,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     safeLocalStorageSet('paddyNotices', JSON.stringify(nextPaddyNotices));
     safeLocalStorageSet('settings', JSON.stringify(nextSettings));
 
+    let syncedOk = false;
     if (navigator.onLine) {
       try {
         await pushSnapshotToCloud({
@@ -1456,14 +1706,29 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           officialLetters: nextOfficialLetters,
           includeArchive: true,
         });
+        syncedVersionsRef.current = {
+          ...domainVersionsRef.current,
+          seasons: { ...domainVersionsRef.current.seasons }
+        };
         setIsCloudSynced(true);
+        syncedOk = true;
       } catch (e) {
         console.warn('Backup restored locally; cloud push failed:', e);
         setIsCloudSynced(false);
       }
+    } else {
+      setIsCloudSynced(false);
     }
 
-    setTimeout(() => { isRestoring.current = false; }, 1000);
+    if (!syncedOk) {
+      domainVersionsRef.current = bumpDomainVersions(
+        domainVersionsRef.current,
+        ['core', 'members', 'txn', 'archive', 'paddyOps'],
+        Array.from(new Set(nextPaddySeasons.map(s => sanitizeSeasonCode(s.code))))
+      );
+    }
+
+    setTimeout(() => { isRestoring.current = false; }, 100);
     return true;
   };
 
@@ -2089,12 +2354,13 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     
     const newArchive = [...archivedTransactions, ...toArchive];
     
-    setActiveTransactions(toKeepActive);
-    setArchivedTransactions(newArchive);
+    setActiveTransactions(markCloudOriginated(toKeepActive));
+    setArchivedTransactions(markCloudOriginated(newArchive));
     
     safeLocalStorageSet('transactions', JSON.stringify(toKeepActive));
     safeLocalStorageSet('archived_transactions', JSON.stringify(newArchive));
     
+    const archiveDomains: SyncDomainKey[] = cutoffOverride ? ['core', 'txn', 'archive'] : ['txn', 'archive'];
     try {
       await pushSnapshotToCloud({
         settings: cutoffOverride ? { ...settings, financialYearStart: cutoffOverride } : settings,
@@ -2118,11 +2384,15 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         societyBanks,
         auditNotes,
         officialLetters,
-        includeArchive: true
+        includeArchive: true,
+        domains: archiveDomains,
+        seasonCodes: []
       });
       return { success: true, count: toArchive.length };
     } catch (e: any) {
       console.error("Archive sync failed:", e);
+      domainVersionsRef.current = bumpDomainVersions(domainVersionsRef.current, archiveDomains, []);
+      setIsCloudSynced(false);
       return { success: false, message: "Cloud sync failed, but archived locally." };
     }
   };
@@ -2133,21 +2403,26 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     shouldArchivePastTxns: boolean = true
   ): Promise<{ success: boolean; archivedCount: number; message?: string }> => {
     if (!guardWrite('admin')) return { success: false, archivedCount: 0, message: 'हा अधिकार फक्त Admin कडे आहे.' };
-    const nextSettings: AppSettings = { ...settings, financialYearStart: nextStart, financialYearEnd: nextEnd };
+    const nextSettings: AppSettings = markCloudOriginated({ ...settings, financialYearStart: nextStart, financialYearEnd: nextEnd });
     const cutoff = new Date(nextStart);
     const toArchive = shouldArchivePastTxns ? activeTransactions.filter(t => new Date(t.date) < cutoff) : [];
     const toKeepActive = shouldArchivePastTxns ? activeTransactions.filter(t => new Date(t.date) >= cutoff) : activeTransactions;
     const newArchive = toArchive.length > 0 ? [...archivedTransactions, ...toArchive] : archivedTransactions;
 
+    settingsRef.current = nextSettings;
     setSettings(nextSettings);
     if (toArchive.length > 0) {
-      setActiveTransactions(toKeepActive);
-      setArchivedTransactions(newArchive);
+      setActiveTransactions(markCloudOriginated(toKeepActive));
+      setArchivedTransactions(markCloudOriginated(newArchive));
       safeLocalStorageSet('transactions', JSON.stringify(toKeepActive));
       safeLocalStorageSet('archived_transactions', JSON.stringify(newArchive));
     }
     safeLocalStorageSet('settings', JSON.stringify(nextSettings));
 
+    const fyDomains: SyncDomainKey[] =
+      toArchive.length > 0 || archivedTransactions.length > 0
+        ? ['core', 'txn', 'archive']
+        : ['core'];
     try {
       await pushSnapshotToCloud({
         settings: nextSettings,
@@ -2171,11 +2446,15 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         societyBanks,
         auditNotes,
         officialLetters,
-        includeArchive: toArchive.length > 0 || archivedTransactions.length > 0
+        includeArchive: toArchive.length > 0 || archivedTransactions.length > 0,
+        domains: fyDomains,
+        seasonCodes: []
       });
       return { success: true, archivedCount: toArchive.length };
     } catch (e) {
       console.warn('New financial year cloud sync warning:', e);
+      domainVersionsRef.current = bumpDomainVersions(domainVersionsRef.current, fyDomains, []);
+      setIsCloudSynced(false);
       return { success: true, archivedCount: toArchive.length, message: 'आर्थिक वर्ष स्थानिक पातळीवर बदलले; लवकरच Cloud वर सिंक होईल.' };
     }
   };

@@ -450,7 +450,7 @@ export interface CustomRegisterColumn {
   id: string;
   key: string;
   label: string;
-  type: 'text' | 'number' | 'date' | 'formula' | 'farmer';
+  type: 'text' | 'number' | 'date' | 'formula' | 'farmer' | 'member';
   formula?: CustomColumnFormula;
   decimals?: number;
   suffix?: string;

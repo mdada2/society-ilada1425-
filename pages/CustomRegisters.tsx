@@ -9,6 +9,8 @@ import {
   Trash2,
   Columns,
   ArrowLeft,
+  ArrowUp,
+  ArrowDown,
   Save,
   X,
   FileSpreadsheet,
@@ -18,7 +20,8 @@ import {
   FileText,
   Image as ImageIcon,
   Share2,
-  UserCheck
+  UserCheck,
+  Users
 } from 'lucide-react';
 import SearchInput from '../components/SearchInput';
 import FitPreviewBox from '../components/FitPreviewBox';
@@ -29,7 +32,8 @@ import {
   CustomFormulaOp,
   CustomRegister,
   CustomRegisterColumn,
-  CustomRegisterRow
+  CustomRegisterRow,
+  Member
 } from '../types';
 import { buildGenericStyledSheet, saveWorkbookBlob } from '../utils/reportExcelBuilders';
 import {
@@ -40,7 +44,8 @@ import {
   getColumnLetter,
   inferCustomColumnType,
   isCalculableColumn,
-  isPercentFormulaCol
+  isPercentFormulaCol,
+  reorderCustomColumns
 } from '../utils/columnLabels';
 import {
   exportElementAsJpg,
@@ -53,6 +58,12 @@ import {
   NoticeFarmerSuggestion,
   suggestBagsFromHector
 } from '../utils/paddyNoticeUtils';
+import {
+  buildCustomRowValuesFromMember,
+  computeMemberSnapshot,
+  MemberLookupSuggestion,
+  searchMembersForCustomRegister
+} from '../utils/customRegisterMemberUtils';
 
 const FORMULA_OP_OPTIONS: Array<{ op: CustomFormulaOp; label: string; hint: string }> = [
   { op: 'multiply', label: '✖️ गुणाकार (१ला × २रा)', hint: 'उदा. पोती × दर = रक्कम' },
@@ -168,6 +179,22 @@ const CustomRegisters: React.FC = () => {
   const [draftColumns, setDraftColumns] = useState<CustomRegisterColumn[]>([]);
   const [newColLabel, setNewColLabel] = useState('');
   const [newColType, setNewColType] = useState<CustomRegisterColumn['type']>('text');
+  const [showTableMemberPicker, setShowTableMemberPicker] = useState(false);
+  const [tableMemberSearch, setTableMemberSearch] = useState('');
+  const [queuedTableMembers, setQueuedTableMembers] = useState<Member[]>([]);
+
+  const tableMemberSuggestions = useMemo(() => {
+    if (!showTableModal || !showTableMemberPicker) return [];
+    return searchMembersForCustomRegister(members, tableMemberSearch, settings, 12);
+  }, [showTableModal, showTableMemberPicker, members, tableMemberSearch, settings]);
+
+  const toggleQueuedTableMember = (member: Member) => {
+    setQueuedTableMembers(prev =>
+      prev.some(m => m.id === member.id)
+        ? prev.filter(m => m.id !== member.id)
+        : [...prev, member]
+    );
+  };
 
   const openNewTableModal = () => {
     setEditingRegisterId(null);
@@ -178,6 +205,9 @@ const CustomRegisters: React.FC = () => {
     );
     setNewColLabel('');
     setNewColType('text');
+    setShowTableMemberPicker(false);
+    setTableMemberSearch('');
+    setQueuedTableMembers([]);
     setShowTableModal(true);
   };
 
@@ -197,6 +227,38 @@ const CustomRegisters: React.FC = () => {
     ]);
     showToast('शेतकरी Search व हेक्टर/पोती रकान्यांसह धान नोटीस टेम्पलेट तयार केले!', 'success');
   };
+
+  const handleApplyMemberLoanPreset = () => {
+    const base = Date.now();
+    if (!tableTitle.trim()) {
+      setTableTitle('सभासद कर्ज व खाते नोंदवही');
+    }
+    if (!tableDesc.trim()) {
+      setTableDesc(`दि. ${toNoticeMarathiDigits(format(new Date(), 'dd/MM/yyyy'))}`);
+    }
+    const principalKey = `c_${base}_principal`;
+    const interestKey = `c_${base}_interest`;
+    setDraftColumns([
+      { id: `col_${base}_1`, key: `c_${base}_member_no`, label: 'सभासद क्र.', type: 'text' },
+      { id: `col_${base}_2`, key: `c_${base}_member_name`, label: 'सभासदाचे नाव', type: 'member' },
+      { id: `col_${base}_3`, key: `c_${base}_village`, label: 'गाव', type: 'text' },
+      { id: `col_${base}_4`, key: principalKey, label: 'कर्ज मुद्दल (₹)', type: 'number', decimals: 0 },
+      { id: `col_${base}_5`, key: interestKey, label: 'व्याज (₹)', type: 'number', decimals: 0 },
+      {
+        id: `col_${base}_6`,
+        key: `c_${base}_total_due`,
+        label: 'एकूण थकबाकी (₹)',
+        type: 'formula',
+        decimals: 0,
+        formula: { op: 'add', colAKey: principalKey, colBKey: interestKey }
+      },
+      { id: `col_${base}_7`, key: `c_${base}_shares`, label: 'शेअर्स (₹)', type: 'number', decimals: 0 },
+      { id: `col_${base}_8`, key: `c_${base}_remarks`, label: 'शेरा', type: 'text' }
+    ]);
+    setShowTableMemberPicker(true);
+    showToast('सभासद Search, कर्ज मुद्दल, व्याज व एकूण थकबाकी सूत्रासह टेम्पलेट तयार केले!', 'success');
+  };
+
   const openEditTableModal = (reg: CustomRegister) => {
     setEditingRegisterId(reg.id);
     setTableTitle(reg.title);
@@ -204,6 +266,9 @@ const CustomRegisters: React.FC = () => {
     setDraftColumns(reg.columns.map(c => ({ ...c })));
     setNewColLabel('');
     setNewColType('text');
+    setShowTableMemberPicker(false);
+    setTableMemberSearch('');
+    setQueuedTableMembers([]);
     setShowTableModal(true);
   };
 
@@ -222,6 +287,10 @@ const CustomRegisters: React.FC = () => {
     setNewColType('text');
   };
 
+  const moveDraftColumn = (fromIdx: number, direction: -1 | 1) => {
+    setDraftColumns(prev => reorderCustomColumns(prev, fromIdx, fromIdx + direction));
+  };
+
   const handleSaveTable = (e: React.FormEvent) => {
     e.preventDefault();
     const title = tableTitle.trim();
@@ -235,13 +304,34 @@ const CustomRegisters: React.FC = () => {
       return;
     }
 
+    const buildQueuedMemberRows = (cols: CustomRegisterColumn[], startOrder: number): CustomRegisterRow[] => {
+      if (queuedTableMembers.length === 0) return [];
+      const todayIso = format(new Date(), 'yyyy-MM-dd');
+      const nowBase = Date.now();
+      return queuedTableMembers.map((m, idx) => {
+        const seedVals: Record<string, string | number> = {};
+        cols.forEach(c => {
+          if (c.type === 'date') seedVals[c.key] = todayIso;
+        });
+        return {
+          id: `crow_${nowBase}_${startOrder + idx}`,
+          values: buildCustomRowValuesFromMember(m, cols, settings, seedVals, undefined, todayIso),
+          createdAt: nowBase + idx
+        };
+      });
+    };
+
     if (editingRegisterId) {
       const existing = customRegisters.find(r => r.id === editingRegisterId);
       if (!existing) return;
-      const recalculatedRows = existing.rows.map(r => ({
-        ...r,
-        values: evaluateCustomRowValues(cleanCols, r.values)
-      }));
+      const appendedRows = buildQueuedMemberRows(cleanCols, existing.rows.length);
+      const combinedRows = [...existing.rows, ...appendedRows];
+      const recalculatedRows = computeCustomRegisterTable(cleanCols, combinedRows).evaluatedRows.map(
+        (item, idx) => ({
+          ...combinedRows[idx],
+          values: item.values
+        })
+      );
       updateCustomRegister({
         ...existing,
         title,
@@ -251,21 +341,41 @@ const CustomRegisters: React.FC = () => {
         updatedAt: Date.now()
       });
       setShowTableModal(false);
-      showToast(`"${title}" टेबल व रकाने अपडेट झाले!`, 'success', 'टेबल अपडेट');
+      showToast(
+        appendedRows.length > 0
+          ? `"${title}" अपडेट झाले (${appendedRows.length} नवीन सभासद नोंदी जोडल्या)!`
+          : `"${title}" टेबल व रकाने अपडेट झाले!`,
+        'success',
+        'टेबल अपडेट'
+      );
     } else {
+      const queuedRows = buildQueuedMemberRows(cleanCols, 0);
+      const evaluatedInitialRows =
+        queuedRows.length > 0
+          ? computeCustomRegisterTable(cleanCols, queuedRows).evaluatedRows.map((item, idx) => ({
+              ...queuedRows[idx],
+              values: item.values
+            }))
+          : [];
       const newReg: CustomRegister = {
         id: `creg_${Date.now()}`,
         title,
         description: tableDesc.trim() || undefined,
         columns: cleanCols,
-        rows: [],
+        rows: evaluatedInitialRows,
         createdAt: Date.now(),
         updatedAt: Date.now()
       };
       addCustomRegister(newReg);
       setShowTableModal(false);
       selectRegister(newReg.id);
-      showToast(`नवीन टेबल "${title}" तयार झाले!`, 'success', 'टेबल तयार');
+      showToast(
+        evaluatedInitialRows.length > 0
+          ? `नवीन टेबल "${title}" (${evaluatedInitialRows.length} सभासद नोंदींसह) तयार झाले!`
+          : `नवीन टेबल "${title}" तयार झाले!`,
+        'success',
+        'टेबल तयार'
+      );
     }
   };
 
@@ -294,6 +404,8 @@ const CustomRegisters: React.FC = () => {
   const [editingRowId, setEditingRowId] = useState<string | null>(null);
   const [rowValues, setRowValues] = useState<Record<string, string | number>>({});
   const [activeFarmerColKey, setActiveFarmerColKey] = useState<string | null>(null);
+  const [activeMemberColKey, setActiveMemberColKey] = useState<string | null>(null);
+  const [rowMemberQuickQuery, setRowMemberQuickQuery] = useState('');
 
   // --- Poster / Print / WhatsApp Share Modal State ---
   const [showPosterModal, setShowPosterModal] = useState(false);
@@ -316,6 +428,39 @@ const CustomRegisters: React.FC = () => {
       'ALL'
     ).slice(0, 12);
   }, [activeFarmerColKey, showRowModal, paddyFarmerProfiles, members, paddyTokens, activeSeasonCode, activeFarmerQuery]);
+
+  const activeMemberQuery = activeMemberColKey ? String(rowValues[activeMemberColKey] ?? '') : '';
+  const rowMemberSuggestions = useMemo(() => {
+    if (!activeMemberColKey || !showRowModal) return [];
+    return searchMembersForCustomRegister(members, activeMemberQuery, settings, 12);
+  }, [activeMemberColKey, showRowModal, members, activeMemberQuery, settings]);
+
+  const rowQuickMemberSuggestions = useMemo(() => {
+    if (!showRowModal || !rowMemberQuickQuery.trim()) return [];
+    return searchMembersForCustomRegister(members, rowMemberQuickQuery, settings, 10);
+  }, [showRowModal, rowMemberQuickQuery, members, settings]);
+
+  const handleSelectMemberForRow = (
+    targetColKey: string | undefined,
+    item: MemberLookupSuggestion
+  ) => {
+    if (!activeRegister) return;
+    setRowValues(prev =>
+      buildCustomRowValuesFromMember(
+        item.member,
+        activeRegister.columns,
+        settings,
+        prev,
+        targetColKey
+      )
+    );
+    setActiveMemberColKey(null);
+    setRowMemberQuickQuery('');
+    showToast(
+      `${item.member.name} (कर्ज: ₹${item.snapshot.totalLoanDue.toLocaleString('en-IN')}) माहिती रकान्यांत भरली!`,
+      'info'
+    );
+  };
 
   const handleSelectFarmerForRow = (targetColKey: string, f: NoticeFarmerSuggestion) => {
     if (!activeRegister) return;
@@ -352,6 +497,8 @@ const CustomRegisters: React.FC = () => {
 
   const handleOpenNewRowModalWithReset = () => {
     setActiveFarmerColKey(null);
+    setActiveMemberColKey(null);
+    setRowMemberQuickQuery('');
     openNewRowModal();
   };
 
@@ -362,12 +509,18 @@ const CustomRegisters: React.FC = () => {
       if (c.type === 'formula') return;
       initVals[c.key] = c.type === 'date' ? format(new Date(), 'yyyy-MM-dd') : '';
     });
+    setActiveFarmerColKey(null);
+    setActiveMemberColKey(null);
+    setRowMemberQuickQuery('');
     setEditingRowId(null);
     setRowValues(initVals);
     setShowRowModal(true);
   };
 
   const openEditRowModal = (row: CustomRegisterRow) => {
+    setActiveFarmerColKey(null);
+    setActiveMemberColKey(null);
+    setRowMemberQuickQuery('');
     setEditingRowId(row.id);
     setRowValues({ ...row.values });
     setShowRowModal(true);
@@ -865,15 +1018,24 @@ const CustomRegisters: React.FC = () => {
               {!editingRegisterId && (
                 <div className="p-2.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 flex flex-wrap items-center justify-between gap-2">
                   <span className="text-[11px] font-bold text-emerald-800 dark:text-emerald-200">
-                    तयार टेम्पलेट (शेतकरी Search सह):
+                    तयार टेम्पलेट (Search व सूत्रासह):
                   </span>
-                  <button
-                    type="button"
-                    onClick={handleApplyPaddyNoticePreset}
-                    className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold flex items-center gap-1 shadow-sm"
-                  >
-                    🌾 धान खरेदी गाव नोटीस (PDF 1)
-                  </button>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={handleApplyMemberLoanPreset}
+                      className="px-2.5 py-1 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-bold flex items-center gap-1 shadow-sm"
+                    >
+                      📋 सभासद कर्ज व खाते नोंदवही
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleApplyPaddyNoticePreset}
+                      className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold flex items-center gap-1 shadow-sm"
+                    >
+                      🌾 धान खरेदी गाव नोटीस (PDF 1)
+                    </button>
+                  </div>
                 </div>
               )}
 
@@ -881,7 +1043,7 @@ const CustomRegisters: React.FC = () => {
                 <div className="flex flex-wrap items-center justify-between gap-1">
                   <label className="block text-xs font-bold text-slate-500">रकाने (Columns — A, B, C...)</label>
                   <span className="text-[11px] text-indigo-600 dark:text-indigo-300 font-medium">
-                    अक्षरे (A, B, C) वरून सूत्रात रकाना निवडा
+                    ↑ ↓ ने रकाना मागे-पुढे करा • अक्षरे (A, B, C) वरून सूत्र निवडा
                   </span>
                 </div>
                 {draftColumns.map((col, idx) => {
@@ -893,13 +1055,35 @@ const CustomRegisters: React.FC = () => {
                   const useConstantB = f ? !f.colBKey : true;
                   return (
                     <div key={col.id} className="space-y-2 p-2 rounded-xl border dark:border-slate-700 bg-slate-50/70 dark:bg-slate-900/50">
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap sm:flex-nowrap items-center gap-1.5 sm:gap-2">
                         <span
                           className="w-6 h-6 shrink-0 rounded-md bg-indigo-100 dark:bg-indigo-900/60 text-indigo-700 dark:text-indigo-200 font-mono text-xs font-black flex items-center justify-center"
                           title={`रकाना ${colLetter}`}
                         >
                           {colLetter}
                         </span>
+                        <div className="flex items-center gap-0.5 shrink-0">
+                          <button
+                            type="button"
+                            disabled={idx === 0}
+                            onClick={() => moveDraftColumn(idx, -1)}
+                            className="p-1 rounded bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-indigo-50 hover:text-indigo-600 dark:hover:bg-indigo-900/40 disabled:opacity-30 disabled:pointer-events-none transition"
+                            title="रकाना मागे / वर सरकवा"
+                            aria-label={`रकाना ${col.label || colLetter} मागे सरकवा`}
+                          >
+                            <ArrowUp size={13} />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={idx === draftColumns.length - 1}
+                            onClick={() => moveDraftColumn(idx, 1)}
+                            className="p-1 rounded bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-indigo-50 hover:text-indigo-600 dark:hover:bg-indigo-900/40 disabled:opacity-30 disabled:pointer-events-none transition"
+                            title="रकाना पुढे / खाली सरकवा"
+                            aria-label={`रकाना ${col.label || colLetter} पुढे सरकवा`}
+                          >
+                            <ArrowDown size={13} />
+                          </button>
+                        </div>
                         <input
                           type="text"
                           value={col.label}
@@ -907,7 +1091,7 @@ const CustomRegisters: React.FC = () => {
                             const val = e.target.value;
                             setDraftColumns(prev => prev.map((c, i) => (i === idx ? { ...c, label: val } : c)));
                           }}
-                          className="flex-1 p-2 text-xs border dark:border-slate-600 rounded-lg bg-white dark:bg-slate-900 dark:text-white font-medium"
+                          className="flex-1 min-w-[120px] p-2 text-xs border dark:border-slate-600 rounded-lg bg-white dark:bg-slate-900 dark:text-white font-medium"
                         />
                         <select
                           value={col.type}
@@ -928,9 +1112,10 @@ const CustomRegisters: React.FC = () => {
                               })
                             );
                           }}
-                          className="p-2 text-xs border dark:border-slate-600 rounded-lg bg-white dark:bg-slate-900 dark:text-white"
+                          className="p-2 text-xs border dark:border-slate-600 rounded-lg bg-white dark:bg-slate-900 dark:text-white max-w-[165px] sm:max-w-none"
                         >
                           <option value="text">मजकूर (Text)</option>
+                          <option value="member">सभासद शोध (Member Search)</option>
                           <option value="farmer">शेतकरी शोध (Farmer Search)</option>
                           <option value="number">संख्या (Number)</option>
                           <option value="date">दिनांक (Date)</option>
@@ -939,7 +1124,8 @@ const CustomRegisters: React.FC = () => {
                         <button
                           type="button"
                           onClick={() => setDraftColumns(prev => prev.filter((_, i) => i !== idx))}
-                          className="p-1.5 text-red-500 hover:bg-red-50 dark:hover:bg-red-900/30 rounded"
+                          className="p-1.5 text-red-500 hover:bg-red-50 dark:hover:bg-red-900/30 rounded shrink-0"
+                          title="रकाना काढा"
                         >
                           <X size={15} />
                         </button>
@@ -1119,7 +1305,8 @@ const CustomRegisters: React.FC = () => {
                     className="p-2 text-xs border dark:border-slate-600 rounded-lg bg-white dark:bg-slate-900 dark:text-white"
                   >
                     <option value="text">मजकूर</option>
-                    <option value="farmer">शेतकरी शोध (Search)</option>
+                    <option value="member">सभासद शोध (Member Search)</option>
+                    <option value="farmer">शेतकरी शोध (Farmer Search)</option>
                     <option value="number">संख्या</option>
                     <option value="date">दिनांक</option>
                     <option value="formula">गणना / सूत्र (× ÷ %)</option>
@@ -1132,6 +1319,113 @@ const CustomRegisters: React.FC = () => {
                     + जोडा
                   </button>
                 </div>
+              </div>
+
+              {/* Optional Member Search & Auto-Fill Picker during Table Creation / Editing */}
+              <div className="p-2.5 rounded-xl bg-blue-50/70 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-800 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="text-xs font-bold text-blue-800 dark:text-blue-200 flex items-center gap-1.5">
+                      <Users size={14} /> आवश्यकता भासल्यास सभासद Search करून माहिती भरा (ऐच्छिक)
+                    </div>
+                    <p className="text-[11px] text-slate-600 dark:text-slate-300">
+                      सभासद निवडल्यास नाव, स.क्र., गाव, कर्ज मुद्दल, व्याज, एकूण थकबाकी व शेअर्स आपोआप टेबलमध्ये जोडले जातील.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowTableMemberPicker(p => !p)}
+                    className="px-2.5 py-1 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-bold shrink-0 shadow-sm"
+                  >
+                    {showTableMemberPicker
+                      ? '▲ बंद करा'
+                      : `🔍 सभासद जोडा${queuedTableMembers.length > 0 ? ` (${queuedTableMembers.length})` : ''}`}
+                  </button>
+                </div>
+
+                {queuedTableMembers.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5 pt-1">
+                    {queuedTableMembers.map(m => {
+                      const snap = computeMemberSnapshot(m, settings);
+                      return (
+                        <span
+                          key={m.id}
+                          className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg bg-white dark:bg-slate-800 border border-blue-300 dark:border-blue-700 text-[11px] font-semibold text-slate-700 dark:text-slate-200 shadow-xs"
+                        >
+                          <span className="truncate max-w-[140px]">{m.name}</span>
+                          {snap.totalLoanDue > 0 && (
+                            <span className="text-[10px] font-mono text-rose-600 dark:text-rose-300">
+                              ₹{snap.totalLoanDue.toLocaleString('en-IN')}
+                            </span>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => toggleQueuedTableMember(m)}
+                            className="text-slate-400 hover:text-red-500"
+                            title="काढा"
+                          >
+                            <X size={12} />
+                          </button>
+                        </span>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {showTableMemberPicker && (
+                  <div className="space-y-1.5 pt-1">
+                    <SearchInput
+                      value={tableMemberSearch}
+                      onChangeValue={setTableMemberSearch}
+                      placeholder="सभासदाचे नाव, क्र. (उदा. 101) किंवा गाव शोधा..."
+                      inputClassName="w-full pl-9 pr-8 py-2 text-xs border border-blue-200 dark:border-blue-700 rounded-xl bg-white dark:bg-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-blue-500"
+                    />
+                    <div className="max-h-48 overflow-y-auto rounded-xl border border-blue-200 dark:border-blue-800 bg-white dark:bg-slate-900 divide-y divide-slate-100 dark:divide-slate-800">
+                      {tableMemberSuggestions.length === 0 ? (
+                        <div className="p-3 text-center text-xs text-slate-500">जुळणारा सभासद सापडला नाही.</div>
+                      ) : (
+                        tableMemberSuggestions.map(({ member, snapshot }) => {
+                          const isAdded = queuedTableMembers.some(q => q.id === member.id);
+                          return (
+                            <button
+                              key={member.id}
+                              type="button"
+                              onClick={() => toggleQueuedTableMember(member)}
+                              className={`w-full text-left px-3 py-2 flex items-center justify-between gap-2 transition ${
+                                isAdded
+                                  ? 'bg-blue-50/90 dark:bg-blue-900/30'
+                                  : 'hover:bg-slate-50 dark:hover:bg-slate-800'
+                              }`}
+                            >
+                              <div className="min-w-0">
+                                <div className="font-bold text-xs text-slate-800 dark:text-white truncate">
+                                  {member.name}
+                                </div>
+                                <div className="text-[10px] text-slate-500 flex flex-wrap gap-1.5">
+                                  <span className="font-mono text-indigo-600 dark:text-indigo-300">स.क्र. {member.memberNo}</span>
+                                  <span>• {member.village || '-'}</span>
+                                  <span>• कर्ज: ₹{snapshot.totalLoanDue.toLocaleString('en-IN')}</span>
+                                  {snapshot.shareBalance > 0 && (
+                                    <span>• शेअर्स: ₹{snapshot.shareBalance.toLocaleString('en-IN')}</span>
+                                  )}
+                                </div>
+                              </div>
+                              <span
+                                className={`shrink-0 px-2 py-0.5 rounded text-[10px] font-bold ${
+                                  isAdded
+                                    ? 'bg-emerald-600 text-white'
+                                    : 'bg-blue-100 text-blue-700 dark:bg-blue-900/50 dark:text-blue-200'
+                                }`}
+                              >
+                                {isAdded ? '✓ निवडले' : '+ जोडा'}
+                              </span>
+                            </button>
+                          );
+                        })
+                      )}
+                    </div>
+                  </div>
+                )}
               </div>
 
               <div className="flex justify-end gap-2 pt-3 border-t dark:border-slate-700">
@@ -1160,6 +1454,47 @@ const CustomRegisters: React.FC = () => {
               </button>
             </div>
             <form onSubmit={handleSaveRow} className="flex-1 overflow-y-auto overscroll-contain p-4 space-y-3 text-sm">
+              <div className="p-2.5 rounded-xl bg-blue-50/70 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-800 space-y-1.5">
+                <div className="text-[11px] font-bold text-blue-800 dark:text-blue-200 flex items-center gap-1">
+                  <Users size={13} /> ऐच्छिक: सभासद Search करून रकाने भरा (नाव, कर्ज, व्याज इ.)
+                </div>
+                <SearchInput
+                  value={rowMemberQuickQuery}
+                  onChangeValue={setRowMemberQuickQuery}
+                  placeholder="सभासदाचे नाव, क्र. किंवा गाव टाइप करा..."
+                  inputClassName="w-full pl-9 pr-8 py-2 text-xs border border-blue-200 dark:border-blue-700 rounded-xl bg-white dark:bg-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-blue-500"
+                />
+                {rowMemberQuickQuery.trim().length > 0 && rowQuickMemberSuggestions.length > 0 && (
+                  <div className="max-h-44 overflow-y-auto rounded-xl border border-blue-200 dark:border-blue-700 bg-white dark:bg-slate-900 shadow-lg divide-y divide-slate-100 dark:divide-slate-800">
+                    {rowQuickMemberSuggestions.map(item => (
+                      <button
+                        key={item.member.id}
+                        type="button"
+                        onClick={() => handleSelectMemberForRow(undefined, item)}
+                        className="w-full text-left px-3 py-2 hover:bg-blue-50 dark:hover:bg-blue-900/30 transition flex items-center justify-between gap-2"
+                      >
+                        <div className="min-w-0">
+                          <div className="font-bold text-xs text-slate-800 dark:text-white truncate">
+                            {item.member.name}
+                          </div>
+                          <div className="text-[10px] text-slate-500 flex flex-wrap gap-1.5">
+                            <span className="font-mono text-indigo-600 dark:text-indigo-300">स.क्र. {item.member.memberNo}</span>
+                            <span>• {item.member.village || '-'}</span>
+                            <span>• कर्ज: ₹{item.snapshot.totalLoanDue.toLocaleString('en-IN')}</span>
+                          </div>
+                        </div>
+                        <span className="shrink-0 px-2 py-0.5 rounded bg-blue-600 text-white text-[10px] font-bold">
+                          भरा
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+                {rowMemberQuickQuery.trim().length > 0 && rowQuickMemberSuggestions.length === 0 && (
+                  <div className="text-[11px] text-slate-500 px-1">जुळणारा सभासद सापडला नाही.</div>
+                )}
+              </div>
+
               {activeRegister.columns.map((col, colIdx) => (
                 <div key={col.id}>
                   <label className="block text-xs font-bold text-slate-500 mb-1">
@@ -1188,9 +1523,13 @@ const CustomRegisters: React.FC = () => {
                         <input
                           type="text"
                           value={rowValues[col.key] ?? ''}
-                          onFocus={() => setActiveFarmerColKey(col.key)}
+                          onFocus={() => {
+                            setActiveFarmerColKey(col.key);
+                            setActiveMemberColKey(null);
+                          }}
                           onChange={e => {
                             setActiveFarmerColKey(col.key);
+                            setActiveMemberColKey(null);
                             setRowValues(prev => ({ ...prev, [col.key]: e.target.value }));
                           }}
                           placeholder="शेतकऱ्याचे नाव किंवा TAF... ID शोधा"
@@ -1220,6 +1559,55 @@ const CustomRegisters: React.FC = () => {
                                 </div>
                               </div>
                               <span className="shrink-0 px-2 py-0.5 rounded bg-emerald-600 text-white text-[10px] font-bold">
+                                निवडा
+                              </span>
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  ) : col.type === 'member' ? (
+                    <div className="relative space-y-1.5">
+                      <div className="relative">
+                        <input
+                          type="text"
+                          value={rowValues[col.key] ?? ''}
+                          onFocus={() => {
+                            setActiveMemberColKey(col.key);
+                            setActiveFarmerColKey(null);
+                          }}
+                          onChange={e => {
+                            setActiveMemberColKey(col.key);
+                            setActiveFarmerColKey(null);
+                            setRowValues(prev => ({ ...prev, [col.key]: e.target.value }));
+                          }}
+                          placeholder="सभासदाचे नाव, क्र. किंवा गाव शोधा"
+                          className="w-full p-2.5 pr-28 border border-blue-300 dark:border-blue-700 rounded-xl bg-blue-50/40 dark:bg-slate-900 dark:text-white font-semibold"
+                        />
+                        <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[10px] font-bold text-blue-700 dark:text-blue-300 flex items-center gap-0.5 pointer-events-none">
+                          <UserCheck size={12} /> सभासद ऑटो-फिल
+                        </span>
+                      </div>
+                      {activeMemberColKey === col.key && rowMemberSuggestions.length > 0 && (
+                        <div className="max-h-48 overflow-y-auto rounded-xl border border-blue-200 dark:border-blue-700 bg-white dark:bg-slate-900 shadow-lg divide-y divide-slate-100 dark:divide-slate-800">
+                          {rowMemberSuggestions.map(item => (
+                            <button
+                              key={item.member.id}
+                              type="button"
+                              onClick={() => handleSelectMemberForRow(col.key, item)}
+                              className="w-full text-left px-3 py-2 hover:bg-blue-50 dark:hover:bg-blue-900/30 transition flex items-center justify-between gap-2"
+                            >
+                              <div className="min-w-0">
+                                <div className="font-bold text-xs text-slate-800 dark:text-white truncate">
+                                  {item.member.name}
+                                </div>
+                                <div className="text-[10px] text-slate-500 flex flex-wrap gap-1.5">
+                                  <span className="font-mono text-indigo-600 dark:text-indigo-300">स.क्र. {item.member.memberNo}</span>
+                                  <span>• {item.member.village || '-'}</span>
+                                  <span>• कर्ज: ₹{item.snapshot.totalLoanDue.toLocaleString('en-IN')}</span>
+                                </div>
+                              </div>
+                              <span className="shrink-0 px-2 py-0.5 rounded bg-blue-600 text-white text-[10px] font-bold">
                                 निवडा
                               </span>
                             </button>
