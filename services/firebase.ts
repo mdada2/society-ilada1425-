@@ -1,6 +1,12 @@
 
 import { initializeApp } from 'firebase/app';
 import {
+  consumeGoogleRedirectPending,
+  markGoogleRedirectPending,
+  resolveGoogleRedirectOutcome,
+  GoogleRedirectOutcome,
+} from '../utils/authHelpers';
+import {
   getAuth,
   signInWithEmailAndPassword,
   createUserWithEmailAndPassword,
@@ -24,10 +30,14 @@ import {
   memoryLocalCache
 } from 'firebase/firestore';
 
+const configuredAuthDomain =
+  ((import.meta as any)?.env?.VITE_FIREBASE_AUTH_DOMAIN as string | undefined)?.trim() ||
+  "society-ilada.firebaseapp.com";
+
 // Project configuration for society-ilada (original project with data)
 const firebaseConfig = {
   apiKey: "AIzaSyAp3IzvsP7WM_ek4-wKvUTq7P7LHdaCR6k",
-  authDomain: "society-ilada.firebaseapp.com",
+  authDomain: configuredAuthDomain,
   projectId: "society-ilada",
   storageBucket: "society-ilada.firebasestorage.app",
   messagingSenderId: "681551898740",
@@ -80,34 +90,35 @@ export const getCurrentUser = (): User | null => {
 export const signInWithGoogleRedirect = async (): Promise<void> => {
   const provider = new GoogleAuthProvider();
   provider.setCustomParameters({ prompt: 'select_account' });
+  markGoogleRedirectPending();
   await signInWithRedirect(auth, provider);
 };
 
 export const signInWithGooglePopup = async (): Promise<User | null> => {
   const provider = new GoogleAuthProvider();
   provider.setCustomParameters({ prompt: 'select_account' });
-  try {
-    const result = await signInWithPopup(auth, provider);
-    return result.user;
-  } catch (err: any) {
-    if (
-      err?.code === 'auth/popup-blocked' ||
-      err?.code === 'auth/operation-not-supported-in-this-environment'
-    ) {
-      await signInWithRedirect(auth, provider);
-      return null;
-    }
-    throw err;
-  }
+  const result = await signInWithPopup(auth, provider);
+  return result.user;
 };
 
-export const checkGoogleRedirectResult = async (): Promise<User | null> => {
+export const checkGoogleRedirectResult = async (): Promise<GoogleRedirectOutcome<User>> => {
+  const pendingRedirectWasSet = consumeGoogleRedirectPending();
   try {
     const result = await getRedirectResult(auth);
-    return result?.user || null;
-  } catch (err) {
+    return resolveGoogleRedirectOutcome({
+      redirectUser: result?.user || null,
+      hasCurrentUser: Boolean(auth.currentUser),
+      pendingRedirectWasSet,
+    });
+  } catch (err: any) {
     console.warn('Google redirect result check warning:', err);
-    return null;
+    return resolveGoogleRedirectOutcome<User>({
+      redirectUser: null,
+      hasCurrentUser: Boolean(auth.currentUser),
+      pendingRedirectWasSet,
+      errorCode: err?.code || 'auth/redirect-failed',
+      errorMessage: err?.message || null,
+    });
   }
 };
 

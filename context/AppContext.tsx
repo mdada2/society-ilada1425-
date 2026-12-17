@@ -83,6 +83,7 @@ import {
   updateSessionCustomLabel,
   upsertLoginSession
 } from '../utils/deviceSessionUtils';
+import { formatAuthErrorMessage } from '../utils/authHelpers';
 
 const MEMBER_CHUNK_SIZE = 800;
 const MEMBER_CHUNK_SLOTS = 10;
@@ -125,6 +126,8 @@ interface AppContextType {
   currentUser: User | null;
   currentAccess: CurrentUserAccess | null;
   accessDeniedInfo: { email: string; reason: 'not_authorized' | 'inactive' } | null;
+  authRedirectError: string | null;
+  clearAuthRedirectError: () => void;
   isLocalHost: boolean;
   devPreviewRole: UserRole | 'logged_out' | null;
   devPreviewMemberId?: string;
@@ -438,6 +441,8 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const isLocalHost = useMemo(() => isLocalHostEnvironment(Capacitor.isNativePlatform()), []);
   const [authLoading, setAuthLoading] = useState<boolean>(() => !isLocalHost);
   const [currentUser, setCurrentUser] = useState<User | null>(null);
+  const [authRedirectError, setAuthRedirectError] = useState<string | null>(null);
+  const clearAuthRedirectError = () => setAuthRedirectError(null);
   const [devPreviewRole, setDevPreviewRoleState] = useState<UserRole | 'logged_out' | null>(() => {
     if (typeof window === 'undefined') return null;
     return (sessionStorage.getItem('dev_access_preview') as UserRole | 'logged_out' | null) || null;
@@ -685,18 +690,48 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   // Firebase Auth State Listener + Google Redirect / Allowlist sync
   useEffect(() => {
     let active = true;
-    checkGoogleRedirectResult()
-      .then((user) => {
-        if (active && user) {
-          setCurrentUser(user);
+    let redirectCheckDone = false;
+    let authStateDone = false;
+    let timerId: ReturnType<typeof setTimeout> | null = null;
+
+    const finishBootAuth = () => {
+      if (active && redirectCheckDone && authStateDone) {
+        setAuthLoading(false);
+      }
+    };
+
+    Promise.race([
+      checkGoogleRedirectResult(),
+      new Promise<Awaited<ReturnType<typeof checkGoogleRedirectResult>>>((resolve) => {
+        timerId = setTimeout(
+          () => resolve({ user: null, errorCode: null, errorMessage: null, bouncedCrossOrigin: false }),
+          6000
+        );
+      }),
+    ])
+      .then((outcome) => {
+        if (timerId) clearTimeout(timerId);
+        if (!active) return;
+        if (outcome.user) {
+          setCurrentUser(outcome.user);
+          setAuthRedirectError(null);
+        } else if (outcome.errorCode && !auth.currentUser) {
+          setAuthRedirectError(
+            formatAuthErrorMessage(outcome.errorCode, outcome.errorMessage, 'google')
+          );
         }
       })
-      .catch(() => null);
+      .catch(() => null)
+      .finally(() => {
+        redirectCheckDone = true;
+        finishBootAuth();
+      });
 
     const unsubscribe = onAuthStateChanged(auth, async (user) => {
       if (!active) return;
       setCurrentUser(user);
       if (user) {
+        setAuthRedirectError(null);
         setCloudPermissionError(false);
         if (!isLocalHost && !isPrimaryAdminEmail(user.email) && navigator.onLine) {
           try {
@@ -717,10 +752,12 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           }
         }
       }
-      if (active) setAuthLoading(false);
+      authStateDone = true;
+      finishBootAuth();
     });
     return () => {
       active = false;
+      if (timerId) clearTimeout(timerId);
       unsubscribe();
     };
   }, [isLocalHost]);
@@ -1719,6 +1756,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const GOOGLE_WEB_CLIENT_ID = '17723786712-nt8kpbjv0rbi2u9v75r9ouq7eqconhd2.apps.googleusercontent.com';
 
   const loginWithGoogle = async (): Promise<void> => {
+    setAuthRedirectError(null);
     if (Capacitor.isNativePlatform()) {
       try {
         await SocialLogin.initialize({
@@ -1746,10 +1784,12 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   };
 
   const loginWithGoogleRedirect = async (): Promise<void> => {
+    setAuthRedirectError(null);
     await signInWithGoogleRedirect();
   };
 
   const login = async (email: string, password: string): Promise<void> => {
+    setAuthRedirectError(null);
     await signInWithEmail(email, password);
   };
 
@@ -2962,6 +3002,8 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
        currentUser,
        currentAccess,
        accessDeniedInfo,
+       authRedirectError,
+       clearAuthRedirectError,
        isLocalHost,
        devPreviewRole,
        devPreviewMemberId,

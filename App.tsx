@@ -26,10 +26,11 @@ import NclManager from './pages/NclManager';
 import MyAccount from './pages/MyAccount';
 import AIChatWidget from './components/AIChatWidget';
 import GlobalSearchModal from './components/GlobalSearchModal';
-import { ShieldCheck, Menu, ArrowUp, Search, LogOut, Ban, Loader2, Unlock } from 'lucide-react';
+import { ShieldCheck, Menu, ArrowUp, Search, LogOut, Ban, Loader2, Unlock, Mail, Lock, Eye, EyeOff, AlertTriangle, ChevronDown, ChevronUp, CheckCircle2 } from 'lucide-react';
 import { StatusBar, Style } from '@capacitor/status-bar';
 import { App as CapacitorApp } from '@capacitor/app';
 import { canAccessRoute, getDefaultRouteForAccess, PRIMARY_ADMIN_EMAIL } from './utils/accessControl';
+import { formatAuthErrorMessage } from './utils/authHelpers';
 
 // Initialize Status Bar for Android
 if (typeof window !== 'undefined' && (window as any).Capacitor) {
@@ -63,15 +64,30 @@ const LoginScreen = () => {
   const {
     loginWithGoogle,
     loginWithGoogleRedirect,
+    login,
+    resetPassword,
     logout,
     accessDeniedInfo,
+    authRedirectError,
+    clearAuthRedirectError,
     isLocalHost,
     devPreviewRole,
     setDevPreviewRole,
   } = useApp();
   const [error, setError] = useState('');
+  const [popupBlockedHint, setPopupBlockedHint] = useState(false);
   const [loading, setLoading] = useState(false);
   const [showPopupFallback, setShowPopupFallback] = useState(false);
+  const [showEmailLogin, setShowEmailLogin] = useState(false);
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [emailLoading, setEmailLoading] = useState(false);
+  const [resetMessage, setResetMessage] = useState('');
+
+  const displayedError = error || authRedirectError || '';
+  const showBrowserHelpBox =
+    popupBlockedHint || Boolean(authRedirectError);
 
   useEffect(() => {
     if (!loading) {
@@ -82,39 +98,82 @@ const LoginScreen = () => {
     return () => clearTimeout(timer);
   }, [loading]);
 
-  const handleGoogleLogin = async () => {
+  const clearFeedback = () => {
     setError('');
+    setResetMessage('');
+    setPopupBlockedHint(false);
+    clearAuthRedirectError();
+  };
+
+  const handleGoogleLogin = async () => {
+    clearFeedback();
     setLoading(true);
     try {
       await loginWithGoogle();
     } catch (err: any) {
       const code = err?.code || '';
-      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
-        setError('Google साइन-इन विंडो बंद झाली. कृपया पुन्हा प्रयत्न करा किंवा खालील "Redirect द्वारे लॉगिन" वापरा.');
-      } else if (code === 'auth/operation-not-allowed') {
-        setError('Firebase Console मध्ये Google Sign-In सुरू (Enable) केलेले नाही.');
-      } else if (code === 'auth/unauthorized-domain') {
-        setError('हा डोमेन Firebase Authorized Domains मध्ये जोडलेला नाही.');
-      } else if (code === 'auth/network-request-failed') {
-        setError('इंटरनेट कनेक्शन तपासा आणि पुन्हा प्रयत्न करा.');
-      } else if (code === 'auth/web-storage-unsupported') {
-        setError('तुमच्या ब्राउझरमध्ये Cookies / Storage बंद आहे. कृपया ते सुरू करा.');
-      } else {
-        setError(err?.message || 'Google Sign-In अयशस्वी. कृपया पुन्हा प्रयत्न करा.');
+      if (
+        code === 'auth/popup-blocked' ||
+        code === 'auth/operation-not-supported-in-this-environment'
+      ) {
+        setPopupBlockedHint(true);
       }
+      setError(formatAuthErrorMessage(code, err?.message, 'google'));
     } finally {
       setLoading(false);
     }
   };
 
   const handleRedirectLogin = async () => {
-    setError('');
+    clearFeedback();
     setLoading(true);
     try {
       await loginWithGoogleRedirect();
     } catch (err: any) {
-      setError(err?.message || 'Google Redirect Sign-In अयशस्वी.');
+      setError(formatAuthErrorMessage(err?.code, err?.message, 'google'));
       setLoading(false);
+    }
+  };
+
+  const handleEmailLoginSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    clearFeedback();
+    const trimmedEmail = email.trim();
+    if (!trimmedEmail) {
+      setError('कृपया तुमचा अधिकृत ईमेल पत्ता टाका.');
+      return;
+    }
+    if (!password) {
+      setError('कृपया पासवर्ड टाका.');
+      return;
+    }
+    setEmailLoading(true);
+    try {
+      await login(trimmedEmail, password);
+    } catch (err: any) {
+      setError(formatAuthErrorMessage(err?.code, err?.message, 'email'));
+    } finally {
+      setEmailLoading(false);
+    }
+  };
+
+  const handlePasswordReset = async () => {
+    clearFeedback();
+    const trimmedEmail = email.trim();
+    if (!trimmedEmail) {
+      setError('पासवर्ड सेट / रिसेट लिंक पाठवण्यासाठी आधी वर तुमचा ईमेल पत्ता टाका.');
+      return;
+    }
+    setEmailLoading(true);
+    try {
+      await resetPassword(trimmedEmail);
+      setResetMessage(
+        `${trimmedEmail} वर पासवर्ड सेट/रिसेट लिंक पाठवली आहे (Inbox किंवा Spam फोल्डर तपासा).`
+      );
+    } catch (err: any) {
+      setError(formatAuthErrorMessage(err?.code, err?.message, 'reset'));
+    } finally {
+      setEmailLoading(false);
     }
   };
 
@@ -189,7 +248,7 @@ const LoginScreen = () => {
           <button
             type="button"
             onClick={handleGoogleLogin}
-            disabled={loading}
+            disabled={loading || emailLoading}
             className="w-full py-3.5 px-4 rounded-xl bg-white hover:bg-slate-100 text-slate-900 font-bold text-sm flex items-center justify-center gap-3 shadow-lg transition active:scale-[0.99] disabled:opacity-50"
           >
             {loading ? <Loader2 size={20} className="animate-spin text-blue-600" /> : <GoogleLogoIcon />}
@@ -213,18 +272,125 @@ const LoginScreen = () => {
             <button
               type="button"
               onClick={handleRedirectLogin}
-              className="w-full py-2 px-3 rounded-xl bg-slate-700/60 hover:bg-slate-700 text-slate-200 text-xs font-semibold transition border border-slate-600/70"
+              disabled={emailLoading}
+              className="w-full py-2 px-3 rounded-xl bg-slate-700/60 hover:bg-slate-700 text-slate-200 text-xs font-semibold transition border border-slate-600/70 disabled:opacity-50"
             >
               मोबाईल पॉप-अप अडकत असल्यास येथे Redirect ने Login करा
             </button>
           )}
         </div>
 
-        {error && (
-          <div className="p-3 rounded-xl bg-red-500/15 border border-red-500/40 text-red-300 text-xs text-center">
-            {error}
+        {displayedError && (
+          <div className="p-3.5 rounded-xl bg-red-500/15 border border-red-500/40 text-red-200 text-xs space-y-2">
+            <div className="flex items-start gap-2 leading-relaxed">
+              <AlertTriangle size={16} className="text-red-400 shrink-0 mt-0.5" />
+              <span>{displayedError}</span>
+            </div>
+            {showBrowserHelpBox && (
+              <div className="pt-2 border-t border-red-500/25 text-[11px] text-amber-200 space-y-1.5 leading-relaxed">
+                <div className="font-bold text-amber-300">Edge / इतर डिव्हाइसवर झटपट उपाय:</div>
+                <div>• ब्राउझरच्या अ‍ॅड्रेस बारमध्ये <b>Pop-up blocked</b> आयकॉन दिसल्यास <b>Always allow pop-ups</b> निवडा आणि वर पुन्हा क्लिक करा.</div>
+                <div>• किंवा पॉप-अप/Redirect शिवाय थेट लॉगिनसाठी खालील बटण वापरा:</div>
+                <button
+                  type="button"
+                  onClick={() => setShowEmailLogin(true)}
+                  className="mt-1 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs transition"
+                >
+                  <Mail size={13} />
+                  ईमेल व पासवर्डने Login उघडा
+                </button>
+              </div>
+            )}
           </div>
         )}
+
+        {resetMessage && (
+          <div className="p-3 rounded-xl bg-emerald-500/15 border border-emerald-500/40 text-emerald-200 text-xs flex items-start gap-2 leading-relaxed">
+            <CheckCircle2 size={16} className="text-emerald-400 shrink-0 mt-0.5" />
+            <span>{resetMessage}</span>
+          </div>
+        )}
+
+        <div className="border-t border-slate-700/80 pt-3">
+          <button
+            type="button"
+            onClick={() => {
+              setShowEmailLogin(prev => !prev);
+              setResetMessage('');
+            }}
+            className="w-full py-2 px-3 rounded-xl bg-slate-900/70 hover:bg-slate-900 border border-slate-700 text-slate-300 text-xs font-semibold flex items-center justify-between transition"
+          >
+            <span className="flex items-center gap-2">
+              <Mail size={14} className="text-blue-400" />
+              ईमेल व पासवर्डने Login करा (पॉप-अपशिवाय)
+            </span>
+            {showEmailLogin ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
+          </button>
+
+          {showEmailLogin && (
+            <form onSubmit={handleEmailLoginSubmit} className="mt-3 p-3.5 rounded-xl bg-slate-900/80 border border-slate-700 space-y-3">
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-300 mb-1">
+                  अधिकृत ईमेल पत्ता (Email)
+                </label>
+                <div className="relative">
+                  <Mail size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                  <input
+                    type="email"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder="उदा. secretaryilada1425@gmail.com"
+                    autoComplete="email"
+                    className="w-full pl-9 pr-3 py-2 rounded-lg bg-slate-800 border border-slate-600 text-white text-xs placeholder:text-slate-500 focus:outline-none focus:border-blue-500"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-300 mb-1">
+                  पासवर्ड (Password)
+                </label>
+                <div className="relative">
+                  <Lock size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                  <input
+                    type={showPassword ? 'text' : 'password'}
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="पासवर्ड टाका"
+                    autoComplete="current-password"
+                    className="w-full pl-9 pr-9 py-2 rounded-lg bg-slate-800 border border-slate-600 text-white text-xs placeholder:text-slate-500 focus:outline-none focus:border-blue-500"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword(prev => !prev)}
+                    aria-label={showPassword ? 'पासवर्ड लपवा' : 'पासवर्ड पहा'}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-200"
+                  >
+                    {showPassword ? <EyeOff size={15} /> : <Eye size={15} />}
+                  </button>
+                </div>
+              </div>
+
+              <button
+                type="submit"
+                disabled={emailLoading || loading}
+                className="w-full py-2.5 px-3 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-bold text-xs flex items-center justify-center gap-2 transition disabled:opacity-50"
+              >
+                {emailLoading && <Loader2 size={14} className="animate-spin" />}
+                <span>{emailLoading ? 'लॉगिन तपासत आहे...' : 'ईमेल व पासवर्डने Login करा'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handlePasswordReset}
+                disabled={emailLoading || loading}
+                className="w-full text-[11px] text-blue-300 hover:text-blue-200 underline underline-offset-2 text-center py-0.5 disabled:opacity-50"
+              >
+                पासवर्ड माहित नाही / प्रथमच सेट करायचा आहे? (Reset Link ईमेलवर पाठवा)
+              </button>
+            </form>
+          )}
+        </div>
 
         <div className="p-3.5 rounded-xl bg-slate-900/80 border border-slate-700/80 text-[11px] text-slate-400 space-y-1.5">
           <div className="font-semibold text-slate-300">प्रवेश स्तर (Authorized Access):</div>
