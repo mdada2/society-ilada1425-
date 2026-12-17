@@ -38,10 +38,10 @@ const firebaseConfig = {
 // Initialize Firebase App
 const app = initializeApp(firebaseConfig);
 
-// Initialize Firestore with improved connection stability and modern multi-tab offline persistence
-// experimentalForceLongPolling prevents ERR_CONNECTION_CLOSED errors
+// Initialize Firestore with adaptive Long Polling + multi-tab offline persistence
+// Auto-detection uses fast WebChannel where healthy and falls back cleanly on strict networks
 const db = initializeFirestore(app, {
-  experimentalForceLongPolling: true,
+  experimentalAutoDetectLongPolling: true,
   localCache: typeof window !== 'undefined'
     ? persistentLocalCache({
         cacheSizeBytes: 40000000, // 40 MB cache
@@ -75,6 +75,12 @@ export const sendPasswordResetEmail = async (email: string): Promise<void> => {
 
 export const getCurrentUser = (): User | null => {
   return auth.currentUser;
+};
+
+export const signInWithGoogleRedirect = async (): Promise<void> => {
+  const provider = new GoogleAuthProvider();
+  provider.setCustomParameters({ prompt: 'select_account' });
+  await signInWithRedirect(auth, provider);
 };
 
 export const signInWithGooglePopup = async (): Promise<User | null> => {

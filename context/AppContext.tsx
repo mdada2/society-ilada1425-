@@ -15,7 +15,7 @@ import {
   db, auth, signInWithEmail, signUpWithEmail, signOutUser,
   sendPasswordResetEmail as sendResetEmail, setupRecaptcha,
   signInWithPhone, verifyOTP, clearRecaptcha,
-  signInWithGooglePopup, checkGoogleRedirectResult, signInWithGoogleIdToken
+  signInWithGooglePopup, signInWithGoogleRedirect, checkGoogleRedirectResult, signInWithGoogleIdToken
 } from '../services/firebase';
 import { doc, setDoc, getDoc, onSnapshot } from 'firebase/firestore';
 import { onAuthStateChanged, User, ConfirmationResult, ApplicationVerifier } from 'firebase/auth';
@@ -134,6 +134,7 @@ interface AppContextType {
   isSyncing: boolean;
   cloudPermissionError: boolean;
   loginWithGoogle: () => Promise<void>;
+  loginWithGoogleRedirect: () => Promise<void>;
   login: (email: string, password: string) => Promise<void>;
   signup: (email: string, password: string) => Promise<void>;
   logout: () => Promise<void>;
@@ -684,7 +685,13 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   // Firebase Auth State Listener + Google Redirect / Allowlist sync
   useEffect(() => {
     let active = true;
-    checkGoogleRedirectResult().catch(() => null);
+    checkGoogleRedirectResult()
+      .then((user) => {
+        if (active && user) {
+          setCurrentUser(user);
+        }
+      })
+      .catch(() => null);
 
     const unsubscribe = onAuthStateChanged(auth, async (user) => {
       if (!active) return;
@@ -693,13 +700,16 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         setCloudPermissionError(false);
         if (!isLocalHost && !isPrimaryAdminEmail(user.email) && navigator.onLine) {
           try {
-            const snap = await getDoc(doc(db, "societies", "ilada_main"));
-            if (active && snap.exists()) {
+            const snap = await Promise.race([
+              getDoc(doc(db, "societies", "ilada_main")),
+              new Promise<null>((resolve) => setTimeout(() => resolve(null), 4500)),
+            ]);
+            if (active && snap && snap.exists()) {
               const data = snap.data();
               if (data.settings) {
-                isRestoring.current = true;
-                setSettings(prev => ({ ...prev, ...data.settings }));
-                setTimeout(() => { isRestoring.current = false; }, 1000);
+                const mergedSettings = markCloudOriginated({ ...settingsRef.current, ...data.settings });
+                settingsRef.current = mergedSettings;
+                setSettings(mergedSettings);
               }
             }
           } catch (e) {
@@ -1733,6 +1743,10 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       }
     }
     await signInWithGooglePopup();
+  };
+
+  const loginWithGoogleRedirect = async (): Promise<void> => {
+    await signInWithGoogleRedirect();
   };
 
   const login = async (email: string, password: string): Promise<void> => {
@@ -2964,7 +2978,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
          if (!guardWrite('admin')) return;
          setSocietyBanks(val);
        }) as React.Dispatch<React.SetStateAction<SocietyBank[]>>,
-       loginWithGoogle, login, signup, logout, resetPassword, loginWithPhone, verifyPhoneOTP, setupPhoneAuth, clearPhoneAuth, addMember, deleteMember, addTransaction, updateTransaction, deleteTransaction,
+       loginWithGoogle, loginWithGoogleRedirect, login, signup, logout, resetPassword, loginWithPhone, verifyPhoneOTP, setupPhoneAuth, clearPhoneAuth, addMember, deleteMember, addTransaction, updateTransaction, deleteTransaction,
       addMeeting, updateMeeting, deleteMeeting,
       addPaddyPurchase, updatePaddyPurchase, deletePaddyPurchase,
       addPaddySeason, updatePaddySeason, deletePaddySeason, setActiveSeason, getActiveSeason, getPurchasesBySeason, getSuggestedSeason,

@@ -62,6 +62,7 @@ const GoogleLogoIcon = () => (
 const LoginScreen = () => {
   const {
     loginWithGoogle,
+    loginWithGoogleRedirect,
     logout,
     accessDeniedInfo,
     isLocalHost,
@@ -70,6 +71,16 @@ const LoginScreen = () => {
   } = useApp();
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+  const [showPopupFallback, setShowPopupFallback] = useState(false);
+
+  useEffect(() => {
+    if (!loading) {
+      setShowPopupFallback(false);
+      return;
+    }
+    const timer = setTimeout(() => setShowPopupFallback(true), 8000);
+    return () => clearTimeout(timer);
+  }, [loading]);
 
   const handleGoogleLogin = async () => {
     setError('');
@@ -79,17 +90,30 @@ const LoginScreen = () => {
     } catch (err: any) {
       const code = err?.code || '';
       if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
-        setError('Google साइन-इन रद्द केले. कृपया पुन्हा प्रयत्न करा.');
+        setError('Google साइन-इन विंडो बंद झाली. कृपया पुन्हा प्रयत्न करा किंवा खालील "Redirect द्वारे लॉगिन" वापरा.');
       } else if (code === 'auth/operation-not-allowed') {
         setError('Firebase Console मध्ये Google Sign-In सुरू (Enable) केलेले नाही.');
       } else if (code === 'auth/unauthorized-domain') {
         setError('हा डोमेन Firebase Authorized Domains मध्ये जोडलेला नाही.');
       } else if (code === 'auth/network-request-failed') {
         setError('इंटरनेट कनेक्शन तपासा आणि पुन्हा प्रयत्न करा.');
+      } else if (code === 'auth/web-storage-unsupported') {
+        setError('तुमच्या ब्राउझरमध्ये Cookies / Storage बंद आहे. कृपया ते सुरू करा.');
       } else {
         setError(err?.message || 'Google Sign-In अयशस्वी. कृपया पुन्हा प्रयत्न करा.');
       }
     } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleRedirectLogin = async () => {
+    setError('');
+    setLoading(true);
+    try {
+      await loginWithGoogleRedirect();
+    } catch (err: any) {
+      setError(err?.message || 'Google Redirect Sign-In अयशस्वी.');
       setLoading(false);
     }
   };
@@ -161,15 +185,40 @@ const LoginScreen = () => {
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={handleGoogleLogin}
-          disabled={loading}
-          className="w-full py-3.5 px-4 rounded-xl bg-white hover:bg-slate-100 text-slate-900 font-bold text-sm flex items-center justify-center gap-3 shadow-lg transition active:scale-[0.99] disabled:opacity-50"
-        >
-          {loading ? <Loader2 size={20} className="animate-spin text-blue-600" /> : <GoogleLogoIcon />}
-          <span>{loading ? 'Google तपासणी सुरू आहे...' : 'Google द्वारे Sign-In करा'}</span>
-        </button>
+        <div className="space-y-2.5">
+          <button
+            type="button"
+            onClick={handleGoogleLogin}
+            disabled={loading}
+            className="w-full py-3.5 px-4 rounded-xl bg-white hover:bg-slate-100 text-slate-900 font-bold text-sm flex items-center justify-center gap-3 shadow-lg transition active:scale-[0.99] disabled:opacity-50"
+          >
+            {loading ? <Loader2 size={20} className="animate-spin text-blue-600" /> : <GoogleLogoIcon />}
+            <span>{loading ? 'Google तपासणी सुरू आहे...' : 'Google द्वारे Sign-In करा'}</span>
+          </button>
+
+          {showPopupFallback && loading && (
+            <div className="p-2.5 rounded-xl bg-amber-500/15 border border-amber-400/40 text-amber-200 text-xs text-center space-y-2">
+              <div>पॉप-अप विंडो उघडायला वेळ लागत आहे किंवा ब्लॉक झाली आहे.</div>
+              <button
+                type="button"
+                onClick={handleRedirectLogin}
+                className="px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-600 text-slate-950 font-bold text-xs transition"
+              >
+                थेट Redirect ने Sign-In करा
+              </button>
+            </div>
+          )}
+
+          {!loading && (
+            <button
+              type="button"
+              onClick={handleRedirectLogin}
+              className="w-full py-2 px-3 rounded-xl bg-slate-700/60 hover:bg-slate-700 text-slate-200 text-xs font-semibold transition border border-slate-600/70"
+            >
+              मोबाईल पॉप-अप अडकत असल्यास येथे Redirect ने Login करा
+            </button>
+          )}
+        </div>
 
         {error && (
           <div className="p-3 rounded-xl bg-red-500/15 border border-red-500/40 text-red-300 text-xs text-center">
