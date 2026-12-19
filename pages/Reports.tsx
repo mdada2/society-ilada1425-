@@ -18,7 +18,12 @@ import {
   Upload,
   FileSpreadsheet,
   Check,
-  RotateCcw
+  RotateCcw,
+  Calendar,
+  Edit,
+  Save,
+  Lock,
+  X
 } from 'lucide-react';
 import ReportTable, { Column } from '../components/ReportTable';
 import { useApp } from '../context/AppContext';
@@ -32,6 +37,16 @@ import { Capacitor } from '@capacitor/core';
 import { Share } from '@capacitor/share';
 import { calculateLoanInterest } from '../utils/loanCalculator';
 import { computePaddyStockSummary } from '../utils/paddyStockUtils';
+import {
+  buildFormAData,
+  DEFAULT_FORM_A_ORG_HEADER,
+  fmtDotDate,
+} from '../utils/formAReportUtils';
+import { buildFormAWorkbook } from '../utils/formAExcelBuilder';
+import { buildFormFSeasonSummaryRows } from '../utils/formFReportUtils';
+import { buildFormFWorkbook } from '../utils/formFExcelBuilder';
+import { buildFormGData, FORM_G_ROW_DEFS } from '../utils/formGReportUtils';
+import { buildFormGWorkbook } from '../utils/formGExcelBuilder';
 import {
   FY_ALL_END,
   FY_ALL_START,
@@ -105,7 +120,7 @@ const REPORT_CATEGORIES: ReportCategory[] = [
     title: 'Inventory Reports',
     icon: <Sprout size={24} />,
     color: 'bg-emerald-600',
-    subTabs: ['Paddy Stock', 'Gunny Bags', 'Paddy Season Report', 'Purchase Storage Report']
+    subTabs: ['Paddy Stock', 'Gunny Bags', 'Paddy Season Report', 'Purchase Storage Report', 'Form A Report', 'Form F Report', 'Form G Report']
   },
   {
     id: 'loan',
@@ -141,7 +156,7 @@ const Reports = () => {
   const {
     members, transactions, deleteTransaction, settings, updateSettings, updateMembers, setTransactions,
     societyBanks, setSocietyBanks, staffSalaries, paddySocietyBills, paddyPurchases, dispatches, inventoryAdjustments,
-    paddySeasons, updatePaddySeason
+    paddySeasons, updatePaddySeason, paddyDOs, paddyTokens, paddyFarmerProfiles, paddyCommissionConfigs
   } = useApp();
   const { showConfirm, showToast } = useDialog();
   const navigate = useNavigate();
@@ -176,6 +191,31 @@ const Reports = () => {
   const [showDemandSummary, setShowDemandSummary] = useState(false);
   const [demandFilter, setDemandFilter] = useState<'all' | 'current' | 'overdue'>('all');
   const [paddyReportSeasonFilter, setPaddyReportSeasonFilter] = useState<string>('All');
+  const [formAOrgHeader, setFormAOrgHeader] = useState<string>(
+    () => settings.paddySettings?.formAOrgHeader || DEFAULT_FORM_A_ORG_HEADER
+  );
+  const [formACenterFullName, setFormACenterFullName] = useState<string>(
+    () => settings.paddySettings?.formACenterFullName || 'आदि. वि. का. सह. संस्था मर्या. ईळदा र. नं.1425'
+  );
+  const [formACenterShortName, setFormACenterShortName] = useState<string>(
+    () => settings.paddySettings?.formACenterShortName || settings.paddySettings?.defaultCenterName || 'ईळदा'
+  );
+  const [isEditingFormAHeader, setIsEditingFormAHeader] = useState<boolean>(false);
+  const [formAStartDate, setFormAStartDate] = useState<string>(
+    () => settings.financialYearStart || '2026-04-01'
+  );
+  const [formAEndDate, setFormAEndDate] = useState<string>(
+    () => settings.financialYearEnd || '2027-03-31'
+  );
+  const [formAMspRate, setFormAMspRate] = useState<string>(() => {
+    const cfgRate = paddyCommissionConfigs?.[0]?.mspCommonPerQtl || settings.paddySettings?.mspCommonPerQtl || 2300;
+    return String(cfgRate);
+  });
+  const [formAPreviewSheet, setFormAPreviewSheet] = useState<'do' | 'tp' | 'category'>('do');
+  const [formFPreviewSheet, setFormFPreviewSheet] = useState<'tp' | 'summary' | 'do'>('tp');
+  const [formGPreviewSheet, setFormGPreviewSheet] = useState<'inward' | 'outward' | 'main'>('main');
+  const [isEditingFormGActuals, setIsEditingFormGActuals] = useState<boolean>(false);
+  const [formGActualDrafts, setFormGActualDrafts] = useState<Record<string, { filled?: string; empty?: string; shortageValue?: string; remark?: string }>>({});
   const [actualStockDrafts, setActualStockDrafts] = useState<Record<string, { bags?: string; weight?: string }>>({});
   const [includeBalanceSheetInterest, setIncludeBalanceSheetInterest] = useState(false);
   const [dividendRate, setDividendRate] = useState<number>(10);
@@ -1936,6 +1976,1622 @@ const Reports = () => {
                   })}
                 </tbody>
               </table>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    if (activeSubTab === 'Form A Report') {
+      const selectedSeasonObj = paddyReportSeasonFilter === 'All'
+        ? undefined
+        : paddySeasons.find(s => s.code === paddyReportSeasonFilter);
+      const effectiveMsp = Number(formAMspRate) > 0
+        ? Number(formAMspRate)
+        : (paddyCommissionConfigs.find(c => c.season === paddyReportSeasonFilter)?.mspCommonPerQtl ||
+           settings.paddySettings?.mspCommonPerQtl ||
+           2300);
+      const bagWeightQtl = settings.paddySettings?.bagWeightQtl || 0.40;
+      const startYearMatch = /^(\d{4})/.exec(formAStartDate || '');
+      const endYearMatch = /^(\d{4})/.exec(formAEndDate || '');
+      const schemeYearLabel = startYearMatch && endYearMatch
+        ? `${startYearMatch[1]}-${endYearMatch[1].slice(-2)}`
+        : '2026-27';
+      const seasonDisplayLabel = selectedSeasonObj
+        ? selectedSeasonObj.name
+        : `सर्व हंगाम (${schemeYearLabel})`;
+
+      const formAData = buildFormAData({
+        selectedSeason: paddyReportSeasonFilter,
+        seasons: paddySeasons,
+        purchases: paddyPurchases,
+        dispatches,
+        dos: paddyDOs,
+        tokens: paddyTokens,
+        farmerProfiles: paddyFarmerProfiles,
+        mspRate: effectiveMsp,
+        startDate: formAStartDate || undefined,
+        endDate: formAEndDate || undefined,
+      });
+
+      const handleSeasonChangeForFormA = (nextSeason: string) => {
+        setPaddyReportSeasonFilter(nextSeason);
+        const sObj = paddySeasons.find(s => s.code === nextSeason);
+        if (sObj) {
+          if (sObj.startDate) setFormAStartDate(sObj.startDate);
+          if (sObj.endDate) setFormAEndDate(sObj.endDate);
+          const cfg = paddyCommissionConfigs.find(c => c.season === nextSeason);
+          if (cfg?.mspCommonPerQtl) setFormAMspRate(String(cfg.mspCommonPerQtl));
+        }
+      };
+
+      const savedFormAOrgHeader = (settings.paddySettings?.formAOrgHeader || DEFAULT_FORM_A_ORG_HEADER).trim();
+      const savedFormACenterFullName = (
+        settings.paddySettings?.formACenterFullName || 'आदि. वि. का. सह. संस्था मर्या. ईळदा र. नं.1425'
+      ).trim();
+      const savedFormACenterShortName = (
+        settings.paddySettings?.formACenterShortName || settings.paddySettings?.defaultCenterName || 'ईळदा'
+      ).trim();
+
+      const startEditFormAHeader = () => {
+        setFormAOrgHeader(savedFormAOrgHeader);
+        setFormACenterFullName(savedFormACenterFullName);
+        setFormACenterShortName(savedFormACenterShortName);
+        setIsEditingFormAHeader(true);
+      };
+
+      const cancelEditFormAHeader = () => {
+        setFormAOrgHeader(savedFormAOrgHeader);
+        setFormACenterFullName(savedFormACenterFullName);
+        setFormACenterShortName(savedFormACenterShortName);
+        setIsEditingFormAHeader(false);
+      };
+
+      const saveFormAHeader = () => {
+        const nextOrg = formAOrgHeader.trim() || DEFAULT_FORM_A_ORG_HEADER;
+        const nextFull = formACenterFullName.trim() || 'आदि. वि. का. सह. संस्था मर्या. ईळदा र. नं.1425';
+        const nextShort = formACenterShortName.trim() || settings.paddySettings?.defaultCenterName || 'ईळदा';
+        updateSettings({
+          paddySettings: {
+            ...settings.paddySettings,
+            godownCapacity: settings.paddySettings?.godownCapacity ?? 10000,
+            shedCapacity: settings.paddySettings?.shedCapacity ?? 5000,
+            formAOrgHeader: nextOrg,
+            formACenterFullName: nextFull,
+            formACenterShortName: nextShort,
+          }
+        });
+        setFormAOrgHeader(nextOrg);
+        setFormACenterFullName(nextFull);
+        setFormACenterShortName(nextShort);
+        setIsEditingFormAHeader(false);
+        showToast('लेटरहेड व खरेदी केंद्राचे नाव जतन झाले!', 'success', 'जतन झाले');
+      };
+
+      const exportFormAWorkbook = async () => {
+        const wb = buildFormAWorkbook(formAData, {
+          orgHeader: savedFormAOrgHeader,
+          centerFullName: savedFormACenterFullName,
+          centerShortName: savedFormACenterShortName,
+          seasonDisplayLabel,
+          schemeYearLabel,
+          startDate: formAStartDate,
+          endDate: formAEndDate,
+          bagWeightQtl,
+          mspRate: effectiveMsp,
+        });
+        const suffix = paddyReportSeasonFilter === 'All'
+          ? 'All'
+          : paddyReportSeasonFilter.replace(/[^a-zA-Z0-9_-]/g, '_');
+        await saveWorkbookBlob(
+          wb,
+          `Form_A_Ghat_Darshak_${suffix}_${format(new Date(), 'dd-MM-yyyy')}.xlsx`
+        );
+      };
+
+      const hasPurchaseOnlyCategory = formAData.categoryRows.some(r => r.source === 'purchases_only');
+
+      return (
+        <div className="space-y-5 animate-fade-in">
+          {/* Header & Export */}
+          <div className="bg-white dark:bg-slate-800 rounded-2xl shadow-lg border border-slate-100 dark:border-slate-700 overflow-hidden">
+            <div className="p-4 md:p-5 bg-emerald-700 text-white flex flex-col md:flex-row md:items-center justify-between gap-3">
+              <div>
+                <h2 className="text-lg md:text-xl font-bold">"अ" नमुना (Form A) — महामंडळ घट दर्शक व खरेदी तक्ता</h2>
+                <p className="text-xs text-emerald-100 mt-1">
+                  एकाच Excel फाईलमध्ये तिन्ही अधिकृत शीट्स: D.O. निहाय घट दर्शक, पास निहाय (TP) जावक आणि आदि / गैर-आदि खरेदी दर्शक (लाइव्ह SUM फॉर्म्युलांसह)
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={exportFormAWorkbook}
+                className="shrink-0 flex items-center justify-center gap-2 px-4 py-2.5 bg-white hover:bg-emerald-50 text-emerald-800 rounded-xl font-bold text-xs md:text-sm shadow transition"
+              >
+                <FileSpreadsheet size={16} /> तिन्ही शीट्स Excel Export (.xlsx)
+              </button>
+            </div>
+
+            {/* Editable Controls */}
+            <div className="p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 bg-slate-50 dark:bg-slate-900/50 border-b dark:border-slate-700">
+              <div>
+                <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">हंगाम निवडा (Season)</label>
+                <select
+                  value={paddyReportSeasonFilter}
+                  onChange={e => handleSeasonChangeForFormA(e.target.value)}
+                  className="w-full p-2 border dark:border-slate-600 rounded-lg bg-white dark:bg-slate-800 text-slate-900 dark:text-white font-bold text-xs"
+                >
+                  <option value="All">सर्व हंगाम (All)</option>
+                  {paddySeasons.map(s => (
+                    <option key={s.id} value={s.code}>{s.name} ({s.code})</option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">दिनांक पासून</label>
+                <div className="relative flex items-center">
+                  <input
+                    type="date"
+                    value={formAStartDate}
+                    onChange={e => setFormAStartDate(e.target.value)}
+                    className="date-input-with-custom-icon w-full p-2 pr-9 border dark:border-slate-600 rounded-lg bg-white dark:bg-slate-800 text-slate-900 dark:text-white font-bold text-xs [color-scheme:light] dark:[color-scheme:dark]"
+                  />
+                  <button
+                    type="button"
+                    onClick={e => {
+                      const el = e.currentTarget.previousElementSibling as HTMLInputElement | null;
+                      if (el?.showPicker) el.showPicker();
+                      else el?.focus();
+                    }}
+                    className="absolute right-1.5 p-1 rounded bg-emerald-50 hover:bg-emerald-100 dark:bg-slate-700 dark:hover:bg-slate-600 text-emerald-700 dark:text-emerald-300"
+                    title="कॅलेंडरमधून दिनांक निवडा"
+                    aria-label="सुरुवातीची तारीख कॅलेंडर उघडा"
+                  >
+                    <Calendar size={14} />
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">दिनांक पर्यंत</label>
+                <div className="relative flex items-center">
+                  <input
+                    type="date"
+                    value={formAEndDate}
+                    onChange={e => setFormAEndDate(e.target.value)}
+                    className="date-input-with-custom-icon w-full p-2 pr-9 border dark:border-slate-600 rounded-lg bg-white dark:bg-slate-800 text-slate-900 dark:text-white font-bold text-xs [color-scheme:light] dark:[color-scheme:dark]"
+                  />
+                  <button
+                    type="button"
+                    onClick={e => {
+                      const el = e.currentTarget.previousElementSibling as HTMLInputElement | null;
+                      if (el?.showPicker) el.showPicker();
+                      else el?.focus();
+                    }}
+                    className="absolute right-1.5 p-1 rounded bg-emerald-50 hover:bg-emerald-100 dark:bg-slate-700 dark:hover:bg-slate-600 text-emerald-700 dark:text-emerald-300"
+                    title="कॅलेंडरमधून दिनांक निवडा"
+                    aria-label="शेवटची तारीख कॅलेंडर उघडा"
+                  >
+                    <Calendar size={14} />
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">MSP दर (₹ / क्विंटल)</label>
+                <input
+                  type="number"
+                  min="0"
+                  value={formAMspRate}
+                  onChange={e => setFormAMspRate(e.target.value)}
+                  className="w-full p-2 border dark:border-slate-600 rounded-lg bg-white dark:bg-slate-800 text-slate-900 dark:text-white font-bold text-xs"
+                />
+              </div>
+
+              <div className="sm:col-span-2 lg:col-span-4 rounded-xl border dark:border-slate-700 bg-white dark:bg-slate-800/80 p-3 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 text-xs font-bold text-slate-700 dark:text-slate-200">
+                    <Lock size={13} className={isEditingFormAHeader ? 'text-amber-500' : 'text-slate-400'} />
+                    <span>लेटरहेड व खरेदी केंद्र माहिती (Excel शीट्ससाठी)</span>
+                    <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                      isEditingFormAHeader
+                        ? 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200'
+                        : 'bg-slate-100 text-slate-600 dark:bg-slate-700 dark:text-slate-300'
+                    }`}>
+                      {isEditingFormAHeader ? 'Edit Mode सुरू' : 'सुरक्षित (Locked)'}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    {isEditingFormAHeader ? (
+                      <>
+                        <button
+                          type="button"
+                          onClick={cancelEditFormAHeader}
+                          className="px-3 py-1 rounded-lg border dark:border-slate-600 bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold flex items-center gap-1 hover:bg-slate-200 dark:hover:bg-slate-600 transition"
+                        >
+                          <X size={13} /> रद्द (Cancel)
+                        </button>
+                        <button
+                          type="button"
+                          onClick={saveFormAHeader}
+                          className="px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1 shadow-sm transition"
+                        >
+                          <Save size={13} /> Save (जतन करा)
+                        </button>
+                      </>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={startEditFormAHeader}
+                        className="px-3 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 dark:bg-blue-600 dark:hover:bg-blue-700 text-white text-xs font-bold flex items-center gap-1 shadow-sm transition"
+                      >
+                        <Edit size={13} /> Edit
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 lg:grid-cols-4 gap-3">
+                  <div className="lg:col-span-2">
+                    <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">लेटरहेड / उप प्रादेशिक कार्यालय ओळ</label>
+                    {isEditingFormAHeader ? (
+                      <input
+                        type="text"
+                        value={formAOrgHeader}
+                        onChange={e => setFormAOrgHeader(e.target.value)}
+                        className="w-full p-2 border-2 border-emerald-500 rounded-lg bg-white dark:bg-slate-900 text-slate-900 dark:text-white text-xs font-semibold outline-none"
+                      />
+                    ) : (
+                      <div className="w-full p-2 border dark:border-slate-700 rounded-lg bg-slate-50 dark:bg-slate-900/60 text-slate-700 dark:text-slate-200 text-xs font-semibold">
+                        {savedFormAOrgHeader}
+                      </div>
+                    )}
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">खरेदी केंद्राचे पूर्ण नाव (शीट १ व २)</label>
+                    {isEditingFormAHeader ? (
+                      <input
+                        type="text"
+                        value={formACenterFullName}
+                        onChange={e => setFormACenterFullName(e.target.value)}
+                        className="w-full p-2 border-2 border-emerald-500 rounded-lg bg-white dark:bg-slate-900 text-slate-900 dark:text-white text-xs font-semibold outline-none"
+                      />
+                    ) : (
+                      <div className="w-full p-2 border dark:border-slate-700 rounded-lg bg-slate-50 dark:bg-slate-900/60 text-slate-700 dark:text-slate-200 text-xs font-semibold">
+                        {savedFormACenterFullName}
+                      </div>
+                    )}
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">केंद्राचे लहान नाव (शीट ३)</label>
+                    {isEditingFormAHeader ? (
+                      <input
+                        type="text"
+                        value={formACenterShortName}
+                        onChange={e => setFormACenterShortName(e.target.value)}
+                        className="w-full p-2 border-2 border-emerald-500 rounded-lg bg-white dark:bg-slate-900 text-slate-900 dark:text-white text-xs font-semibold outline-none"
+                      />
+                    ) : (
+                      <div className="w-full p-2 border dark:border-slate-700 rounded-lg bg-slate-50 dark:bg-slate-900/60 text-slate-700 dark:text-slate-200 text-xs font-semibold">
+                        {savedFormACenterShortName}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Summary KPI Strip */}
+            <div className="p-4 grid grid-cols-2 md:grid-cols-4 gap-3 bg-white dark:bg-slate-800">
+              <div className="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-900/20 border border-emerald-200 dark:border-emerald-800">
+                <div className="text-[11px] font-bold text-emerald-700 dark:text-emerald-300">एकूण खरेदी</div>
+                <div className="text-base font-black text-emerald-900 dark:text-emerald-100">{formAData.totalPurchaseWeight.toFixed(2)} Qtl</div>
+                <div className="text-[11px] text-emerald-700 dark:text-emerald-300">{formAData.totalPurchaseBags.toLocaleString()} पोते</div>
+              </div>
+              <div className="p-3 rounded-xl bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800">
+                <div className="text-[11px] font-bold text-blue-700 dark:text-blue-300">एकूण भरडाईस जावक</div>
+                <div className="text-base font-black text-blue-900 dark:text-blue-100">{formAData.totalDispatchWeight.toFixed(2)} Qtl</div>
+                <div className="text-[11px] text-blue-700 dark:text-blue-300">{formAData.totalDispatchBags.toLocaleString()} पोते</div>
+              </div>
+              <div className="p-3 rounded-xl bg-indigo-50 dark:bg-indigo-900/20 border border-indigo-200 dark:border-indigo-800">
+                <div className="text-[11px] font-bold text-indigo-700 dark:text-indigo-300">D.O. / मिल संख्या</div>
+                <div className="text-base font-black text-indigo-900 dark:text-indigo-100">{formAData.doGroups.length}</div>
+                <div className="text-[11px] text-indigo-700 dark:text-indigo-300">पास (TP): {formAData.doGroups.reduce((s, g) => s + g.passRows.length, 0)}</div>
+              </div>
+              <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800">
+                <div className="text-[11px] font-bold text-amber-700 dark:text-amber-300">कालावधी</div>
+                <div className="text-sm font-black text-amber-900 dark:text-amber-100">{fmtDotDate(formAStartDate) || '-'} ते {fmtDotDate(formAEndDate) || '-'}</div>
+                <div className="text-[11px] text-amber-700 dark:text-amber-300">{seasonDisplayLabel}</div>
+              </div>
+            </div>
+          </div>
+
+          {/* Preview Sheet Selector */}
+          <div className="bg-white dark:bg-slate-800 rounded-2xl shadow-lg border border-slate-100 dark:border-slate-700 overflow-hidden">
+            <div className="p-3 bg-slate-100 dark:bg-slate-900 border-b dark:border-slate-700 flex flex-wrap gap-2">
+              {[
+                { id: 'do' as const, label: 'शीट १: D.O. निहाय घट दर्शक' },
+                { id: 'tp' as const, label: 'शीट २: पास निहाय (TP) जावक' },
+                { id: 'category' as const, label: 'शीट ३: आदि / गैर-आदि खरेदी दर्शक' },
+              ].map(tab => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setFormAPreviewSheet(tab.id)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition ${
+                    formAPreviewSheet === tab.id
+                      ? 'bg-emerald-600 text-white shadow'
+                      : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 border dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="overflow-x-auto p-3">
+              {formAPreviewSheet === 'do' && (
+                <table className="w-full text-xs border-collapse border dark:border-slate-700 text-center min-w-[780px]">
+                  <thead className="bg-slate-50 dark:bg-slate-900 font-bold text-slate-700 dark:text-slate-200">
+                    <tr>
+                      <th className="p-2 border dark:border-slate-700">अ. क्र.</th>
+                      <th className="p-2 border dark:border-slate-700 text-left">मिल / खरेदी तपशील</th>
+                      <th className="p-2 border dark:border-slate-700">D.O. क्र.</th>
+                      <th className="p-2 border dark:border-slate-700">D.O. दिनांक</th>
+                      <th className="p-2 border dark:border-slate-700 text-right">वजन (क्विं.)</th>
+                      <th className="p-2 border dark:border-slate-700 text-right">पोते</th>
+                      <th className="p-2 border dark:border-slate-700 text-right">एकूण जावक (क्विं. / पोते)</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y dark:divide-slate-700 text-slate-700 dark:text-slate-300">
+                    <tr className="bg-emerald-50/70 dark:bg-emerald-900/20 font-bold">
+                      <td className="p-2 border dark:border-slate-700">-</td>
+                      <td className="p-2 border dark:border-slate-700 text-left">धान साधा. (एकूण खरेदी)</td>
+                      <td className="p-2 border dark:border-slate-700">-</td>
+                      <td className="p-2 border dark:border-slate-700">-</td>
+                      <td className="p-2 border dark:border-slate-700 text-right">{formAData.totalPurchaseWeight.toFixed(2)}</td>
+                      <td className="p-2 border dark:border-slate-700 text-right">{formAData.totalPurchaseBags}</td>
+                      <td className="p-2 border dark:border-slate-700 text-right">-</td>
+                    </tr>
+                    {formAData.doGroups.length === 0 ? (
+                      <tr>
+                        <td colSpan={7} className="p-6 text-slate-500 font-semibold">
+                          या हंगाम / कालावधीसाठी कोणतीही डिस्पॅच नोंद उपलब्ध नाही.
+                        </td>
+                      </tr>
+                    ) : formAData.doGroups.map(g => (
+                      <tr key={`${g.doNumber}-${g.millName}`} className="hover:bg-slate-50 dark:hover:bg-slate-700/20">
+                        <td className="p-2 border dark:border-slate-700 font-bold">{g.srNo}</td>
+                        <td className="p-2 border dark:border-slate-700 text-left font-semibold">{g.millName}</td>
+                        <td className="p-2 border dark:border-slate-700 font-mono">{g.doNumber}</td>
+                        <td className="p-2 border dark:border-slate-700">{g.doDate || '-'}</td>
+                        <td className="p-2 border dark:border-slate-700 text-right">{g.weight.toFixed(2)}</td>
+                        <td className="p-2 border dark:border-slate-700 text-right">{g.bags}</td>
+                        <td className="p-2 border dark:border-slate-700 text-right font-bold text-blue-700 dark:text-blue-300">{g.weight.toFixed(2)} / {g.bags}</td>
+                      </tr>
+                    ))}
+                    <tr className="bg-slate-100 dark:bg-slate-900 font-black text-slate-900 dark:text-white">
+                      <td colSpan={4} className="p-2.5 border dark:border-slate-700 text-right">एकूण बेरीज -</td>
+                      <td className="p-2.5 border dark:border-slate-700 text-right">{formAData.totalDispatchWeight.toFixed(2)}</td>
+                      <td className="p-2.5 border dark:border-slate-700 text-right">{formAData.totalDispatchBags}</td>
+                      <td className="p-2.5 border dark:border-slate-700 text-right">{formAData.totalDispatchWeight.toFixed(2)} / {formAData.totalDispatchBags}</td>
+                    </tr>
+                  </tbody>
+                </table>
+              )}
+
+              {formAPreviewSheet === 'tp' && (
+                <table className="w-full text-xs border-collapse border dark:border-slate-700 text-center min-w-[760px]">
+                  <thead className="bg-slate-50 dark:bg-slate-900 font-bold text-slate-700 dark:text-slate-200">
+                    <tr>
+                      <th className="p-2 border dark:border-slate-700">अ. क्र.</th>
+                      <th className="p-2 border dark:border-slate-700 text-left">मिलचे नाव</th>
+                      <th className="p-2 border dark:border-slate-700">D.O. क्र.</th>
+                      <th className="p-2 border dark:border-slate-700">पास नं. (TP)</th>
+                      <th className="p-2 border dark:border-slate-700">दिनांक</th>
+                      <th className="p-2 border dark:border-slate-700 text-right">वजन (क्विं.)</th>
+                      <th className="p-2 border dark:border-slate-700 text-right">पोते</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y dark:divide-slate-700 text-slate-700 dark:text-slate-300">
+                    {formAData.doGroups.length === 0 ? (
+                      <tr>
+                        <td colSpan={7} className="p-6 text-slate-500 font-semibold">
+                          या हंगाम / कालावधीसाठी कोणतीही पास (TP) नोंद उपलब्ध नाही.
+                        </td>
+                      </tr>
+                    ) : formAData.doGroups.map(g => (
+                      <React.Fragment key={`tp-${g.doNumber}-${g.millName}`}>
+                        {g.passRows.map((pr, idx) => (
+                          <tr key={`${g.doNumber}-${pr.tpNumber}-${idx}`} className="hover:bg-slate-50 dark:hover:bg-slate-700/20">
+                            {idx === 0 && (
+                              <>
+                                <td rowSpan={g.passRows.length} className="p-2 border dark:border-slate-700 font-bold align-middle">{g.srNo}</td>
+                                <td rowSpan={g.passRows.length} className="p-2 border dark:border-slate-700 text-left font-bold align-middle">{g.millName}</td>
+                                <td rowSpan={g.passRows.length} className="p-2 border dark:border-slate-700 font-mono align-middle">{g.doNumber}</td>
+                              </>
+                            )}
+                            <td className="p-2 border dark:border-slate-700 font-mono">{pr.tpNumber}</td>
+                            <td className="p-2 border dark:border-slate-700">{pr.date || '-'}</td>
+                            <td className="p-2 border dark:border-slate-700 text-right">{pr.weight.toFixed(2)}</td>
+                            <td className="p-2 border dark:border-slate-700 text-right">{pr.bags}</td>
+                          </tr>
+                        ))}
+                        <tr className="bg-blue-50/60 dark:bg-blue-900/20 font-bold text-blue-900 dark:text-blue-200">
+                          <td colSpan={5} className="p-2 border dark:border-slate-700 text-right">{g.millName} उप-बेरीज</td>
+                          <td className="p-2 border dark:border-slate-700 text-right">{g.weight.toFixed(2)}</td>
+                          <td className="p-2 border dark:border-slate-700 text-right">{g.bags}</td>
+                        </tr>
+                      </React.Fragment>
+                    ))}
+                    <tr className="bg-slate-100 dark:bg-slate-900 font-black text-slate-900 dark:text-white">
+                      <td colSpan={5} className="p-2.5 border dark:border-slate-700 text-right">एकूण बेरीज</td>
+                      <td className="p-2.5 border dark:border-slate-700 text-right">{formAData.totalDispatchWeight.toFixed(2)}</td>
+                      <td className="p-2.5 border dark:border-slate-700 text-right">{formAData.totalDispatchBags}</td>
+                    </tr>
+                  </tbody>
+                </table>
+              )}
+
+              {formAPreviewSheet === 'category' && (
+                <div className="space-y-3">
+                  {hasPurchaseOnlyCategory && (
+                    <div className="p-3 rounded-lg bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 text-xs text-amber-800 dark:text-amber-200">
+                      * ज्या हंगामात <b>टोकन ट्रॅकर</b> मधील नोंदी नाहीत त्यासाठी आदिवासी / गैर-आदिवासी स्वतंत्र वजन व रक्कम रकाने रिकामे ठेवले आहेत (Excel मध्ये भरता येतील); एकूण वजन व MSP दरानुसार (₹{effectiveMsp}/Qtl) एकूण किंमत आपोआप दाखवली आहे.
+                    </div>
+                  )}
+                  <table className="w-full text-xs border-collapse border dark:border-slate-700 text-center min-w-[900px]">
+                    <thead className="bg-slate-50 dark:bg-slate-900 font-bold text-slate-700 dark:text-slate-200">
+                      <tr>
+                        <th rowSpan={2} className="p-2 border dark:border-slate-700">अ. क्र.</th>
+                        <th rowSpan={2} className="p-2 border dark:border-slate-700">हंगाम</th>
+                        <th rowSpan={2} className="p-2 border dark:border-slate-700">स्रोत</th>
+                        <th colSpan={3} className="p-2 border dark:border-slate-700">आदिवासी कास्तकार</th>
+                        <th colSpan={3} className="p-2 border dark:border-slate-700">बिगर आदिवासी कास्तकार</th>
+                        <th colSpan={3} className="p-2 border dark:border-slate-700">एकूण खरेदी</th>
+                      </tr>
+                      <tr>
+                        <th className="p-1.5 border dark:border-slate-700">संख्या</th>
+                        <th className="p-1.5 border dark:border-slate-700">वजन (क्विं.)</th>
+                        <th className="p-1.5 border dark:border-slate-700">किंमत (₹)</th>
+                        <th className="p-1.5 border dark:border-slate-700">संख्या</th>
+                        <th className="p-1.5 border dark:border-slate-700">वजन (क्विं.)</th>
+                        <th className="p-1.5 border dark:border-slate-700">किंमत (₹)</th>
+                        <th className="p-1.5 border dark:border-slate-700">संख्या</th>
+                        <th className="p-1.5 border dark:border-slate-700">वजन (क्विं.)</th>
+                        <th className="p-1.5 border dark:border-slate-700">किंमत (₹)</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y dark:divide-slate-700 text-slate-700 dark:text-slate-300">
+                      {formAData.categoryRows.map(r => (
+                        <tr key={r.seasonCode} className="hover:bg-slate-50 dark:hover:bg-slate-700/20">
+                          <td className="p-2 border dark:border-slate-700 font-bold">{r.srNo}</td>
+                          <td className="p-2 border dark:border-slate-700 font-bold">{r.seasonLabel}</td>
+                          <td className="p-2 border dark:border-slate-700">
+                            <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                              r.source === 'tokens'
+                                ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300'
+                                : 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200'
+                            }`}>
+                              {r.source === 'tokens' ? 'टोकन ट्रॅकर' : 'Paddy Purchase'}
+                            </span>
+                          </td>
+                          <td className="p-2 border dark:border-slate-700">{r.tribalFarmers}</td>
+                          <td className="p-2 border dark:border-slate-700">{r.tribalWeight !== null ? r.tribalWeight.toFixed(2) : '-'}</td>
+                          <td className="p-2 border dark:border-slate-700">{r.tribalAmount !== null ? r.tribalAmount.toLocaleString('en-IN') : '-'}</td>
+                          <td className="p-2 border dark:border-slate-700">{r.nonTribalFarmers}</td>
+                          <td className="p-2 border dark:border-slate-700">{r.nonTribalWeight !== null ? r.nonTribalWeight.toFixed(2) : '-'}</td>
+                          <td className="p-2 border dark:border-slate-700">{r.nonTribalAmount !== null ? r.nonTribalAmount.toLocaleString('en-IN') : '-'}</td>
+                          <td className="p-2 border dark:border-slate-700 font-bold">{r.totalFarmers}</td>
+                          <td className="p-2 border dark:border-slate-700 font-bold">{r.totalWeight.toFixed(2)}</td>
+                          <td className="p-2 border dark:border-slate-700 font-bold text-emerald-700 dark:text-emerald-300">₹{r.totalAmount.toLocaleString('en-IN')}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    if (activeSubTab === 'Form F Report') {
+      const selectedSeasonObj = paddyReportSeasonFilter === 'All'
+        ? undefined
+        : paddySeasons.find(s => s.code === paddyReportSeasonFilter);
+      const bagWeightQtl = settings.paddySettings?.bagWeightQtl || 0.40;
+      const startYearMatch = /^(\d{4})/.exec(formAStartDate || '');
+      const endYearMatch = /^(\d{4})/.exec(formAEndDate || '');
+      const schemeYearLabel = startYearMatch && endYearMatch
+        ? `${startYearMatch[1]}-${endYearMatch[1].slice(-2)}`
+        : '2026-27';
+      const seasonDisplayLabel = selectedSeasonObj
+        ? selectedSeasonObj.name
+        : `सर्व हंगाम (${schemeYearLabel})`;
+
+      const savedFormOrgHeader = (settings.paddySettings?.formAOrgHeader || DEFAULT_FORM_A_ORG_HEADER).trim();
+      const savedFormCenterFullName = (
+        settings.paddySettings?.formACenterFullName || 'आदि. वि. का. सह. संस्था मर्या. ईळदा र. नं.1425'
+      ).trim();
+      const savedFormCenterShortName = (
+        settings.paddySettings?.formACenterShortName || settings.paddySettings?.defaultCenterName || 'ईळदा'
+      ).trim();
+
+      const startEditFormHeader = () => {
+        setFormAOrgHeader(savedFormOrgHeader);
+        setFormACenterFullName(savedFormCenterFullName);
+        setFormACenterShortName(savedFormCenterShortName);
+        setIsEditingFormAHeader(true);
+      };
+
+      const cancelEditFormHeader = () => {
+        setFormAOrgHeader(savedFormOrgHeader);
+        setFormACenterFullName(savedFormCenterFullName);
+        setFormACenterShortName(savedFormCenterShortName);
+        setIsEditingFormAHeader(false);
+      };
+
+      const saveFormHeader = () => {
+        const nextOrg = formAOrgHeader.trim() || DEFAULT_FORM_A_ORG_HEADER;
+        const nextFull = formACenterFullName.trim() || 'आदि. वि. का. सह. संस्था मर्या. ईळदा र. नं.1425';
+        const nextShort = formACenterShortName.trim() || settings.paddySettings?.defaultCenterName || 'ईळदा';
+        updateSettings({
+          paddySettings: {
+            ...settings.paddySettings,
+            godownCapacity: settings.paddySettings?.godownCapacity ?? 10000,
+            shedCapacity: settings.paddySettings?.shedCapacity ?? 5000,
+            formAOrgHeader: nextOrg,
+            formACenterFullName: nextFull,
+            formACenterShortName: nextShort,
+          }
+        });
+        setFormAOrgHeader(nextOrg);
+        setFormACenterFullName(nextFull);
+        setFormACenterShortName(nextShort);
+        setIsEditingFormAHeader(false);
+        showToast('लेटरहेड व खरेदी केंद्राचे नाव जतन झाले!', 'success', 'जतन झाले');
+      };
+
+      const formFDispatchData = buildFormAData({
+        selectedSeason: paddyReportSeasonFilter,
+        seasons: paddySeasons,
+        purchases: paddyPurchases,
+        dispatches,
+        dos: paddyDOs,
+        tokens: paddyTokens,
+        farmerProfiles: paddyFarmerProfiles,
+        startDate: formAStartDate || undefined,
+        endDate: formAEndDate || undefined,
+      });
+
+      const formFSeasonRows = buildFormFSeasonSummaryRows({
+        selectedSeason: paddyReportSeasonFilter,
+        seasons: paddySeasons,
+        purchases: paddyPurchases,
+        dispatches,
+        adjustments: inventoryAdjustments,
+        startDate: formAStartDate,
+        endDate: formAEndDate,
+      });
+
+      const totOpenBags = formFSeasonRows.reduce((s, r) => s + r.openingBags, 0);
+      const totOpenWt = Number(formFSeasonRows.reduce((s, r) => s + r.openingWeight, 0).toFixed(2));
+      const totDispBags = formFSeasonRows.reduce((s, r) => s + r.dispatchBags, 0);
+      const totDispWt = Number(formFSeasonRows.reduce((s, r) => s + r.dispatchWeight, 0).toFixed(2));
+      const totBookBags = formFSeasonRows.reduce((s, r) => s + r.bookBalanceBags, 0);
+      const totBookWt = Number(formFSeasonRows.reduce((s, r) => s + r.bookBalanceWeight, 0).toFixed(2));
+      const hasSeasonPurchaseFallback = formFSeasonRows.some(r => r.stockSource === 'season_purchases');
+
+      const handleSeasonChangeForFormF = (nextSeason: string) => {
+        setPaddyReportSeasonFilter(nextSeason);
+        const sObj = paddySeasons.find(s => s.code === nextSeason);
+        if (sObj) {
+          if (sObj.startDate) setFormAStartDate(sObj.startDate);
+          if (sObj.endDate) setFormAEndDate(sObj.endDate);
+        }
+      };
+
+      const exportFormFWorkbook = async () => {
+        const wb = buildFormFWorkbook(formFDispatchData, formFSeasonRows, {
+          orgHeader: savedFormOrgHeader,
+          centerFullName: savedFormCenterFullName,
+          centerShortName: savedFormCenterShortName,
+          seasonDisplayLabel,
+          schemeYearLabel,
+          startDate: formAStartDate,
+          endDate: formAEndDate,
+          bagWeightQtl,
+        });
+        const suffix = paddyReportSeasonFilter === 'All'
+          ? 'All'
+          : paddyReportSeasonFilter.replace(/[^a-zA-Z0-9_-]/g, '_');
+        await saveWorkbookBlob(
+          wb,
+          `Form_F_Report_${suffix}_${format(new Date(), 'dd-MM-yyyy')}.xlsx`
+        );
+      };
+
+      return (
+        <div className="space-y-5 animate-fade-in">
+          <div className="bg-white dark:bg-slate-800 rounded-2xl shadow-lg border border-slate-100 dark:border-slate-700 overflow-hidden">
+            <div className="p-4 md:p-5 bg-indigo-700 text-white flex flex-col md:flex-row md:items-center justify-between gap-3">
+              <div>
+                <h2 className="text-lg md:text-xl font-bold">"फ" नमुना (Form F) — गोदाम जावक व घट/तूट अहवाल</h2>
+                <p className="text-xs text-indigo-100 mt-1">
+                  एकाच Excel फाईलमध्ये तिन्ही अधिकृत शीट्स: TP निहाय (फ नमुना), गोदाम जावक व घट (फ नमुना), आणि DO निहाय गोषवारा (लाइव्ह SUM फॉर्म्युलांसह)
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={exportFormFWorkbook}
+                className="shrink-0 flex items-center justify-center gap-2 px-4 py-2.5 bg-white hover:bg-indigo-50 text-indigo-800 rounded-xl font-bold text-xs md:text-sm shadow transition"
+              >
+                <FileSpreadsheet size={16} /> तिन्ही शीट्स Excel Export (.xlsx)
+              </button>
+            </div>
+
+            <div className="p-4 grid grid-cols-1 sm:grid-cols-3 gap-3 bg-slate-50 dark:bg-slate-900/50 border-b dark:border-slate-700">
+              <div>
+                <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">हंगाम निवडा (Season)</label>
+                <select
+                  value={paddyReportSeasonFilter}
+                  onChange={e => handleSeasonChangeForFormF(e.target.value)}
+                  className="w-full p-2 border dark:border-slate-600 rounded-lg bg-white dark:bg-slate-800 text-slate-900 dark:text-white font-bold text-xs"
+                >
+                  <option value="All">सर्व हंगाम (All)</option>
+                  {paddySeasons.map(s => (
+                    <option key={s.id} value={s.code}>{s.name} ({s.code})</option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">दिनांक पासून</label>
+                <div className="relative flex items-center">
+                  <input
+                    type="date"
+                    value={formAStartDate}
+                    onChange={e => setFormAStartDate(e.target.value)}
+                    className="date-input-with-custom-icon w-full p-2 pr-9 border dark:border-slate-600 rounded-lg bg-white dark:bg-slate-800 text-slate-900 dark:text-white font-bold text-xs [color-scheme:light] dark:[color-scheme:dark]"
+                  />
+                  <button
+                    type="button"
+                    onClick={e => {
+                      const el = e.currentTarget.previousElementSibling as HTMLInputElement | null;
+                      if (el?.showPicker) el.showPicker();
+                      else el?.focus();
+                    }}
+                    className="absolute right-1.5 p-1 rounded bg-indigo-50 hover:bg-indigo-100 dark:bg-slate-700 dark:hover:bg-slate-600 text-indigo-700 dark:text-indigo-300"
+                    title="कॅलेंडरमधून दिनांक निवडा"
+                    aria-label="सुरुवातीची तारीख कॅलेंडर उघडा"
+                  >
+                    <Calendar size={14} />
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">दिनांक पर्यंत</label>
+                <div className="relative flex items-center">
+                  <input
+                    type="date"
+                    value={formAEndDate}
+                    onChange={e => setFormAEndDate(e.target.value)}
+                    className="date-input-with-custom-icon w-full p-2 pr-9 border dark:border-slate-600 rounded-lg bg-white dark:bg-slate-800 text-slate-900 dark:text-white font-bold text-xs [color-scheme:light] dark:[color-scheme:dark]"
+                  />
+                  <button
+                    type="button"
+                    onClick={e => {
+                      const el = e.currentTarget.previousElementSibling as HTMLInputElement | null;
+                      if (el?.showPicker) el.showPicker();
+                      else el?.focus();
+                    }}
+                    className="absolute right-1.5 p-1 rounded bg-indigo-50 hover:bg-indigo-100 dark:bg-slate-700 dark:hover:bg-slate-600 text-indigo-700 dark:text-indigo-300"
+                    title="कॅलेंडरमधून दिनांक निवडा"
+                    aria-label="शेवटची तारीख कॅलेंडर उघडा"
+                  >
+                    <Calendar size={14} />
+                  </button>
+                </div>
+              </div>
+
+              {/* Shared Locked Letterhead & Center Card */}
+              <div className="sm:col-span-3 rounded-xl border dark:border-slate-700 bg-white dark:bg-slate-800/80 p-3 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 text-xs font-bold text-slate-700 dark:text-slate-200">
+                    <Lock size={13} className={isEditingFormAHeader ? 'text-amber-500' : 'text-slate-400'} />
+                    <span>लेटरहेड व खरेदी केंद्र माहिती (Form A व Form F साठी सामाईक)</span>
+                    <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                      isEditingFormAHeader
+                        ? 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200'
+                        : 'bg-slate-100 text-slate-600 dark:bg-slate-700 dark:text-slate-300'
+                    }`}>
+                      {isEditingFormAHeader ? 'Edit Mode सुरू' : 'सुरक्षित (Locked)'}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    {isEditingFormAHeader ? (
+                      <>
+                        <button
+                          type="button"
+                          onClick={cancelEditFormHeader}
+                          className="px-3 py-1 rounded-lg border dark:border-slate-600 bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold flex items-center gap-1 hover:bg-slate-200 dark:hover:bg-slate-600 transition"
+                        >
+                          <X size={13} /> रद्द (Cancel)
+                        </button>
+                        <button
+                          type="button"
+                          onClick={saveFormHeader}
+                          className="px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1 shadow-sm transition"
+                        >
+                          <Save size={13} /> Save (जतन करा)
+                        </button>
+                      </>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={startEditFormHeader}
+                        className="px-3 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 dark:bg-blue-600 dark:hover:bg-blue-700 text-white text-xs font-bold flex items-center gap-1 shadow-sm transition"
+                      >
+                        <Edit size={13} /> Edit
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 lg:grid-cols-4 gap-3">
+                  <div className="lg:col-span-2">
+                    <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">लेटरहेड / उप प्रादेशिक कार्यालय ओळ</label>
+                    {isEditingFormAHeader ? (
+                      <input
+                        type="text"
+                        value={formAOrgHeader}
+                        onChange={e => setFormAOrgHeader(e.target.value)}
+                        className="w-full p-2 border-2 border-indigo-500 rounded-lg bg-white dark:bg-slate-900 text-slate-900 dark:text-white text-xs font-semibold outline-none"
+                      />
+                    ) : (
+                      <div className="w-full p-2 border dark:border-slate-700 rounded-lg bg-slate-50 dark:bg-slate-900/60 text-slate-700 dark:text-slate-200 text-xs font-semibold">
+                        {savedFormOrgHeader}
+                      </div>
+                    )}
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">खरेदी केंद्राचे पूर्ण नाव</label>
+                    {isEditingFormAHeader ? (
+                      <input
+                        type="text"
+                        value={formACenterFullName}
+                        onChange={e => setFormACenterFullName(e.target.value)}
+                        className="w-full p-2 border-2 border-indigo-500 rounded-lg bg-white dark:bg-slate-900 text-slate-900 dark:text-white text-xs font-semibold outline-none"
+                      />
+                    ) : (
+                      <div className="w-full p-2 border dark:border-slate-700 rounded-lg bg-slate-50 dark:bg-slate-900/60 text-slate-700 dark:text-slate-200 text-xs font-semibold">
+                        {savedFormCenterFullName}
+                      </div>
+                    )}
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">केंद्राचे लहान नाव</label>
+                    {isEditingFormAHeader ? (
+                      <input
+                        type="text"
+                        value={formACenterShortName}
+                        onChange={e => setFormACenterShortName(e.target.value)}
+                        className="w-full p-2 border-2 border-indigo-500 rounded-lg bg-white dark:bg-slate-900 text-slate-900 dark:text-white text-xs font-semibold outline-none"
+                      />
+                    ) : (
+                      <div className="w-full p-2 border dark:border-slate-700 rounded-lg bg-slate-50 dark:bg-slate-900/60 text-slate-700 dark:text-slate-200 text-xs font-semibold">
+                        {savedFormCenterShortName}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* KPI Strip */}
+            <div className="p-4 grid grid-cols-2 md:grid-cols-4 gap-3 bg-white dark:bg-slate-800">
+              <div className="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-900/20 border border-emerald-200 dark:border-emerald-800">
+                <div className="text-[11px] font-bold text-emerald-700 dark:text-emerald-300">आरंभी / उपलब्ध साठा</div>
+                <div className="text-base font-black text-emerald-900 dark:text-emerald-100">{totOpenWt.toFixed(2)} Qtl</div>
+                <div className="text-[11px] text-emerald-700 dark:text-emerald-300">{totOpenBags.toLocaleString()} पोते</div>
+              </div>
+              <div className="p-3 rounded-xl bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800">
+                <div className="text-[11px] font-bold text-blue-700 dark:text-blue-300">एकूण भरडाईस जावक</div>
+                <div className="text-base font-black text-blue-900 dark:text-blue-100">{totDispWt.toFixed(2)} Qtl</div>
+                <div className="text-[11px] text-blue-700 dark:text-blue-300">{totDispBags.toLocaleString()} पोते</div>
+              </div>
+              <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800">
+                <div className="text-[11px] font-bold text-amber-700 dark:text-amber-300">साठापुस्तक शिल्लक</div>
+                <div className="text-base font-black text-amber-900 dark:text-amber-100">{totBookWt.toFixed(2)} Qtl</div>
+                <div className="text-[11px] text-amber-700 dark:text-amber-300">{totBookBags.toLocaleString()} पोते</div>
+              </div>
+              <div className="p-3 rounded-xl bg-indigo-50 dark:bg-indigo-900/20 border border-indigo-200 dark:border-indigo-800">
+                <div className="text-[11px] font-bold text-indigo-700 dark:text-indigo-300">D.O. / पास (TP)</div>
+                <div className="text-base font-black text-indigo-900 dark:text-indigo-100">{formFDispatchData.doGroups.length}</div>
+                <div className="text-[11px] text-indigo-700 dark:text-indigo-300">पास (TP): {formFDispatchData.doGroups.reduce((s, g) => s + g.passRows.length, 0)}</div>
+              </div>
+            </div>
+          </div>
+
+          <div className="bg-white dark:bg-slate-800 rounded-2xl shadow-lg border border-slate-100 dark:border-slate-700 overflow-hidden">
+            <div className="p-3 bg-slate-100 dark:bg-slate-900 border-b dark:border-slate-700 flex flex-wrap gap-2">
+              {[
+                { id: 'tp' as const, label: 'शीट १: TP निहाय (फ नमुना)' },
+                { id: 'summary' as const, label: 'शीट २: गोदाम जावक व घट' },
+                { id: 'do' as const, label: 'शीट ३: DO निहाय गोषवारा' },
+              ].map(tab => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setFormFPreviewSheet(tab.id)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition ${
+                    formFPreviewSheet === tab.id
+                      ? 'bg-indigo-600 text-white shadow'
+                      : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 border dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="overflow-x-auto p-3">
+              {formFPreviewSheet === 'tp' && (
+                <table className="w-full text-xs border-collapse border dark:border-slate-700 text-center min-w-[780px]">
+                  <thead className="bg-slate-50 dark:bg-slate-900 font-bold text-slate-700 dark:text-slate-200">
+                    <tr>
+                      <th className="p-2 border dark:border-slate-700">अ. क्र.</th>
+                      <th className="p-2 border dark:border-slate-700">दिनांक</th>
+                      <th className="p-2 border dark:border-slate-700">पास क्र. (TP)</th>
+                      <th className="p-2 border dark:border-slate-700">D.O. क्र.</th>
+                      <th className="p-2 border dark:border-slate-700 text-left">पार्टीचे नाव (मिल)</th>
+                      <th className="p-2 border dark:border-slate-700 text-right">भरडाईस वजन (क्विं.)</th>
+                      <th className="p-2 border dark:border-slate-700 text-right">पोते</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y dark:divide-slate-700 text-slate-700 dark:text-slate-300">
+                    {formFDispatchData.doGroups.length === 0 ? (
+                      <tr>
+                        <td colSpan={7} className="p-6 text-slate-500 font-semibold">
+                          या हंगाम / कालावधीसाठी कोणतीही पास (TP) नोंद उपलब्ध नाही.
+                        </td>
+                      </tr>
+                    ) : formFDispatchData.doGroups.map(g => (
+                      <React.Fragment key={`ftp-${g.doNumber}-${g.millName}`}>
+                        {g.passRows.map((pr, idx) => (
+                          <tr key={`${g.doNumber}-${pr.tpNumber}-${idx}`} className="hover:bg-slate-50 dark:hover:bg-slate-700/20">
+                            {idx === 0 && <td rowSpan={g.passRows.length} className="p-2 border dark:border-slate-700 font-bold">{g.srNo}</td>}
+                            <td className="p-2 border dark:border-slate-700">{pr.date || '-'}</td>
+                            <td className="p-2 border dark:border-slate-700 font-mono">{pr.tpNumber}</td>
+                            {idx === 0 && <td rowSpan={g.passRows.length} className="p-2 border dark:border-slate-700 font-mono font-bold">{g.doNumber}</td>}
+                            {idx === 0 && <td rowSpan={g.passRows.length} className="p-2 border dark:border-slate-700 text-left font-bold">{g.millName}</td>}
+                            <td className="p-2 border dark:border-slate-700 text-right">{pr.weight.toFixed(2)}</td>
+                            <td className="p-2 border dark:border-slate-700 text-right">{pr.bags}</td>
+                          </tr>
+                        ))}
+                        <tr className="bg-indigo-50/60 dark:bg-indigo-900/20 font-bold text-indigo-900 dark:text-indigo-200">
+                          <td colSpan={5} className="p-2 border dark:border-slate-700 text-right">{g.millName} एकूण</td>
+                          <td className="p-2 border dark:border-slate-700 text-right">{g.weight.toFixed(2)}</td>
+                          <td className="p-2 border dark:border-slate-700 text-right">{g.bags}</td>
+                        </tr>
+                      </React.Fragment>
+                    ))}
+                    <tr className="bg-slate-100 dark:bg-slate-900 font-black text-slate-900 dark:text-white">
+                      <td colSpan={5} className="p-2.5 border dark:border-slate-700 text-right">एकूण बेरीज</td>
+                      <td className="p-2.5 border dark:border-slate-700 text-right">{formFDispatchData.totalDispatchWeight.toFixed(2)}</td>
+                      <td className="p-2.5 border dark:border-slate-700 text-right">{formFDispatchData.totalDispatchBags}</td>
+                    </tr>
+                  </tbody>
+                </table>
+              )}
+
+              {formFPreviewSheet === 'summary' && (
+                <div className="space-y-3">
+                  {hasSeasonPurchaseFallback && (
+                    <div className="p-3 rounded-lg bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 text-xs text-blue-800 dark:text-blue-200">
+                      * टीप: निवडलेल्या सुरुवातीच्या तारखेपूर्वी ({fmtDotDate(formAStartDate)}) आरंभी साठा नसल्यामुळे चालू हंगामाची एकूण खरेदी आवक <b>आरंभी / उपलब्ध साठा</b> म्हणून दाखवली आहे. प्रत्यक्ष शिल्लक <b>हंगामनिहाय साठा व घट</b> टॅबमध्ये भरल्यास घट-तूट व टक्केवारी आपोआप मोजली जाईल.
+                    </div>
+                  )}
+                  <table className="w-full text-xs border-collapse border dark:border-slate-700 text-center min-w-[860px]">
+                    <thead className="bg-slate-50 dark:bg-slate-900 font-bold text-slate-700 dark:text-slate-200">
+                      <tr>
+                        <th rowSpan={2} className="p-2 border dark:border-slate-700">अ. क्र.</th>
+                        <th rowSpan={2} className="p-2 border dark:border-slate-700">हंगाम</th>
+                        <th colSpan={2} className="p-2 border dark:border-slate-700">आरंभी / उपलब्ध साठा</th>
+                        <th colSpan={2} className="p-2 border dark:border-slate-700">भरडाईस जावक</th>
+                        <th colSpan={2} className="p-2 border dark:border-slate-700">साठापुस्तक शिल्लक</th>
+                        <th colSpan={2} className="p-2 border dark:border-slate-700">प्रत्यक्ष शिल्लक</th>
+                        <th colSpan={2} className="p-2 border dark:border-slate-700">घट-तूट</th>
+                        <th rowSpan={2} className="p-2 border dark:border-slate-700">टक्के %</th>
+                      </tr>
+                      <tr>
+                        <th className="p-1.5 border dark:border-slate-700">पोते</th>
+                        <th className="p-1.5 border dark:border-slate-700">वजन</th>
+                        <th className="p-1.5 border dark:border-slate-700">पोते</th>
+                        <th className="p-1.5 border dark:border-slate-700">वजन</th>
+                        <th className="p-1.5 border dark:border-slate-700">पोते</th>
+                        <th className="p-1.5 border dark:border-slate-700">वजन</th>
+                        <th className="p-1.5 border dark:border-slate-700">पोते</th>
+                        <th className="p-1.5 border dark:border-slate-700">वजन</th>
+                        <th className="p-1.5 border dark:border-slate-700">पोते</th>
+                        <th className="p-1.5 border dark:border-slate-700">वजन</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y dark:divide-slate-700 text-slate-700 dark:text-slate-300">
+                      {formFSeasonRows.map(r => (
+                        <tr key={r.seasonCode} className="hover:bg-slate-50 dark:hover:bg-slate-700/20">
+                          <td className="p-2 border dark:border-slate-700 font-bold">{r.srNo}</td>
+                          <td className="p-2 border dark:border-slate-700 font-bold">{r.seasonLabel}</td>
+                          <td className="p-2 border dark:border-slate-700">{r.openingBags.toLocaleString()}</td>
+                          <td className="p-2 border dark:border-slate-700">{r.openingWeight.toFixed(2)}</td>
+                          <td className="p-2 border dark:border-slate-700">{r.dispatchBags.toLocaleString()}</td>
+                          <td className="p-2 border dark:border-slate-700">{r.dispatchWeight.toFixed(2)}</td>
+                          <td className="p-2 border dark:border-slate-700 font-bold">{r.bookBalanceBags.toLocaleString()}</td>
+                          <td className="p-2 border dark:border-slate-700 font-bold">{r.bookBalanceWeight.toFixed(2)}</td>
+                          <td className="p-2 border dark:border-slate-700">{r.actualBalanceBags !== null ? r.actualBalanceBags.toLocaleString() : '-'}</td>
+                          <td className="p-2 border dark:border-slate-700">{r.actualBalanceWeight !== null ? r.actualBalanceWeight.toFixed(2) : '-'}</td>
+                          <td className="p-2 border dark:border-slate-700">{r.lossBags !== null ? r.lossBags.toLocaleString() : '-'}</td>
+                          <td className="p-2 border dark:border-slate-700">{r.lossWeight !== null ? r.lossWeight.toFixed(2) : '-'}</td>
+                          <td className="p-2 border dark:border-slate-700 font-bold">{r.lossPercent !== null ? `${(r.lossPercent * 100).toFixed(2)}%` : '-'}</td>
+                        </tr>
+                      ))}
+                      <tr className="bg-slate-100 dark:bg-slate-900 font-black text-slate-900 dark:text-white">
+                        <td colSpan={2} className="p-2 border dark:border-slate-700">एकूण -</td>
+                        <td className="p-2 border dark:border-slate-700">{totOpenBags.toLocaleString()}</td>
+                        <td className="p-2 border dark:border-slate-700">{totOpenWt.toFixed(2)}</td>
+                        <td className="p-2 border dark:border-slate-700">{totDispBags.toLocaleString()}</td>
+                        <td className="p-2 border dark:border-slate-700">{totDispWt.toFixed(2)}</td>
+                        <td className="p-2 border dark:border-slate-700">{totBookBags.toLocaleString()}</td>
+                        <td className="p-2 border dark:border-slate-700">{totBookWt.toFixed(2)}</td>
+                        <td colSpan={5} className="p-2 border dark:border-slate-700 text-slate-400">-</td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+              )}
+
+              {formFPreviewSheet === 'do' && (
+                <table className="w-full text-xs border-collapse border dark:border-slate-700 text-center min-w-[780px]">
+                  <thead className="bg-slate-50 dark:bg-slate-900 font-bold text-slate-700 dark:text-slate-200">
+                    <tr>
+                      <th className="p-2 border dark:border-slate-700">अ. क्र.</th>
+                      <th className="p-2 border dark:border-slate-700 text-left">मिलचे नाव</th>
+                      <th className="p-2 border dark:border-slate-700">D.O. क्र.</th>
+                      <th className="p-2 border dark:border-slate-700">D.O. दिनांक</th>
+                      <th className="p-2 border dark:border-slate-700 text-right">भरडाईस वजन (क्विं.)</th>
+                      <th className="p-2 border dark:border-slate-700 text-right">पोते</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y dark:divide-slate-700 text-slate-700 dark:text-slate-300">
+                    <tr className="bg-emerald-50/70 dark:bg-emerald-900/20 font-bold">
+                      <td className="p-2 border dark:border-slate-700">-</td>
+                      <td className="p-2 border dark:border-slate-700 text-left">धान साधा. (एकूण खरेदी)</td>
+                      <td className="p-2 border dark:border-slate-700">-</td>
+                      <td className="p-2 border dark:border-slate-700">-</td>
+                      <td className="p-2 border dark:border-slate-700 text-right">{formFDispatchData.totalPurchaseWeight.toFixed(2)}</td>
+                      <td className="p-2 border dark:border-slate-700 text-right">{formFDispatchData.totalPurchaseBags}</td>
+                    </tr>
+                    {formFDispatchData.doGroups.length === 0 ? (
+                      <tr>
+                        <td colSpan={6} className="p-6 text-slate-500 font-semibold">
+                          या हंगाम / कालावधीसाठी कोणतीही डिस्पॅच नोंद उपलब्ध नाही.
+                        </td>
+                      </tr>
+                    ) : formFDispatchData.doGroups.map(g => (
+                      <tr key={`fdo-${g.doNumber}-${g.millName}`} className="hover:bg-slate-50 dark:hover:bg-slate-700/20">
+                        <td className="p-2 border dark:border-slate-700 font-bold">{g.srNo}</td>
+                        <td className="p-2 border dark:border-slate-700 text-left font-semibold">{g.millName}</td>
+                        <td className="p-2 border dark:border-slate-700 font-mono">{g.doNumber}</td>
+                        <td className="p-2 border dark:border-slate-700">{g.doDate || '-'}</td>
+                        <td className="p-2 border dark:border-slate-700 text-right">{g.weight.toFixed(2)}</td>
+                        <td className="p-2 border dark:border-slate-700 text-right">{g.bags}</td>
+                      </tr>
+                    ))}
+                    <tr className="bg-slate-100 dark:bg-slate-900 font-black text-slate-900 dark:text-white">
+                      <td colSpan={4} className="p-2.5 border dark:border-slate-700 text-right">एकूण बेरीज</td>
+                      <td className="p-2.5 border dark:border-slate-700 text-right">{formFDispatchData.totalDispatchWeight.toFixed(2)}</td>
+                      <td className="p-2.5 border dark:border-slate-700 text-right">{formFDispatchData.totalDispatchBags}</td>
+                    </tr>
+                  </tbody>
+                </table>
+              )}
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    if (activeSubTab === 'Form G Report') {
+      const selectedSeasonObj = paddyReportSeasonFilter === 'All'
+        ? undefined
+        : paddySeasons.find(s => s.code === paddyReportSeasonFilter);
+      const startYearMatch = /^(\d{4})/.exec(formAStartDate || '');
+      const endYearMatch = /^(\d{4})/.exec(formAEndDate || '');
+      const schemeYearLabel = startYearMatch && endYearMatch
+        ? `${startYearMatch[1]}-${endYearMatch[1].slice(-2)}`
+        : '2026-27';
+      const seasonDisplayLabel = selectedSeasonObj
+        ? selectedSeasonObj.name
+        : `सर्व हंगाम (${schemeYearLabel})`;
+
+      const savedFormOrgHeader = (settings.paddySettings?.formAOrgHeader || DEFAULT_FORM_A_ORG_HEADER).trim();
+      const savedFormCenterFullName = (
+        settings.paddySettings?.formACenterFullName || 'आदि. वि. का. सह. संस्था मर्या. ईळदा र. नं.1425'
+      ).trim();
+      const savedFormCenterShortName = (
+        settings.paddySettings?.formACenterShortName || settings.paddySettings?.defaultCenterName || 'ईळदा'
+      ).trim();
+      const officeMatch = /उप\s*-?\s*प्रादेशिक\s*कार्यालय\s*[-:]?\s*([^,\n]+)/.exec(savedFormOrgHeader);
+      const subRegionalOffice = officeMatch?.[1]?.trim() || 'नवेगाव बांध';
+
+      const actualsKey = paddyReportSeasonFilter || 'All';
+      const savedActualsForSeason = settings.paddySettings?.formGActuals?.[actualsKey] || {};
+
+      const formGData = buildFormGData({
+        selectedSeason: paddyReportSeasonFilter,
+        purchases: paddyPurchases,
+        dispatches,
+        adjustments: inventoryAdjustments,
+        startDate: formAStartDate || undefined,
+        endDate: formAEndDate || undefined,
+        actualsMap: savedActualsForSeason,
+      });
+
+      const totInwardQty = formGData.inwardRows.reduce((s, r) => s + r.totalQty, 0);
+      const totOutwardQty = formGData.outwardRows.reduce((s, r) => s + r.totalQty, 0);
+      const totBookQty = formGData.mainRows.reduce((s, r) => s + r.bookTotal, 0);
+      const hasAnyActual = formGData.mainRows.some(r => r.actualTotal !== null);
+      const totActualQty = formGData.mainRows.reduce((s, r) => s + (r.actualTotal ?? 0), 0);
+      const totDiffQty = hasAnyActual ? totActualQty - totBookQty : null;
+
+      const startEditFormHeader = () => {
+        setFormAOrgHeader(savedFormOrgHeader);
+        setFormACenterFullName(savedFormCenterFullName);
+        setFormACenterShortName(savedFormCenterShortName);
+        setIsEditingFormAHeader(true);
+      };
+
+      const cancelEditFormHeader = () => {
+        setFormAOrgHeader(savedFormOrgHeader);
+        setFormACenterFullName(savedFormCenterFullName);
+        setFormACenterShortName(savedFormCenterShortName);
+        setIsEditingFormAHeader(false);
+      };
+
+      const saveFormHeader = () => {
+        const nextOrg = formAOrgHeader.trim() || DEFAULT_FORM_A_ORG_HEADER;
+        const nextFull = formACenterFullName.trim() || 'आदि. वि. का. सह. संस्था मर्या. ईळदा र. नं.1425';
+        const nextShort = formACenterShortName.trim() || settings.paddySettings?.defaultCenterName || 'ईळदा';
+        updateSettings({
+          paddySettings: {
+            ...settings.paddySettings,
+            godownCapacity: settings.paddySettings?.godownCapacity ?? 10000,
+            shedCapacity: settings.paddySettings?.shedCapacity ?? 5000,
+            formAOrgHeader: nextOrg,
+            formACenterFullName: nextFull,
+            formACenterShortName: nextShort,
+          }
+        });
+        setFormAOrgHeader(nextOrg);
+        setFormACenterFullName(nextFull);
+        setFormACenterShortName(nextShort);
+        setIsEditingFormAHeader(false);
+        showToast('लेटरहेड व खरेदी केंद्राचे नाव जतन झाले!', 'success', 'जतन झाले');
+      };
+
+      const startEditFormGActuals = () => {
+        const drafts: Record<string, { filled?: string; empty?: string; shortageValue?: string; remark?: string }> = {};
+        for (const def of FORM_G_ROW_DEFS) {
+          const cur = savedActualsForSeason[def.key] || {};
+          drafts[def.key] = {
+            filled: typeof cur.filled === 'number' ? String(cur.filled) : '',
+            empty: typeof cur.empty === 'number' ? String(cur.empty) : '',
+            shortageValue: typeof cur.shortageValue === 'number' ? String(cur.shortageValue) : '',
+            remark: cur.remark || '',
+          };
+        }
+        setFormGActualDrafts(drafts);
+        setIsEditingFormGActuals(true);
+      };
+
+      const saveFormGActuals = () => {
+        const nextMap: Record<string, { filled?: number; empty?: number; shortageValue?: number; remark?: string }> = {};
+        for (const def of FORM_G_ROW_DEFS) {
+          const dr = formGActualDrafts[def.key];
+          if (!dr) continue;
+          const entry: { filled?: number; empty?: number; shortageValue?: number; remark?: string } = {};
+          if (dr.filled !== undefined && dr.filled.trim() !== '') entry.filled = Number(dr.filled) || 0;
+          if (dr.empty !== undefined && dr.empty.trim() !== '') entry.empty = Number(dr.empty) || 0;
+          if (dr.shortageValue !== undefined && dr.shortageValue.trim() !== '') entry.shortageValue = Number(dr.shortageValue) || 0;
+          if (dr.remark?.trim()) entry.remark = dr.remark.trim();
+          if (Object.keys(entry).length > 0) nextMap[def.key] = entry;
+        }
+        updateSettings({
+          paddySettings: {
+            ...settings.paddySettings,
+            godownCapacity: settings.paddySettings?.godownCapacity ?? 10000,
+            shedCapacity: settings.paddySettings?.shedCapacity ?? 5000,
+            formGActuals: {
+              ...(settings.paddySettings?.formGActuals || {}),
+              [actualsKey]: nextMap,
+            },
+          }
+        });
+        setIsEditingFormGActuals(false);
+        showToast('प्रत्यक्ष बारदाना तपासणी शिल्लक जतन झाली!', 'success', 'जतन झाले');
+      };
+
+      const handleSeasonChangeForFormG = (nextSeason: string) => {
+        setPaddyReportSeasonFilter(nextSeason);
+        setIsEditingFormGActuals(false);
+        const sObj = paddySeasons.find(s => s.code === nextSeason);
+        if (sObj) {
+          if (sObj.startDate) setFormAStartDate(sObj.startDate);
+          if (sObj.endDate) setFormAEndDate(sObj.endDate);
+        }
+      };
+
+      const exportFormGWorkbook = async () => {
+        const wb = buildFormGWorkbook(formGData, {
+          orgHeader: savedFormOrgHeader,
+          subRegionalOffice,
+          centerShortName: savedFormCenterShortName,
+          seasonDisplayLabel,
+          schemeYearLabel,
+          startDate: formAStartDate,
+          endDate: formAEndDate,
+        });
+        const suffix = paddyReportSeasonFilter === 'All'
+          ? 'All'
+          : paddyReportSeasonFilter.replace(/[^a-zA-Z0-9_-]/g, '_');
+        await saveWorkbookBlob(
+          wb,
+          `Form_G_Bardana_${suffix}_${format(new Date(), 'dd-MM-yyyy')}.xlsx`
+        );
+      };
+
+      return (
+        <div className="space-y-5 animate-fade-in">
+          <div className="bg-white dark:bg-slate-800 rounded-2xl shadow-lg border border-slate-100 dark:border-slate-700 overflow-hidden">
+            <div className="p-4 md:p-5 bg-teal-700 text-white flex flex-col md:flex-row md:items-center justify-between gap-3">
+              <div>
+                <h2 className="text-lg md:text-xl font-bold">"ग" नमुना (Form G) — बारदाना आवक, जावक व शिल्लक अहवाल</h2>
+                <p className="text-xs text-teal-100 mt-1">
+                  एकाच Excel फाईलमध्ये तिन्ही अधिकृत शीट्स: आवक सपोर्टिंग, जावक सपोर्टिंग (Dispatch मधून) आणि मुख्य नमुना 'ग' (३९ रकाने, लाइव्ह SUM फॉर्म्युलांसह)
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={exportFormGWorkbook}
+                className="shrink-0 flex items-center justify-center gap-2 px-4 py-2.5 bg-white hover:bg-teal-50 text-teal-800 rounded-xl font-bold text-xs md:text-sm shadow transition"
+              >
+                <FileSpreadsheet size={16} /> तिन्ही शीट्स Excel Export (.xlsx)
+              </button>
+            </div>
+
+            <div className="p-4 grid grid-cols-1 sm:grid-cols-3 gap-3 bg-slate-50 dark:bg-slate-900/50 border-b dark:border-slate-700">
+              <div>
+                <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">हंगाम निवडा (Season)</label>
+                <select
+                  value={paddyReportSeasonFilter}
+                  onChange={e => handleSeasonChangeForFormG(e.target.value)}
+                  className="w-full p-2 border dark:border-slate-600 rounded-lg bg-white dark:bg-slate-800 text-slate-900 dark:text-white font-bold text-xs"
+                >
+                  <option value="All">सर्व हंगाम (All)</option>
+                  {paddySeasons.map(s => (
+                    <option key={s.id} value={s.code}>{s.name} ({s.code})</option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">दिनांक पासून</label>
+                <div className="relative flex items-center">
+                  <input
+                    type="date"
+                    value={formAStartDate}
+                    onChange={e => setFormAStartDate(e.target.value)}
+                    className="date-input-with-custom-icon w-full p-2 pr-9 border dark:border-slate-600 rounded-lg bg-white dark:bg-slate-800 text-slate-900 dark:text-white font-bold text-xs [color-scheme:light] dark:[color-scheme:dark]"
+                  />
+                  <button
+                    type="button"
+                    onClick={e => {
+                      const el = e.currentTarget.previousElementSibling as HTMLInputElement | null;
+                      if (el?.showPicker) el.showPicker();
+                      else el?.focus();
+                    }}
+                    className="absolute right-1.5 p-1 rounded bg-teal-50 hover:bg-teal-100 dark:bg-slate-700 dark:hover:bg-slate-600 text-teal-700 dark:text-teal-300"
+                    title="कॅलेंडरमधून दिनांक निवडा"
+                    aria-label="सुरुवातीची तारीख कॅलेंडर उघडा"
+                  >
+                    <Calendar size={14} />
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">दिनांक पर्यंत</label>
+                <div className="relative flex items-center">
+                  <input
+                    type="date"
+                    value={formAEndDate}
+                    onChange={e => setFormAEndDate(e.target.value)}
+                    className="date-input-with-custom-icon w-full p-2 pr-9 border dark:border-slate-600 rounded-lg bg-white dark:bg-slate-800 text-slate-900 dark:text-white font-bold text-xs [color-scheme:light] dark:[color-scheme:dark]"
+                  />
+                  <button
+                    type="button"
+                    onClick={e => {
+                      const el = e.currentTarget.previousElementSibling as HTMLInputElement | null;
+                      if (el?.showPicker) el.showPicker();
+                      else el?.focus();
+                    }}
+                    className="absolute right-1.5 p-1 rounded bg-teal-50 hover:bg-teal-100 dark:bg-slate-700 dark:hover:bg-slate-600 text-teal-700 dark:text-teal-300"
+                    title="कॅलेंडरमधून दिनांक निवडा"
+                    aria-label="शेवटची तारीख कॅलेंडर उघडा"
+                  >
+                    <Calendar size={14} />
+                  </button>
+                </div>
+              </div>
+
+              {/* Shared Locked Letterhead & Center Card */}
+              <div className="sm:col-span-3 rounded-xl border dark:border-slate-700 bg-white dark:bg-slate-800/80 p-3 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 text-xs font-bold text-slate-700 dark:text-slate-200">
+                    <Lock size={13} className={isEditingFormAHeader ? 'text-amber-500' : 'text-slate-400'} />
+                    <span>लेटरहेड व खरेदी केंद्र माहिती (Form A, F व G साठी सामाईक)</span>
+                    <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                      isEditingFormAHeader
+                        ? 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200'
+                        : 'bg-slate-100 text-slate-600 dark:bg-slate-700 dark:text-slate-300'
+                    }`}>
+                      {isEditingFormAHeader ? 'Edit Mode सुरू' : 'सुरक्षित (Locked)'}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    {isEditingFormAHeader ? (
+                      <>
+                        <button
+                          type="button"
+                          onClick={cancelEditFormHeader}
+                          className="px-3 py-1 rounded-lg border dark:border-slate-600 bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold flex items-center gap-1 hover:bg-slate-200 dark:hover:bg-slate-600 transition"
+                        >
+                          <X size={13} /> रद्द (Cancel)
+                        </button>
+                        <button
+                          type="button"
+                          onClick={saveFormHeader}
+                          className="px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1 shadow-sm transition"
+                        >
+                          <Save size={13} /> Save (जतन करा)
+                        </button>
+                      </>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={startEditFormHeader}
+                        className="px-3 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 dark:bg-blue-600 dark:hover:bg-blue-700 text-white text-xs font-bold flex items-center gap-1 shadow-sm transition"
+                      >
+                        <Edit size={13} /> Edit
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 lg:grid-cols-4 gap-3">
+                  <div className="lg:col-span-2">
+                    <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">लेटरहेड / उप प्रादेशिक कार्यालय ओळ</label>
+                    {isEditingFormAHeader ? (
+                      <input
+                        type="text"
+                        value={formAOrgHeader}
+                        onChange={e => setFormAOrgHeader(e.target.value)}
+                        className="w-full p-2 border-2 border-teal-500 rounded-lg bg-white dark:bg-slate-900 text-slate-900 dark:text-white text-xs font-semibold outline-none"
+                      />
+                    ) : (
+                      <div className="w-full p-2 border dark:border-slate-700 rounded-lg bg-slate-50 dark:bg-slate-900/60 text-slate-700 dark:text-slate-200 text-xs font-semibold">
+                        {savedFormOrgHeader}
+                      </div>
+                    )}
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">खरेदी केंद्राचे पूर्ण नाव</label>
+                    {isEditingFormAHeader ? (
+                      <input
+                        type="text"
+                        value={formACenterFullName}
+                        onChange={e => setFormACenterFullName(e.target.value)}
+                        className="w-full p-2 border-2 border-teal-500 rounded-lg bg-white dark:bg-slate-900 text-slate-900 dark:text-white text-xs font-semibold outline-none"
+                      />
+                    ) : (
+                      <div className="w-full p-2 border dark:border-slate-700 rounded-lg bg-slate-50 dark:bg-slate-900/60 text-slate-700 dark:text-slate-200 text-xs font-semibold">
+                        {savedFormCenterFullName}
+                      </div>
+                    )}
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">केंद्र / गोदामाचे लहान नाव</label>
+                    {isEditingFormAHeader ? (
+                      <input
+                        type="text"
+                        value={formACenterShortName}
+                        onChange={e => setFormACenterShortName(e.target.value)}
+                        className="w-full p-2 border-2 border-teal-500 rounded-lg bg-white dark:bg-slate-900 text-slate-900 dark:text-white text-xs font-semibold outline-none"
+                      />
+                    ) : (
+                      <div className="w-full p-2 border dark:border-slate-700 rounded-lg bg-slate-50 dark:bg-slate-900/60 text-slate-700 dark:text-slate-200 text-xs font-semibold">
+                        {savedFormCenterShortName}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div className="p-4 grid grid-cols-2 md:grid-cols-4 gap-3 bg-white dark:bg-slate-800">
+              <div className="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-900/20 border border-emerald-200 dark:border-emerald-800">
+                <div className="text-[11px] font-bold text-emerald-700 dark:text-emerald-300">बारदाना आवक</div>
+                <div className="text-base font-black text-emerald-900 dark:text-emerald-100">{totInwardQty.toLocaleString()} नग</div>
+                <div className="text-[11px] text-emerald-700 dark:text-emerald-300">नोंदी: {formGData.inwardRows.length}</div>
+              </div>
+              <div className="p-3 rounded-xl bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800">
+                <div className="text-[11px] font-bold text-blue-700 dark:text-blue-300">बारदाना जावक (Dispatch)</div>
+                <div className="text-base font-black text-blue-900 dark:text-blue-100">{totOutwardQty.toLocaleString()} नग</div>
+                <div className="text-[11px] text-blue-700 dark:text-blue-300">ट्रक: {formGData.outwardRows.length}</div>
+              </div>
+              <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800">
+                <div className="text-[11px] font-bold text-amber-700 dark:text-amber-300">साठा रजिस्टर शिल्लक</div>
+                <div className="text-base font-black text-amber-900 dark:text-amber-100">{totBookQty.toLocaleString()} नग</div>
+                <div className="text-[11px] text-amber-700 dark:text-amber-300">मुख्य तक्ता (स्तंभ ३३)</div>
+              </div>
+              <div className="p-3 rounded-xl bg-indigo-50 dark:bg-indigo-900/20 border border-indigo-200 dark:border-indigo-800">
+                <div className="text-[11px] font-bold text-indigo-700 dark:text-indigo-300">प्रत्यक्ष शिल्लक / फरक</div>
+                <div className="text-base font-black text-indigo-900 dark:text-indigo-100">{hasAnyActual ? `${totActualQty.toLocaleString()} नग` : '-'}</div>
+                <div className="text-[11px] text-indigo-700 dark:text-indigo-300">फरक: {totDiffQty !== null ? totDiffQty.toLocaleString() : '-'}</div>
+              </div>
+            </div>
+          </div>
+
+          <div className="bg-white dark:bg-slate-800 rounded-2xl shadow-lg border border-slate-100 dark:border-slate-700 overflow-hidden">
+            <div className="p-3 bg-slate-100 dark:bg-slate-900 border-b dark:border-slate-700 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap gap-2">
+                {[
+                  { id: 'inward' as const, label: `शीट १: आवक सपोर्टिंग (${formGData.inwardRows.length})` },
+                  { id: 'outward' as const, label: `शीट २: जावक सपोर्टिंग (${formGData.outwardRows.length})` },
+                  { id: 'main' as const, label: "शीट ३: मुख्य नमुना 'ग' (३९ रकाने)" },
+                ].map(tab => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setFormGPreviewSheet(tab.id)}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition ${
+                      formGPreviewSheet === tab.id
+                        ? 'bg-teal-600 text-white shadow'
+                        : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 border dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+
+              {formGPreviewSheet === 'main' && (
+                <div className="flex items-center gap-2">
+                  {isEditingFormGActuals ? (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => setIsEditingFormGActuals(false)}
+                        className="px-3 py-1 rounded-lg border dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-bold"
+                      >
+                        रद्द
+                      </button>
+                      <button
+                        type="button"
+                        onClick={saveFormGActuals}
+                        className="px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1"
+                      >
+                        <Save size={13} /> प्रत्यक्ष शिल्लक Save करा
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={startEditFormGActuals}
+                      className="px-3 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 dark:bg-blue-600 dark:hover:bg-blue-700 text-white text-xs font-bold flex items-center gap-1"
+                    >
+                      <Edit size={13} /> प्रत्यक्ष तपासणी शिल्लक Edit
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+
+            <div className="overflow-x-auto p-3">
+              {formGPreviewSheet === 'inward' && (
+                <table className="w-full text-xs border-collapse border dark:border-slate-700 text-center min-w-[780px]">
+                  <thead className="bg-slate-50 dark:bg-slate-900 font-bold text-slate-700 dark:text-slate-200">
+                    <tr>
+                      <th className="p-2 border dark:border-slate-700">अ. क्र.</th>
+                      <th className="p-2 border dark:border-slate-700">दिनांक</th>
+                      <th className="p-2 border dark:border-slate-700">ट्रक नंबर</th>
+                      <th className="p-2 border dark:border-slate-700 text-left">बारदाना कोठून आला / केंद्र</th>
+                      <th className="p-2 border dark:border-slate-700">प्रकार</th>
+                      <th className="p-2 border dark:border-slate-700">नविन</th>
+                      <th className="p-2 border dark:border-slate-700">एकदा</th>
+                      <th className="p-2 border dark:border-slate-700">उपयोगी / जुना</th>
+                      <th className="p-2 border dark:border-slate-700">एकूण</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y dark:divide-slate-700 text-slate-700 dark:text-slate-300">
+                    {formGData.inwardRows.length === 0 ? (
+                      <tr>
+                        <td colSpan={9} className="p-6 text-slate-500 font-semibold">
+                          या कालावधीत बारदाना आवक नोंद नाही. <b>Inventory Entry</b> मध्ये ट्रक क्र., कोठून आला व आवक स्रोत निवडून नोंद केल्यास येथे आपोआप दिसेल.
+                        </td>
+                      </tr>
+                    ) : formGData.inwardRows.map(r => (
+                      <tr key={`gi-${r.srNo}-${r.rawDate}`} className="hover:bg-slate-50 dark:hover:bg-slate-700/20">
+                        <td className="p-2 border dark:border-slate-700 font-bold">{r.srNo}</td>
+                        <td className="p-2 border dark:border-slate-700">{r.date}</td>
+                        <td className="p-2 border dark:border-slate-700 font-mono">{r.truckNumber}</td>
+                        <td className="p-2 border dark:border-slate-700 text-left">{r.sourceName}</td>
+                        <td className="p-2 border dark:border-slate-700">{r.bagLabel}</td>
+                        <td className="p-2 border dark:border-slate-700">{r.newQty || '-'}</td>
+                        <td className="p-2 border dark:border-slate-700">{r.usedOnceQty || '-'}</td>
+                        <td className="p-2 border dark:border-slate-700">{r.oldOrUsableQty || '-'}</td>
+                        <td className="p-2 border dark:border-slate-700 font-bold text-teal-700 dark:text-teal-300">{r.totalQty.toLocaleString()}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+
+              {formGPreviewSheet === 'outward' && (
+                <table className="w-full text-xs border-collapse border dark:border-slate-700 text-center min-w-[760px]">
+                  <thead className="bg-slate-50 dark:bg-slate-900 font-bold text-slate-700 dark:text-slate-200">
+                    <tr>
+                      <th className="p-2 border dark:border-slate-700">अ. क्र.</th>
+                      <th className="p-2 border dark:border-slate-700">दिनांक</th>
+                      <th className="p-2 border dark:border-slate-700">ट्रक नंबर</th>
+                      <th className="p-2 border dark:border-slate-700 text-left">बारदाना पोहच मिल / गोदाम</th>
+                      <th className="p-2 border dark:border-slate-700">नविन</th>
+                      <th className="p-2 border dark:border-slate-700">जुना</th>
+                      <th className="p-2 border dark:border-slate-700">एकदा</th>
+                      <th className="p-2 border dark:border-slate-700">एकूण</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y dark:divide-slate-700 text-slate-700 dark:text-slate-300">
+                    {formGData.outwardRows.length === 0 ? (
+                      <tr>
+                        <td colSpan={8} className="p-6 text-slate-500 font-semibold">
+                          या कालावधीत कोणतीही बारदाना जावक (Dispatch) नोंद नाही.
+                        </td>
+                      </tr>
+                    ) : formGData.outwardRows.map(r => (
+                      <tr key={`go-${r.srNo}-${r.rawDate}`} className="hover:bg-slate-50 dark:hover:bg-slate-700/20">
+                        <td className="p-2 border dark:border-slate-700 font-bold">{r.srNo}</td>
+                        <td className="p-2 border dark:border-slate-700">{r.date}</td>
+                        <td className="p-2 border dark:border-slate-700 font-mono">{r.truckNumber}</td>
+                        <td className="p-2 border dark:border-slate-700 text-left">{r.destinationName}</td>
+                        <td className="p-2 border dark:border-slate-700">{r.newQty || '-'}</td>
+                        <td className="p-2 border dark:border-slate-700">{r.oldQty || '-'}</td>
+                        <td className="p-2 border dark:border-slate-700">{r.usedOnceQty || '-'}</td>
+                        <td className="p-2 border dark:border-slate-700 font-bold text-blue-700 dark:text-blue-300">{r.totalQty.toLocaleString()}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+
+              {formGPreviewSheet === 'main' && (
+                <table className="w-full text-xs border-collapse border dark:border-slate-700 text-center min-w-[1050px]">
+                  <thead className="bg-slate-50 dark:bg-slate-900 font-bold text-slate-700 dark:text-slate-200">
+                    <tr>
+                      <th rowSpan={2} className="p-2 border dark:border-slate-700">अ.क्र.</th>
+                      <th rowSpan={2} className="p-2 border dark:border-slate-700 text-left">बारदाना प्रकार</th>
+                      <th rowSpan={2} className="p-2 border dark:border-slate-700">आरंभी (5)</th>
+                      <th rowSpan={2} className="p-2 border dark:border-slate-700">एकूण आवक (18)</th>
+                      <th rowSpan={2} className="p-2 border dark:border-slate-700">भरडाई जावक (25)</th>
+                      <th rowSpan={2} className="p-2 border dark:border-slate-700">शेतकरी वाटप (27)</th>
+                      <th rowSpan={2} className="p-2 border dark:border-slate-700">रजिस्टर शिल्लक (33)</th>
+                      <th colSpan={3} className="p-2 border dark:border-slate-700">प्रत्यक्ष तपासणी शिल्लक (34-36)</th>
+                      <th rowSpan={2} className="p-2 border dark:border-slate-700">फरक (37)</th>
+                      <th rowSpan={2} className="p-2 border dark:border-slate-700">किंमत (38)</th>
+                      <th rowSpan={2} className="p-2 border dark:border-slate-700">शेरा (39)</th>
+                    </tr>
+                    <tr>
+                      <th className="p-1 border dark:border-slate-700">मालासह</th>
+                      <th className="p-1 border dark:border-slate-700">मोकळा</th>
+                      <th className="p-1 border dark:border-slate-700">एकूण</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y dark:divide-slate-700 text-slate-700 dark:text-slate-300">
+                    {formGData.mainRows.map(r => {
+                      const dr = formGActualDrafts[r.key] || {};
+                      return (
+                        <tr key={r.key} className="hover:bg-slate-50 dark:hover:bg-slate-700/20">
+                          <td className="p-2 border dark:border-slate-700 font-bold">{r.srNo}</td>
+                          <td className="p-2 border dark:border-slate-700 text-left font-bold">
+                            {r.label}
+                            {r.key === 'old_torn' && <span className="ml-1 text-[10px] text-slate-400">(जुना)</span>}
+                            {r.key === 'used_torn' && <span className="ml-1 text-[10px] text-slate-400">(एकदा)</span>}
+                          </td>
+                          <td className="p-2 border dark:border-slate-700">{r.openingTotal.toLocaleString()}</td>
+                          <td className="p-2 border dark:border-slate-700 font-semibold">{r.totalInTotal.toLocaleString()}</td>
+                          <td className="p-2 border dark:border-slate-700">{r.millingFilled.toLocaleString()}</td>
+                          <td className="p-2 border dark:border-slate-700">{r.farmerDistEmpty.toLocaleString()}</td>
+                          <td className="p-2 border dark:border-slate-700 font-bold text-amber-700 dark:text-amber-300">{r.bookTotal.toLocaleString()}</td>
+                          <td className="p-1.5 border dark:border-slate-700">
+                            {isEditingFormGActuals ? (
+                              <input
+                                type="number"
+                                value={dr.filled ?? ''}
+                                onChange={e => setFormGActualDrafts(prev => ({ ...prev, [r.key]: { ...prev[r.key], filled: e.target.value } }))}
+                                className="w-20 p-1 border rounded bg-white dark:bg-slate-900 text-center text-xs font-bold"
+                              />
+                            ) : (r.actualFilled !== null ? r.actualFilled.toLocaleString() : '-')}
+                          </td>
+                          <td className="p-1.5 border dark:border-slate-700">
+                            {isEditingFormGActuals ? (
+                              <input
+                                type="number"
+                                value={dr.empty ?? ''}
+                                onChange={e => setFormGActualDrafts(prev => ({ ...prev, [r.key]: { ...prev[r.key], empty: e.target.value } }))}
+                                className="w-20 p-1 border rounded bg-white dark:bg-slate-900 text-center text-xs font-bold"
+                              />
+                            ) : (r.actualEmpty !== null ? r.actualEmpty.toLocaleString() : '-')}
+                          </td>
+                          <td className="p-2 border dark:border-slate-700 font-bold">{r.actualTotal !== null ? r.actualTotal.toLocaleString() : '-'}</td>
+                          <td className={`p-2 border dark:border-slate-700 font-bold ${
+                            r.diffQty !== null && r.diffQty < 0 ? 'text-red-600 dark:text-red-400' : 'text-emerald-700 dark:text-emerald-300'
+                          }`}>{r.diffQty !== null ? r.diffQty.toLocaleString() : '-'}</td>
+                          <td className="p-1.5 border dark:border-slate-700">
+                            {isEditingFormGActuals ? (
+                              <input
+                                type="number"
+                                value={dr.shortageValue ?? ''}
+                                onChange={e => setFormGActualDrafts(prev => ({ ...prev, [r.key]: { ...prev[r.key], shortageValue: e.target.value } }))}
+                                className="w-20 p-1 border rounded bg-white dark:bg-slate-900 text-center text-xs"
+                              />
+                            ) : (r.shortageValue !== null ? r.shortageValue.toLocaleString('en-IN') : '-')}
+                          </td>
+                          <td className="p-1.5 border dark:border-slate-700">
+                            {isEditingFormGActuals ? (
+                              <input
+                                type="text"
+                                value={dr.remark ?? ''}
+                                onChange={e => setFormGActualDrafts(prev => ({ ...prev, [r.key]: { ...prev[r.key], remark: e.target.value } }))}
+                                className="w-28 p-1 border rounded bg-white dark:bg-slate-900 text-xs"
+                              />
+                            ) : (r.remark || '-')}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                    <tr className="bg-slate-100 dark:bg-slate-900 font-black text-slate-900 dark:text-white">
+                      <td colSpan={2} className="p-2 border dark:border-slate-700">एकूण</td>
+                      <td className="p-2 border dark:border-slate-700">{formGData.mainRows.reduce((s, r) => s + r.openingTotal, 0).toLocaleString()}</td>
+                      <td className="p-2 border dark:border-slate-700">{formGData.mainRows.reduce((s, r) => s + r.totalInTotal, 0).toLocaleString()}</td>
+                      <td className="p-2 border dark:border-slate-700">{formGData.mainRows.reduce((s, r) => s + r.millingFilled, 0).toLocaleString()}</td>
+                      <td className="p-2 border dark:border-slate-700">{formGData.mainRows.reduce((s, r) => s + r.farmerDistEmpty, 0).toLocaleString()}</td>
+                      <td className="p-2 border dark:border-slate-700">{totBookQty.toLocaleString()}</td>
+                      <td className="p-2 border dark:border-slate-700">{hasAnyActual ? formGData.mainRows.reduce((s, r) => s + (r.actualFilled ?? 0), 0).toLocaleString() : '-'}</td>
+                      <td className="p-2 border dark:border-slate-700">{hasAnyActual ? formGData.mainRows.reduce((s, r) => s + (r.actualEmpty ?? 0), 0).toLocaleString() : '-'}</td>
+                      <td className="p-2 border dark:border-slate-700">{hasAnyActual ? totActualQty.toLocaleString() : '-'}</td>
+                      <td className="p-2 border dark:border-slate-700">{totDiffQty !== null ? totDiffQty.toLocaleString() : '-'}</td>
+                      <td colSpan={2} className="p-2 border dark:border-slate-700 text-slate-400">-</td>
+                    </tr>
+                  </tbody>
+                </table>
+              )}
             </div>
           </div>
         </div>
@@ -6478,6 +8134,9 @@ const Reports = () => {
                     case 'Gunny Bags': return 'बारदाना (पोती) साठा';
                     case 'Paddy Season Report': return 'हंगामनिहाय साठा व घट';
                     case 'Purchase Storage Report': return 'खरेदी साठवणूक विभागणी';
+                    case 'Form A Report': return 'अ नमुना (Form A)';
+                    case 'Form F Report': return 'फ नमुना (Form F)';
+                    case 'Form G Report': return 'ग नमुना (Form G)';
                     default: return tab;
                   }
                 })()}

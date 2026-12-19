@@ -3,9 +3,9 @@ import { useApp } from '../context/AppContext';
 import { format } from 'date-fns';
 import {
     PackagePlus, Save, Trash2, Edit, X, Archive, History,
-    ShieldCheck, Calendar, Warehouse, Package
+    ShieldCheck, Calendar, Warehouse, Package, Truck
 } from 'lucide-react';
-import { InventoryAdjustment } from '../types';
+import { GunnyInwardSource, InventoryAdjustment } from '../types';
 import {
     computePaddyStockSummary,
     doesAdjustmentMatchSeason,
@@ -17,9 +17,18 @@ const ITEM_LABELS: Record<InventoryAdjustment['item'], string> = {
     NewBags: 'नवीन पोती (New Bags)',
     OldBags: 'जुनी पोती (Old Bags)',
     UsedOnceBags: 'एकदा वापरलेली पोती (Used Once)',
+    DamagedBags: 'फाटका निरोपयोगी बारदाना (Torn/Unusable)',
     PaddyGodown: 'गोडाऊन धान (Paddy in Godown)',
     PaddyShed: 'शेड धान (Paddy in Shed)',
     PaddyOpen: 'उघड्यावरील धान (Paddy in Open)',
+};
+
+const INWARD_SOURCE_LABELS: Record<GunnyInwardSource, string> = {
+    procurement_center: 'खरेदी केंद्र स्तरावर',
+    govt_supplied: 'शासनाकडील पुरविलेला बारदाना',
+    ho_etender: 'प्रधान कार्यालय खरेदी (ई-टेंडर)',
+    milling_center: 'भरडाई केंद्राकडून अंतर्गत आवक',
+    rice_mill: 'राईसमिल कडून अंतर्गत आवक',
 };
 
 const TYPE_LABELS: Record<InventoryAdjustment['type'], string> = {
@@ -59,8 +68,18 @@ const InventoryEntry = () => {
     const [quantity, setQuantity] = useState<number | ''>(0);
     const [weight, setWeight] = useState<number | ''>(0);
     const [reason, setReason] = useState('');
+    const [truckNumber, setTruckNumber] = useState('');
+    const [sourceName, setSourceName] = useState('');
+    const [inwardSource, setInwardSource] = useState<GunnyInwardSource | ''>('');
+    const [bagConditionLabel, setBagConditionLabel] = useState('');
 
     const isPaddyItem = item === 'PaddyGodown' || item === 'PaddyShed' || item === 'PaddyOpen';
+    const isGunnyItem = !isPaddyItem;
+    const damagedBagsTotal = useMemo(() => {
+        return inventoryAdjustments
+            .filter(a => a.item === 'DamagedBags' && doesAdjustmentMatchSeason(a, summarySeason, paddySeasons))
+            .reduce((sum, a) => sum + getAdjustmentSignedDelta(a).bags, 0);
+    }, [inventoryAdjustments, summarySeason, paddySeasons]);
     const suggestedWeight = useMemo(() => {
         if (!isPaddyItem || !quantity) return 0;
         return Number((Number(quantity) * bagWeightQtl).toFixed(2));
@@ -92,6 +111,10 @@ const InventoryEntry = () => {
         setQuantity(0);
         setWeight(0);
         setReason('');
+        setTruckNumber('');
+        setSourceName('');
+        setInwardSource('');
+        setBagConditionLabel('');
     };
 
     const handleSubmit = (e: React.FormEvent) => {
@@ -99,6 +122,9 @@ const InventoryEntry = () => {
 
         const effectiveSeason = (season || '').trim() || activeSeasonCode || getSeasonCodeForDate(date, paddySeasons);
         const existingRecord = editingId ? inventoryAdjustments.find(a => a.id === editingId) : undefined;
+        const cleanTruck = truckNumber.trim().toUpperCase();
+        const cleanSource = sourceName.trim();
+        const cleanBagLabel = bagConditionLabel.trim();
 
         const record: InventoryAdjustment = {
             id: editingId || Date.now().toString(),
@@ -110,7 +136,11 @@ const InventoryEntry = () => {
             quantity: Math.abs(Number(quantity) || 0),
             weight: isPaddyItem && weight ? Math.abs(Number(weight)) : (weight ? Math.abs(Number(weight)) : undefined),
             reason: reason.trim(),
-            timestamp: existingRecord?.timestamp || Date.now()
+            timestamp: existingRecord?.timestamp || Date.now(),
+            ...(isGunnyItem && cleanTruck ? { truckNumber: cleanTruck } : {}),
+            ...(isGunnyItem && cleanSource ? { sourceName: cleanSource } : {}),
+            ...(isGunnyItem && inwardSource ? { inwardSource } : {}),
+            ...(isGunnyItem && cleanBagLabel ? { bagConditionLabel: cleanBagLabel } : {}),
         };
 
         if (editingId) updateInventoryAdjustment(record);
@@ -129,6 +159,10 @@ const InventoryEntry = () => {
         setQuantity(Math.abs(Number(record.quantity) || 0));
         setWeight(record.weight ? Math.abs(Number(record.weight)) : 0);
         setReason(record.reason || '');
+        setTruckNumber(record.truckNumber || '');
+        setSourceName(record.sourceName || '');
+        setInwardSource(record.inwardSource || '');
+        setBagConditionLabel(record.bagConditionLabel || '');
         window.scrollTo({ top: 0, behavior: 'smooth' });
     };
 
@@ -168,9 +202,14 @@ const InventoryEntry = () => {
             {/* Live Stock & Gunny Bag Summary */}
             <div className="bg-white dark:bg-slate-800 p-4 rounded-xl shadow-sm border dark:border-slate-700 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b dark:border-slate-700 pb-2">
-                    <div className="flex items-center gap-2 font-bold text-slate-700 dark:text-slate-200 text-sm">
+                    <div className="flex flex-wrap items-center gap-2 font-bold text-slate-700 dark:text-slate-200 text-sm">
                         <Warehouse size={16} className="text-emerald-600" />
                         <span>सध्याचा प्रत्यक्ष साठा गोषवारा (Live Stock Summary)</span>
+                        {damagedBagsTotal !== 0 && (
+                            <span className="px-2 py-0.5 rounded-full bg-rose-100 text-rose-700 dark:bg-rose-900/40 dark:text-rose-300 text-[11px] font-bold">
+                                फाटका निरोपयोगी: {damagedBagsTotal.toLocaleString()}
+                            </span>
+                        )}
                     </div>
                     {paddySeasons.length > 0 && (
                         <select
@@ -364,8 +403,9 @@ const InventoryEntry = () => {
                             >
                                 <optgroup label="Bags (पोते)">
                                     <option value="NewBags">New Bags (नवीन पोते)</option>
-                                    <option value="OldBags">Old Bags (जुने पोते)</option>
+                                    <option value="OldBags">Old Bags (वापरण्यास योग्य जुनी पोती)</option>
                                     <option value="UsedOnceBags">Used Once (एकदा वापरलेले)</option>
+                                    <option value="DamagedBags">Damaged / Torn (फाटका निरोपयोगी)</option>
                                 </optgroup>
                                 <optgroup label="Paddy (धान साठा)">
                                     <option value="PaddyGodown">Paddy in Godown (गोडाऊन)</option>
@@ -415,6 +455,77 @@ const InventoryEntry = () => {
                             </div>
                         </div>
                     </div>
+
+                    {isGunnyItem && (
+                        <div className="p-3.5 rounded-xl bg-indigo-50/70 dark:bg-indigo-950/30 border border-indigo-200 dark:border-indigo-800/70 space-y-3">
+                            <div className="flex items-center gap-2 text-xs font-bold text-indigo-800 dark:text-indigo-200">
+                                <Truck size={15} />
+                                <span>बारदाना आवक तपशील ("ग" नमुना सपोर्टिंग व मुख्य अहवालासाठी — ऐच्छिक)</span>
+                            </div>
+                            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3">
+                                <div>
+                                    <label className="block text-xs font-bold mb-1 text-slate-700 dark:text-slate-300">
+                                        ट्रक / गाडी नंबर (Truck No.)
+                                    </label>
+                                    <input
+                                        type="text"
+                                        value={truckNumber}
+                                        onChange={e => setTruckNumber(e.target.value)}
+                                        placeholder="उदा. MH 35 AJ 2026"
+                                        className="w-full p-2 border dark:border-slate-600 rounded-lg bg-white dark:bg-slate-800 text-slate-900 dark:text-white text-xs font-bold uppercase"
+                                    />
+                                </div>
+                                <div>
+                                    <label className="block text-xs font-bold mb-1 text-slate-700 dark:text-slate-300">
+                                        बारदाना कोठून आला / केंद्र / गोदाम
+                                    </label>
+                                    <input
+                                        type="text"
+                                        value={sourceName}
+                                        onChange={e => setSourceName(e.target.value)}
+                                        placeholder="उदा. श्री कृष्ण एसो. गोंदिया / गोठणगांव"
+                                        className="w-full p-2 border dark:border-slate-600 rounded-lg bg-white dark:bg-slate-800 text-slate-900 dark:text-white text-xs font-semibold"
+                                    />
+                                </div>
+                                <div>
+                                    <label className="block text-xs font-bold mb-1 text-slate-700 dark:text-slate-300">
+                                        आवक स्रोत ("ग" नमुना स्तंभ)
+                                    </label>
+                                    <select
+                                        value={inwardSource}
+                                        onChange={e => setInwardSource(e.target.value as GunnyInwardSource | '')}
+                                        className="w-full p-2 border dark:border-slate-600 rounded-lg bg-white dark:bg-slate-800 text-slate-900 dark:text-white text-xs font-semibold"
+                                    >
+                                        <option value="">-- निवडा (ऐच्छिक) --</option>
+                                        <option value="procurement_center">खरेदी केंद्र स्तरावर</option>
+                                        <option value="govt_supplied">शासनाकडील पुरविलेला</option>
+                                        <option value="ho_etender">प्रधान कार्यालय (ई-टेंडर)</option>
+                                        <option value="milling_center">भरडाई केंद्राकडून अंतर्गत आवक</option>
+                                        <option value="rice_mill">राईसमिल कडून अंतर्गत आवक</option>
+                                    </select>
+                                </div>
+                                <div>
+                                    <label className="block text-xs font-bold mb-1 text-slate-700 dark:text-slate-300">
+                                        बारदाना उप-प्रकार / गट
+                                    </label>
+                                    <input
+                                        type="text"
+                                        list="gunny-condition-presets"
+                                        value={bagConditionLabel}
+                                        onChange={e => setBagConditionLabel(e.target.value)}
+                                        placeholder={item === 'DamagedBags' ? 'उदा. जुना फाटका / एकदा फाटका' : 'उदा. SBT / उपयुक्त'}
+                                        className="w-full p-2 border dark:border-slate-600 rounded-lg bg-white dark:bg-slate-800 text-slate-900 dark:text-white text-xs font-semibold"
+                                    />
+                                    <datalist id="gunny-condition-presets">
+                                        <option value="जुना फाटका" />
+                                        <option value="एकदा वापरलेला फाटका" />
+                                        <option value="नविन SBT" />
+                                        <option value="उपयोगी जुना" />
+                                    </datalist>
+                                </div>
+                            </div>
+                        </div>
+                    )}
 
                     <div>
                         <label className="block text-sm font-medium mb-1 text-slate-700 dark:text-slate-300">कारण / टिप्पणी (Reason / Note)</label>
@@ -489,8 +600,29 @@ const InventoryEntry = () => {
                                                     </span>
                                                 )}
                                             </div>
-                                            <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                                                {format(new Date(a.date), 'dd/MM/yyyy')} — {a.reason || 'तपशील नाही'}
+                                            <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                                                <span>{format(new Date(a.date), 'dd/MM/yyyy')}</span>
+                                                {a.truckNumber && (
+                                                    <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200 font-mono font-bold text-[10px]">
+                                                        🚚 {a.truckNumber}
+                                                    </span>
+                                                )}
+                                                {a.sourceName && (
+                                                    <span className="text-indigo-700 dark:text-indigo-300 font-semibold">
+                                                        कोठून: {a.sourceName}
+                                                    </span>
+                                                )}
+                                                {a.inwardSource && (
+                                                    <span className="px-1.5 py-0.5 rounded bg-indigo-100 dark:bg-indigo-900/40 text-indigo-700 dark:text-indigo-300 text-[10px] font-bold">
+                                                        {INWARD_SOURCE_LABELS[a.inwardSource]}
+                                                    </span>
+                                                )}
+                                                {a.bagConditionLabel && (
+                                                    <span className="text-amber-700 dark:text-amber-300 font-semibold">
+                                                        ({a.bagConditionLabel})
+                                                    </span>
+                                                )}
+                                                <span>— {a.reason || 'तपशील नाही'}</span>
                                             </div>
                                         </div>
                                     </div>

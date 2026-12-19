@@ -238,17 +238,36 @@ export interface DispatchRecord {
   timestamp: number;
 }
 
+export type GunnyInwardSource =
+  | 'govt_supplied'       // शासनाकडील पुरविलेला
+  | 'ho_etender'          // प्रधान कार्यालयाने खरेदी केलेला एकदा वापरलेला (ई-टेंडर)
+  | 'milling_center'      // भरडाई केंद्राकडून अंतर्गत आवक
+  | 'rice_mill'           // राईसमिल कडून आवक अंतर्गत
+  | 'procurement_center'; // खरेदी केंद्र स्तरावर
+
+export interface FormGActualEntry {
+  filled?: number;   // प्रत्यक्ष शिल्लक मालासह (34)
+  empty?: number;    // प्रत्यक्ष शिल्लक मोकळा (35)
+  shortageValue?: number; // कमी आलेल्या बारदान्याची किंमत (38)
+  remark?: string;   // शेरा (39)
+}
+
 export interface InventoryAdjustment {
   id: string;
   date: string;
   season?: string;
   type: 'NewStock' | 'OpeningStock' | 'Damage' | 'Correction';
   correctionDirection?: 'add' | 'deduct';
-  item: 'NewBags' | 'OldBags' | 'UsedOnceBags' | 'PaddyGodown' | 'PaddyShed' | 'PaddyOpen';
+  item: 'NewBags' | 'OldBags' | 'UsedOnceBags' | 'DamagedBags' | 'PaddyGodown' | 'PaddyShed' | 'PaddyOpen';
   quantity: number;
   weight?: number; // For paddy
   reason: string;
   timestamp: number;
+  // Optional Form G ("ग" नमुना) gunny bag tracking fields
+  truckNumber?: string;
+  sourceName?: string;
+  inwardSource?: GunnyInwardSource;
+  bagConditionLabel?: string;
 }
 
 export interface PaddyCommissionConfig {
@@ -588,6 +607,10 @@ export interface AppSettings {
     shareSectionOrder?: PaddyShareSectionKey[]; // Custom vertical order for total bags/weight & storage blocks in share text
     mspCommonPerQtl?: number;    // Default / fallback Common Paddy MSP (₹/Qtl)
     mspGradeAPerQtl?: number;    // Default / fallback Grade-A Paddy MSP (₹/Qtl)
+    formAOrgHeader?: string;     // Saved Form A/F/G letterhead / sub-regional office line
+    formACenterFullName?: string;// Saved Form A/F/G full procurement center name
+    formACenterShortName?: string;// Saved Form A/F/G short procurement center name
+    formGActuals?: Record<string, Record<string, FormGActualEntry>>; // Keyed by seasonCode/'All' -> rowKey
   };
   geminiApiKey?: string;
   openaiApiKey?: string;
