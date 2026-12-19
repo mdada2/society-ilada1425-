@@ -3,7 +3,7 @@ import { useApp } from '../context/AppContext';
 import { format } from 'date-fns';
 import {
     PackagePlus, Save, Trash2, Edit, X, Archive, History,
-    ShieldCheck, Calendar, Warehouse, Package, Truck
+    ShieldCheck, Calendar, Warehouse, Package, Truck, ArrowRightLeft
 } from 'lucide-react';
 import { GunnyInwardSource, InventoryAdjustment } from '../types';
 import {
@@ -59,6 +59,7 @@ const InventoryEntry = () => {
     const [deleteError, setDeleteError] = useState('');
 
     // Form State
+    const [entryMode, setEntryMode] = useState<'normal' | 'transfer_damaged'>('normal');
     const [editingId, setEditingId] = useState<string | null>(null);
     const [date, setDate] = useState(format(new Date(), 'yyyy-MM-dd'));
     const [season, setSeason] = useState<string>(activeSeasonCode);
@@ -72,6 +73,11 @@ const InventoryEntry = () => {
     const [sourceName, setSourceName] = useState('');
     const [inwardSource, setInwardSource] = useState<GunnyInwardSource | ''>('');
     const [bagConditionLabel, setBagConditionLabel] = useState('');
+
+    // Damaged Transfer Form State
+    const [transferFromItem, setTransferFromItem] = useState<'OldBags' | 'UsedOnceBags' | 'NewBags'>('OldBags');
+    const [transferQty, setTransferQty] = useState<number | ''>(0);
+    const [transferNote, setTransferNote] = useState('');
 
     const isPaddyItem = item === 'PaddyGodown' || item === 'PaddyShed' || item === 'PaddyOpen';
     const isGunnyItem = !isPaddyItem;
@@ -149,7 +155,62 @@ const InventoryEntry = () => {
         alert("Inventory Adjustment Saved!");
     };
 
+    const handleDamagedTransferSubmit = (e: React.FormEvent) => {
+        e.preventDefault();
+        const qty = Math.abs(Number(transferQty) || 0);
+        if (qty <= 0) {
+            alert('कृपया फाटक्यात वर्ग करायची पोती संख्या (0 पेक्षा जास्त) टाका.');
+            return;
+        }
+        const effectiveSeason = (season || '').trim() || activeSeasonCode || getSeasonCodeForDate(date, paddySeasons);
+        const now = Date.now();
+        const grpId = `tr_${now}`;
+        const noteText = transferNote.trim() || `${ITEM_LABELS[transferFromItem]} मधून फाटक्यात वर्ग`;
+        const conditionLabel =
+            transferFromItem === 'UsedOnceBags'
+                ? 'एकदा वापरलेला फाटका'
+                : transferFromItem === 'NewBags'
+                ? 'नविन SBT फाटका'
+                : 'जुना फाटका';
+
+        const deductRecord: InventoryAdjustment = {
+            id: `${grpId}_out`,
+            date,
+            ...(effectiveSeason ? { season: effectiveSeason } : {}),
+            type: 'Correction',
+            correctionDirection: 'deduct',
+            item: transferFromItem,
+            quantity: qty,
+            reason: noteText,
+            isInternalTransfer: true,
+            transferGroupId: grpId,
+            timestamp: now,
+        };
+
+        const damagedRecord: InventoryAdjustment = {
+            id: `${grpId}_in`,
+            date,
+            ...(effectiveSeason ? { season: effectiveSeason } : {}),
+            type: 'Correction',
+            correctionDirection: 'add',
+            item: 'DamagedBags',
+            quantity: qty,
+            bagConditionLabel: conditionLabel,
+            reason: noteText,
+            isInternalTransfer: true,
+            transferGroupId: grpId,
+            timestamp: now + 1,
+        };
+
+        addInventoryAdjustment(deductRecord);
+        addInventoryAdjustment(damagedRecord);
+        setTransferQty(0);
+        setTransferNote('');
+        alert(`${qty} पोती '${conditionLabel}' मध्ये अचूक वर्ग केली आहेत (एकूण बारदाना बदल: 0)!`);
+    };
+
     const handleEdit = (record: InventoryAdjustment) => {
+        setEntryMode('normal');
         setEditingId(record.id);
         setDate(record.date);
         setSeason(record.season || getSeasonCodeForDate(record.date, paddySeasons) || activeSeasonCode);
@@ -278,17 +339,166 @@ const InventoryEntry = () => {
 
             {/* Entry Form */}
             <div className="bg-white dark:bg-slate-800 p-4 rounded-xl shadow-sm border dark:border-slate-700">
-                <div className="flex justify-between items-center mb-4 pb-2 border-b dark:border-slate-700">
+                <div className="flex flex-wrap justify-between items-center gap-3 mb-4 pb-3 border-b dark:border-slate-700">
                     <h3 className="font-bold text-lg text-slate-700 dark:text-white">
-                        {editingId ? "Edit Entry (नोंद बदला)" : "New Stock Entry (नवीन स्टॉक/ॲडजस्टमेंट)"}
+                        {editingId
+                            ? "Edit Entry (नोंद बदला)"
+                            : entryMode === 'transfer_damaged'
+                            ? "चांगल्या बारदान्यातून फाटक्यात वर्ग करा (Transfer)"
+                            : "New Stock Entry (नवीन स्टॉक/ॲडजस्टमेंट)"}
                     </h3>
-                    {editingId && (
-                        <button onClick={resetForm} className="text-sm text-red-500 hover:underline flex items-center gap-1 font-bold">
-                            <X size={14} /> Cancel Edit
-                        </button>
-                    )}
+                    <div className="flex flex-wrap items-center gap-2">
+                        {!editingId && (
+                            <div className="flex rounded-lg overflow-hidden border dark:border-slate-600 text-xs font-bold">
+                                <button
+                                    type="button"
+                                    onClick={() => setEntryMode('normal')}
+                                    className={`px-3 py-1.5 transition ${
+                                        entryMode === 'normal'
+                                            ? 'bg-emerald-600 text-white'
+                                            : 'bg-slate-50 dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700'
+                                    }`}
+                                >
+                                    सामान्य नोंद
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => setEntryMode('transfer_damaged')}
+                                    className={`px-3 py-1.5 flex items-center gap-1 transition ${
+                                        entryMode === 'transfer_damaged'
+                                            ? 'bg-rose-600 text-white'
+                                            : 'bg-slate-50 dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700'
+                                    }`}
+                                >
+                                    <ArrowRightLeft size={13} /> फाटक्यात वर्ग (Transfer)
+                                </button>
+                            </div>
+                        )}
+                        {editingId && (
+                            <button onClick={resetForm} className="text-sm text-red-500 hover:underline flex items-center gap-1 font-bold">
+                                <X size={14} /> Cancel Edit
+                            </button>
+                        )}
+                    </div>
                 </div>
 
+                {!editingId && entryMode === 'transfer_damaged' ? (
+                    <form onSubmit={handleDamagedTransferSubmit} className="space-y-4">
+                        <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800/70 text-xs text-rose-800 dark:text-rose-200 leading-relaxed">
+                            <b>दुहेरी मोजणी संरक्षण:</b> येथे एकदाच संख्या भरल्यास चांगल्या बारदान्यातून <b>वजा (-)</b> आणि <b>फाटका निरोपयोगी</b> मध्ये <b>जमा (+)</b> अशा दोन्ही नोंदी आपोआप होतात. ही अंतर्गत नोंद <b>"ग" नमुना आवक सपोर्टिंग</b> शीटमध्ये बाहेरचा ट्रक म्हणून दिसणार नाही.
+                        </div>
+
+                        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+                            <div>
+                                <label className="block text-sm font-medium mb-1 text-slate-700 dark:text-slate-300">दिनांक (Date)</label>
+                                <div className="relative flex items-center">
+                                    <input
+                                        type="date"
+                                        required
+                                        value={date}
+                                        onChange={e => setDate(e.target.value)}
+                                        className="date-input-with-custom-icon w-full p-2 pr-10 border dark:border-slate-600 rounded bg-white dark:bg-slate-700 text-slate-900 dark:text-white [color-scheme:light] dark:[color-scheme:dark]"
+                                    />
+                                    <button
+                                        type="button"
+                                        onClick={e => {
+                                            const inputEl = e.currentTarget.previousElementSibling as HTMLInputElement | null;
+                                            if (inputEl?.showPicker) inputEl.showPicker();
+                                            else inputEl?.focus();
+                                        }}
+                                        className="absolute right-1.5 p-1.5 rounded bg-rose-50 hover:bg-rose-100 dark:bg-slate-600 dark:hover:bg-slate-500 text-rose-700 dark:text-rose-200 transition"
+                                        title="कॅलेंडरमधून दिनांक निवडा"
+                                        aria-label="दिनांक कॅलेंडर उघडा"
+                                    >
+                                        <Calendar size={15} />
+                                    </button>
+                                </div>
+                            </div>
+
+                            <div>
+                                <label className="block text-sm font-medium mb-1 text-slate-700 dark:text-slate-300">हंगाम (Season)</label>
+                                {paddySeasons.length > 0 ? (
+                                    <select
+                                        value={season}
+                                        onChange={e => setSeason(e.target.value)}
+                                        className="w-full p-2 border dark:border-slate-600 rounded bg-white dark:bg-slate-700 text-slate-900 dark:text-white font-semibold"
+                                    >
+                                        <option value="">-- हंगाम निवडा --</option>
+                                        {paddySeasons.map(s => (
+                                            <option key={s.id} value={s.code}>
+                                                {s.code} - {s.name}
+                                            </option>
+                                        ))}
+                                    </select>
+                                ) : (
+                                    <input
+                                        type="text"
+                                        value={season}
+                                        onChange={e => setSeason(e.target.value.toUpperCase())}
+                                        placeholder="उदा. 26K"
+                                        className="w-full p-2 border dark:border-slate-600 rounded bg-white dark:bg-slate-700 text-slate-900 dark:text-white uppercase"
+                                    />
+                                )}
+                            </div>
+
+                            <div>
+                                <label className="block text-sm font-medium mb-1 text-slate-700 dark:text-slate-300">कोणत्या बारदान्यातून?</label>
+                                <select
+                                    value={transferFromItem}
+                                    onChange={e => setTransferFromItem(e.target.value as 'OldBags' | 'UsedOnceBags' | 'NewBags')}
+                                    className="w-full p-2 border dark:border-slate-600 rounded bg-white dark:bg-slate-700 text-slate-900 dark:text-white font-semibold"
+                                >
+                                    <option value="OldBags">जुनी योग्य पोती (Old Bags)</option>
+                                    <option value="UsedOnceBags">एकदा वापरलेली पोती (Used Once)</option>
+                                    <option value="NewBags">नवीन SBT पोती (New Bags)</option>
+                                </select>
+                            </div>
+
+                            <div>
+                                <label className="block text-sm font-medium mb-1 text-slate-700 dark:text-slate-300">फाटलेली पोती संख्या</label>
+                                <input
+                                    type="number"
+                                    min="1"
+                                    required
+                                    value={transferQty || ''}
+                                    onChange={e => setTransferQty(Number(e.target.value))}
+                                    placeholder="उदा. 500"
+                                    className="w-full p-2 border border-rose-400 dark:border-rose-600 rounded bg-white dark:bg-slate-700 text-slate-900 dark:text-white font-bold"
+                                />
+                            </div>
+                        </div>
+
+                        <div>
+                            <label className="block text-sm font-medium mb-1 text-slate-700 dark:text-slate-300">कारण / टिप्पणी (ऐच्छिक)</label>
+                            <input
+                                type="text"
+                                value={transferNote}
+                                onChange={e => setTransferNote(e.target.value)}
+                                placeholder="उदा. प्रत्यक्ष मोजणीदरम्यान फाटलेली पोती आढळली..."
+                                className="w-full p-2 border dark:border-slate-600 rounded bg-white dark:bg-slate-700 text-slate-900 dark:text-white text-sm"
+                            />
+                        </div>
+
+                        {Number(transferQty) > 0 && (
+                            <div className="flex flex-wrap items-center gap-2 p-3 rounded-lg bg-slate-50 dark:bg-slate-900 border dark:border-slate-700 text-xs font-bold">
+                                <span className="px-2.5 py-1 rounded bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-300">
+                                    {ITEM_LABELS[transferFromItem]}: -{Math.abs(Number(transferQty))}
+                                </span>
+                                <ArrowRightLeft size={14} className="text-slate-400" />
+                                <span className="px-2.5 py-1 rounded bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200">
+                                    फाटका निरोपयोगी ({transferFromItem === 'UsedOnceBags' ? 'एकदा वापरलेला फाटका' : transferFromItem === 'NewBags' ? 'नविन SBT फाटका' : 'जुना फाटका'}): +{Math.abs(Number(transferQty))}
+                                </span>
+                                <span className="px-2.5 py-1 rounded bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300">
+                                    एकूण बारदाना बदल: 0
+                                </span>
+                            </div>
+                        )}
+
+                        <button type="submit" className="w-full bg-rose-600 hover:bg-rose-700 text-white py-3 rounded-lg font-bold transition flex items-center justify-center gap-2 shadow-lg">
+                            <ArrowRightLeft size={18} /> फाटक्यात वर्ग करा (Save Transfer)
+                        </button>
+                    </form>
+                ) : (
                 <form onSubmit={handleSubmit} className="space-y-5">
                     <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                         <div>
@@ -541,6 +751,7 @@ const InventoryEntry = () => {
                         <Save size={20} /> {editingId ? "Update Entry (नोंद अद्ययावत करा)" : "Save Stock Entry (नोंद जतन करा)"}
                     </button>
                 </form>
+                )}
             </div>
 
             {/* History List */}
@@ -602,6 +813,11 @@ const InventoryEntry = () => {
                                             </div>
                                             <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5">
                                                 <span>{format(new Date(a.date), 'dd/MM/yyyy')}</span>
+                                                {a.isInternalTransfer && (
+                                                    <span className="px-1.5 py-0.5 rounded bg-rose-100 dark:bg-rose-900/40 text-rose-700 dark:text-rose-300 text-[10px] font-bold">
+                                                        ⇄ अंतर्गत वर्ग (Transfer)
+                                                    </span>
+                                                )}
                                                 {a.truckNumber && (
                                                     <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200 font-mono font-bold text-[10px]">
                                                         🚚 {a.truckNumber}

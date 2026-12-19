@@ -247,18 +247,20 @@ export function buildFormGData(params: {
       else if (src === 'rice_mill') row.riceMillEmpty += signedQty;
       else row.centerEmpty += signedQty;
 
-      inwardRows.push({
-        srNo: inwardRows.length + 1,
-        date: fmtSlashDate(dt),
-        rawDate: dt,
-        truckNumber: (adj.truckNumber || '').trim() || '-',
-        sourceName: (adj.sourceName || '').trim() || (adj.reason || '').trim() || '-',
-        bagLabel: getBagShortLabel(adj),
-        newQty: adj.item === 'NewBags' ? signedQty : 0,
-        usedOnceQty: adj.item === 'UsedOnceBags' ? signedQty : 0,
-        oldOrUsableQty: adj.item === 'OldBags' || adj.item === 'DamagedBags' ? signedQty : 0,
-        totalQty: signedQty,
-      });
+      if (!adj.isInternalTransfer) {
+        inwardRows.push({
+          srNo: inwardRows.length + 1,
+          date: fmtSlashDate(dt),
+          rawDate: dt,
+          truckNumber: (adj.truckNumber || '').trim() || '-',
+          sourceName: (adj.sourceName || '').trim() || (adj.reason || '').trim() || '-',
+          bagLabel: getBagShortLabel(adj),
+          newQty: adj.item === 'NewBags' ? signedQty : 0,
+          usedOnceQty: adj.item === 'UsedOnceBags' ? signedQty : 0,
+          oldOrUsableQty: adj.item === 'OldBags' || adj.item === 'DamagedBags' ? signedQty : 0,
+          totalQty: signedQty,
+        });
+      }
     } else if (signedQty < 0) {
       // Deductions / damages reduce empty stock cleanly
       row.centerEmpty += signedQty;

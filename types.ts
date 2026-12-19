@@ -268,6 +268,8 @@ export interface InventoryAdjustment {
   sourceName?: string;
   inwardSource?: GunnyInwardSource;
   bagConditionLabel?: string;
+  isInternalTransfer?: boolean;
+  transferGroupId?: string;
 }
 
 export interface PaddyCommissionConfig {

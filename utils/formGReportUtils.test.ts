@@ -87,3 +87,37 @@ test('buildFormGData classifies torn/damaged bags into old_torn and used_torn ro
   assert.equal(res.mainRows.find((r) => r.key === 'old_torn')!.openingEmpty, 100);
   assert.equal(res.mainRows.find((r) => r.key === 'used_torn')!.openingEmpty, 250);
 });
+
+test('buildFormGData handles internal damaged transfer without double counting or inwardRows entry', () => {
+  const res = buildFormGData({
+    selectedSeason: '26K',
+    startDate: '2026-04-01',
+    endDate: '2027-03-31',
+    adjustments: [
+      {
+        id: 'op1', date: '2026-04-01', season: '26K', type: 'OpeningStock',
+        item: 'OldBags', quantity: 20000, reason: 'Opening', timestamp: 1,
+      },
+      {
+        id: 'tr_out', date: '2026-12-19', season: '26K', type: 'Correction',
+        correctionDirection: 'deduct', item: 'OldBags', quantity: 500,
+        reason: 'फाटलेले बारदाना वर्ग', isInternalTransfer: true, transferGroupId: 'grp1', timestamp: 2,
+      },
+      {
+        id: 'tr_in', date: '2026-12-19', season: '26K', type: 'Correction',
+        correctionDirection: 'add', item: 'DamagedBags', quantity: 500,
+        bagConditionLabel: 'जुना फाटका', reason: 'फाटलेले बारदाना वर्ग',
+        isInternalTransfer: true, transferGroupId: 'grp1', timestamp: 3,
+      },
+    ],
+    purchases: [],
+    dispatches: [],
+  });
+
+  const oldUsable = res.mainRows.find((r) => r.key === 'old_usable')!;
+  const oldTorn = res.mainRows.find((r) => r.key === 'old_torn')!;
+  assert.equal(oldUsable.bookTotal, 19500);
+  assert.equal(oldTorn.bookTotal, 500);
+  assert.equal(res.mainRows.reduce((s, r) => s + r.bookTotal, 0), 20000);
+  assert.equal(res.inwardRows.length, 0);
+});
