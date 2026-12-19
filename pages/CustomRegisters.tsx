@@ -21,7 +21,8 @@ import {
   Image as ImageIcon,
   Share2,
   UserCheck,
-  Users
+  Users,
+  Calendar
 } from 'lucide-react';
 import SearchInput from '../components/SearchInput';
 import FitPreviewBox from '../components/FitPreviewBox';
@@ -1615,9 +1616,34 @@ const CustomRegisters: React.FC = () => {
                         </div>
                       )}
                     </div>
+                  ) : col.type === 'date' ? (
+                    <div className="relative flex items-center">
+                      <input
+                        type="date"
+                        value={rowValues[col.key] ?? ''}
+                        onChange={e => setRowValues(prev => ({ ...prev, [col.key]: e.target.value }))}
+                        className="date-input-with-custom-icon w-full p-2.5 pr-10 border dark:border-slate-600 rounded-xl bg-slate-50 dark:bg-slate-900 dark:text-white [color-scheme:light] dark:[color-scheme:dark]"
+                      />
+                      <button
+                        type="button"
+                        onClick={e => {
+                          const inputEl = e.currentTarget.previousElementSibling as HTMLInputElement | null;
+                          if (inputEl?.showPicker) {
+                            inputEl.showPicker();
+                          } else {
+                            inputEl?.focus();
+                          }
+                        }}
+                        className="absolute right-2 p-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 dark:bg-slate-700 dark:hover:bg-slate-600 text-blue-700 dark:text-blue-200 transition"
+                        title="कॅलेंडरमधून दिनांक निवडा"
+                        aria-label={`${col.label} कॅलेंडर उघडा`}
+                      >
+                        <Calendar size={16} />
+                      </button>
+                    </div>
                   ) : (
                     <input
-                      type={col.type === 'number' ? 'number' : col.type === 'date' ? 'date' : 'text'}
+                      type={col.type === 'number' ? 'number' : 'text'}
                       step={col.type === 'number' ? 'any' : undefined}
                       value={rowValues[col.key] ?? ''}
                       onChange={e => setRowValues(prev => ({ ...prev, [col.key]: e.target.value }))}

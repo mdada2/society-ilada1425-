@@ -1508,6 +1508,166 @@ const Reports = () => {
       const grandTotalBags = totalGodownBags + totalShedBags + totalOpenBags;
       const grandTotalWeight = totalGodownWeight + totalShedWeight + totalOpenWeight;
 
+      const filteredDetailedPurchases = [...paddyPurchases]
+        .filter(p => paddyReportSeasonFilter === 'All' || p.season === paddyReportSeasonFilter)
+        .sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+
+      const round2Excel = (n: number) => Number((Number(n) || 0).toFixed(2));
+      const seasonFileSuffix = paddyReportSeasonFilter === 'All'
+        ? 'All'
+        : paddyReportSeasonFilter.replace(/[^a-zA-Z0-9_-]/g, '_');
+
+      const applyReportSheetStyle = (ws: any, headerRowCount: number) => {
+        const range = XLSX.utils.decode_range(ws['!ref'] || 'A1:A1');
+        for (let R = range.s.r; R <= range.e.r; ++R) {
+          for (let C = range.s.c; C <= range.e.c; ++C) {
+            const cell_ref = XLSX.utils.encode_cell({ c: C, r: R });
+            if (!ws[cell_ref]) continue;
+            const isHeader = R < headerRowCount;
+            const isTotal = R === range.e.r;
+            ws[cell_ref].s = {
+              alignment: {
+                vertical: 'center',
+                horizontal: 'center',
+                wrapText: true
+              },
+              font: {
+                bold: isHeader || isTotal,
+                name: 'Calibri',
+                size: isHeader ? 10 : 9
+              },
+              fill: isHeader
+                ? { fgColor: { rgb: "EAEAEA" } }
+                : isTotal
+                ? { fgColor: { rgb: "F3F3F3" } }
+                : undefined,
+              border: {
+                top: { style: 'thin', color: { rgb: "D3D3D3" } },
+                bottom: { style: 'thin', color: { rgb: "D3D3D3" } },
+                left: { style: 'thin', color: { rgb: "D3D3D3" } },
+                right: { style: 'thin', color: { rgb: "D3D3D3" } }
+              }
+            };
+          }
+        }
+      };
+
+      const buildDetailedPurchaseSheet = () => {
+        const headers = [
+          [
+            'अ. क्र.', 'दिनांक', 'हंगाम', 'खरेदी केंद्र',
+            'शेतकरी संख्या', '', '',
+            'गोदाम', '',
+            'शेड', '',
+            'उघड्यावर', '',
+            'एकूण', ''
+          ],
+          [
+            '', '', '', '',
+            'आदिवासी', 'गैर-आदिवासी', 'एकूण शेतकरी',
+            'पोते', 'वजन (क्विं.)',
+            'पोते', 'वजन (क्विं.)',
+            'पोते', 'वजन (क्विं.)',
+            'पोते', 'वजन (क्विं.)'
+          ]
+        ];
+
+        let sumT = 0;
+        let sumNT = 0;
+        let sumGB = 0;
+        let sumGW = 0;
+        let sumSB = 0;
+        let sumSW = 0;
+        let sumOB = 0;
+        let sumOW = 0;
+
+        const detailRows = filteredDetailedPurchases.map((p, idx) => {
+          const t = Number(p.tribalMembers) || 0;
+          const nt = Number(p.nonTribalMembers) || 0;
+          const gB = Number(p.godownBags) || 0;
+          const gW = Number(p.godownWeight) || 0;
+          const sB = Number(p.shedBags) || 0;
+          const sW = Number(p.shedWeight) || 0;
+          const oB = Number(p.openBags) || 0;
+          const oW = Number(p.openWeight) || 0;
+          sumT += t;
+          sumNT += nt;
+          sumGB += gB;
+          sumGW += gW;
+          sumSB += sB;
+          sumSW += sW;
+          sumOB += oB;
+          sumOW += oW;
+          return [
+            idx + 1,
+            fmtDateDMY(p.date),
+            p.season || '-',
+            p.centerName || '-',
+            t,
+            nt,
+            t + nt,
+            gB,
+            round2Excel(gW),
+            sB,
+            round2Excel(sW),
+            oB,
+            round2Excel(oW),
+            gB + sB + oB,
+            round2Excel(gW + sW + oW)
+          ];
+        });
+
+        const totalRow = [
+          'एकूण (Total)', '', '', '',
+          sumT,
+          sumNT,
+          sumT + sumNT,
+          sumGB,
+          round2Excel(sumGW),
+          sumSB,
+          round2Excel(sumSW),
+          sumOB,
+          round2Excel(sumOW),
+          sumGB + sumSB + sumOB,
+          round2Excel(sumGW + sumSW + sumOW)
+        ];
+
+        const wsDetail = XLSX.utils.aoa_to_sheet([...headers, ...detailRows, totalRow]);
+        wsDetail['!cols'] = [
+          { wch: 7 }, { wch: 13 }, { wch: 10 }, { wch: 16 },
+          { wch: 10 }, { wch: 12 }, { wch: 13 },
+          { wch: 10 }, { wch: 13 },
+          { wch: 10 }, { wch: 13 },
+          { wch: 10 }, { wch: 13 },
+          { wch: 11 }, { wch: 14 }
+        ];
+        wsDetail['!rows'] = [{ hpt: 24 }, { hpt: 24 }];
+        wsDetail['!merges'] = [
+          { s: { r: 0, c: 0 }, e: { r: 1, c: 0 } },
+          { s: { r: 0, c: 1 }, e: { r: 1, c: 1 } },
+          { s: { r: 0, c: 2 }, e: { r: 1, c: 2 } },
+          { s: { r: 0, c: 3 }, e: { r: 1, c: 3 } },
+          { s: { r: 0, c: 4 }, e: { r: 0, c: 6 } },
+          { s: { r: 0, c: 7 }, e: { r: 0, c: 8 } },
+          { s: { r: 0, c: 9 }, e: { r: 0, c: 10 } },
+          { s: { r: 0, c: 11 }, e: { r: 0, c: 12 } },
+          { s: { r: 0, c: 13 }, e: { r: 0, c: 14 } },
+          { s: { r: headers.length + detailRows.length, c: 0 }, e: { r: headers.length + detailRows.length, c: 3 } }
+        ];
+        applyReportSheetStyle(wsDetail, 2);
+        return wsDetail;
+      };
+
+      const exportDetailedPurchaseRecords = async () => {
+        const wsDetail = buildDetailedPurchaseSheet();
+        const wb = XLSX.utils.book_new();
+        XLSX.utils.book_append_sheet(wb, wsDetail, "Detailed Purchase Records");
+        await saveWorkbookBlob(
+          wb,
+          `Detailed_Purchase_Records_${seasonFileSuffix}_${format(new Date(), 'dd-MM-yyyy')}.xlsx`
+        );
+      };
+
       const exportPurchaseStorageReport = async () => {
         // Double headers matching screen
         const headers = [
@@ -1529,7 +1689,7 @@ const Reports = () => {
           ]
         ];
 
-        const round2 = (n: number) => Number((Number(n) || 0).toFixed(2));
+        const round2 = round2Excel;
         const rows = seasonsData.map((s, index) => [
           index + 1,
           s.season.name,
@@ -1586,46 +1746,16 @@ const Reports = () => {
           { s: { r: 0, c: 11 }, e: { r: 0, c: 12 } } // Total L1:M1
         ];
 
-        // Format and align styles (Center & Middle)
-        const range = XLSX.utils.decode_range(ws['!ref'] || 'A1:A1');
-        for (let R = range.s.r; R <= range.e.r; ++R) {
-          for (let C = range.s.c; C <= range.e.c; ++C) {
-            const cell_address = { c: C, r: R };
-            const cell_ref = XLSX.utils.encode_cell(cell_address);
-            if (!ws[cell_ref]) continue;
+        applyReportSheetStyle(ws, 2);
 
-            const isHeader = R < 2;
-            const isTotal = R === range.e.r;
-
-            ws[cell_ref].s = {
-              alignment: {
-                vertical: 'center',
-                horizontal: 'center',
-                wrapText: true
-              },
-              font: {
-                bold: isHeader || isTotal,
-                name: 'Calibri',
-                size: isHeader ? 10 : 9
-              },
-              fill: isHeader 
-                ? { fgColor: { rgb: "EAEAEA" } } 
-                : isTotal 
-                ? { fgColor: { rgb: "F3F3F3" } } 
-                : undefined,
-              border: {
-                top: { style: 'thin', color: { rgb: "D3D3D3" } },
-                bottom: { style: 'thin', color: { rgb: "D3D3D3" } },
-                left: { style: 'thin', color: { rgb: "D3D3D3" } },
-                right: { style: 'thin', color: { rgb: "D3D3D3" } }
-              }
-            };
-          }
-        }
-
+        const wsDetail = buildDetailedPurchaseSheet();
         const wb = XLSX.utils.book_new();
         XLSX.utils.book_append_sheet(wb, ws, "Purchase Storage Report");
-        await saveWorkbookBlob(wb, `Purchase_Storage_Report_${format(new Date(), 'dd-MM-yyyy')}.xlsx`);
+        XLSX.utils.book_append_sheet(wb, wsDetail, "Detailed Purchase Records");
+        await saveWorkbookBlob(
+          wb,
+          `Purchase_Storage_Report_${seasonFileSuffix}_${format(new Date(), 'dd-MM-yyyy')}.xlsx`
+        );
       };
 
       return (
@@ -1738,7 +1868,23 @@ const Reports = () => {
 
           {/* Detailed Transaction Ledger */}
           <div className="bg-white dark:bg-slate-800 rounded-2xl shadow-lg border border-slate-100 dark:border-slate-700 overflow-hidden">
-            <div className="p-4 bg-slate-900 text-white font-bold text-sm">खरेदी नोंदींचा तपशील (Detailed Purchase Records)</div>
+            <div className="p-4 bg-slate-900 text-white font-bold text-sm flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <span>खरेदी नोंदींचा तपशील (Detailed Purchase Records)</span>
+                <span className="px-2 py-0.5 rounded-full bg-slate-700 text-slate-200 text-[11px] font-bold">
+                  {paddyReportSeasonFilter === 'All' ? 'सर्व हंगाम' : paddyReportSeasonFilter} • {filteredDetailedPurchases.length} नोंदी
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={exportDetailedPurchaseRecords}
+                disabled={filteredDetailedPurchases.length === 0}
+                className="flex items-center gap-1.5 px-3 py-1.5 bg-green-600 hover:bg-green-700 disabled:opacity-40 text-white rounded font-bold text-xs transition"
+                title="निवडलेल्या हंगामातील खरेदी नोंदींचा तपशील Excel मध्ये डाउनलोड करा"
+              >
+                <Download size={14} /> Excel
+              </button>
+            </div>
             <div className="overflow-x-auto">
               <table className="w-full text-xs text-left">
                 <thead className="bg-slate-50 dark:bg-slate-900/50 text-slate-500 uppercase text-[10px] font-bold border-b dark:border-slate-700">
@@ -1755,10 +1901,13 @@ const Reports = () => {
                   </tr>
                 </thead>
                 <tbody className="divide-y dark:divide-slate-700">
-                  {[...paddyPurchases]
-                    .filter(p => paddyReportSeasonFilter === 'All' || p.season === paddyReportSeasonFilter)
-                    .sort((a, b) => (b.date || '').localeCompare(a.date || ''))
-                    .map(p => {
+                  {filteredDetailedPurchases.length === 0 ? (
+                    <tr>
+                      <td colSpan={9} className="p-6 text-center text-slate-500 font-semibold">
+                        निवडलेल्या हंगामासाठी कोणतीही खरेदी नोंद उपलब्ध नाही.
+                      </td>
+                    </tr>
+                  ) : filteredDetailedPurchases.map(p => {
                     const gB = Number(p.godownBags) || 0;
                     const gW = Number(p.godownWeight) || 0;
                     const sB = Number(p.shedBags) || 0;

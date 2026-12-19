@@ -566,7 +566,25 @@ const Dispatch = () => {
                             <div className="grid grid-cols-1 md:grid-cols-3 lg:grid-cols-6 gap-4">
                                 <div>
                                     <label className="block text-sm font-medium mb-1 text-slate-700 dark:text-slate-300">दिनांक (Date)</label>
-                                    <input type="date" required value={date} onChange={e => setDate(e.target.value)} className="w-full p-2 border dark:border-slate-600 rounded bg-white dark:bg-slate-700 text-slate-900 dark:text-white text-sm" />
+                                    <div className="relative flex items-center">
+                                        <input type="date" required value={date} onChange={e => setDate(e.target.value)} className="date-input-with-custom-icon w-full p-2 pr-9 border dark:border-slate-600 rounded bg-white dark:bg-slate-700 text-slate-900 dark:text-white text-sm [color-scheme:light] dark:[color-scheme:dark]" />
+                                        <button
+                                            type="button"
+                                            onClick={e => {
+                                                const inputEl = e.currentTarget.previousElementSibling as HTMLInputElement | null;
+                                                if (inputEl?.showPicker) {
+                                                    inputEl.showPicker();
+                                                } else {
+                                                    inputEl?.focus();
+                                                }
+                                            }}
+                                            className="absolute right-1.5 p-1 rounded bg-blue-50 hover:bg-blue-100 dark:bg-slate-600 dark:hover:bg-slate-500 text-blue-700 dark:text-blue-200 transition"
+                                            title="कॅलेंडरमधून दिनांक निवडा"
+                                            aria-label="दिनांक कॅलेंडर उघडा"
+                                        >
+                                            <Calendar size={15} />
+                                        </button>
+                                    </div>
                                 </div>
                                 
                                 {/* D.O. Number Dropdown / Manual */}
@@ -835,7 +853,25 @@ const Dispatch = () => {
                             <div className="grid grid-cols-1 md:grid-cols-5 gap-4">
                                 <div>
                                     <label className="block text-sm font-medium mb-1 text-slate-700 dark:text-slate-300">मंजूर दिनांक (DO Date)</label>
-                                    <input type="date" required value={doDate} onChange={e => setDoDate(e.target.value)} className="w-full p-2 border dark:border-slate-600 rounded bg-white dark:bg-slate-700 text-slate-900 dark:text-white text-sm" />
+                                    <div className="relative flex items-center">
+                                        <input type="date" required value={doDate} onChange={e => setDoDate(e.target.value)} className="date-input-with-custom-icon w-full p-2 pr-9 border dark:border-slate-600 rounded bg-white dark:bg-slate-700 text-slate-900 dark:text-white text-sm [color-scheme:light] dark:[color-scheme:dark]" />
+                                        <button
+                                            type="button"
+                                            onClick={e => {
+                                                const inputEl = e.currentTarget.previousElementSibling as HTMLInputElement | null;
+                                                if (inputEl?.showPicker) {
+                                                    inputEl.showPicker();
+                                                } else {
+                                                    inputEl?.focus();
+                                                }
+                                            }}
+                                            className="absolute right-1.5 p-1 rounded bg-blue-50 hover:bg-blue-100 dark:bg-slate-600 dark:hover:bg-slate-500 text-blue-700 dark:text-blue-200 transition"
+                                            title="कॅलेंडरमधून दिनांक निवडा"
+                                            aria-label="मंजूर दिनांक कॅलेंडर उघडा"
+                                        >
+                                            <Calendar size={15} />
+                                        </button>
+                                    </div>
                                 </div>
                                 <div>
                                     <label className="block text-sm font-medium mb-1 text-slate-700 dark:text-slate-300">D.O. नंबर</label>

@@ -559,6 +559,8 @@ export interface CurrentUserAccess {
   canManageFinanceSensitive: boolean;
 }
 
+export type PaddyShareSectionKey = 'total_bags' | 'total_weight' | 'godown' | 'shed' | 'open';
+
 export interface AppSettings {
   securityPin: string;
   societyName: string;
@@ -583,6 +585,7 @@ export interface AppSettings {
     defaultCenterName?: string;  // Default procurement center name
     shareHeader?: string;        // Custom title header for WhatsApp share text
     defaultShareMode?: 'cumulative' | 'daily'; // Default text share mode
+    shareSectionOrder?: PaddyShareSectionKey[]; // Custom vertical order for total bags/weight & storage blocks in share text
     mspCommonPerQtl?: number;    // Default / fallback Common Paddy MSP (₹/Qtl)
     mspGradeAPerQtl?: number;    // Default / fallback Grade-A Paddy MSP (₹/Qtl)
   };

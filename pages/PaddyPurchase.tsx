@@ -7,12 +7,22 @@ import { format } from 'date-fns';
 import {
     ShoppingBag, Save, Copy, Share2, Trash2, Edit, Plus, Settings, X,
     Archive, Check, Calculator, ShieldCheck, Warehouse, Lock, Unlock,
-    ChevronUp, ChevronDown, Calendar, Filter, Download, FileSpreadsheet,
-    RotateCcw, Image as ImageIcon, MessageSquare, Users, Package, Receipt
+    ChevronUp, ChevronDown, Calendar, CalendarOff, Filter, Download, FileSpreadsheet,
+    RotateCcw, Image as ImageIcon, MessageSquare, Users, Package, Receipt,
+    ArrowUp, ArrowDown, Send
 } from 'lucide-react';
 import SearchInput from '../components/SearchInput';
-import { PaddyPurchaseRecord, PaddySeason } from '../types';
+import { PaddyPurchaseRecord, PaddySeason, PaddyShareSectionKey } from '../types';
 import { computePaddyStockSummary } from '../utils/paddyStockUtils';
+import {
+    DEFAULT_PADDY_SHARE_SECTION_ORDER,
+    PADDY_SHARE_SECTION_LABELS,
+    normalizePaddyShareSectionOrder,
+    movePaddyShareSection,
+    buildPaddyShareSectionsText,
+    formatWhatsAppDate,
+    generateNoPurchaseShareText
+} from '../utils/paddyShareUtils';
 import { Share } from '@capacitor/share';
 import html2canvas from 'html2canvas';
 import * as XLSX from 'xlsx';
@@ -132,6 +142,10 @@ const PaddyPurchase = () => {
     const defaultCenterName = settings.paddySettings?.defaultCenterName || 'ईळदा';
     const shareHeader = settings.paddySettings?.shareHeader || '_*Online खरेदी*_';
     const defaultShareMode = settings.paddySettings?.defaultShareMode || 'cumulative';
+    const shareSectionOrder = useMemo(
+        () => normalizePaddyShareSectionOrder(settings.paddySettings?.shareSectionOrder),
+        [settings.paddySettings?.shareSectionOrder]
+    );
 
     // Smart Calculator States
     const [calcArea, setCalcArea] = useState<string>('1.00');
@@ -152,6 +166,9 @@ const PaddyPurchase = () => {
     const [tempDefaultCenter, setTempDefaultCenter] = useState<string>('ईळदा');
     const [tempShareHeader, setTempShareHeader] = useState<string>('_*Online खरेदी*_');
     const [tempDefaultShareMode, setTempDefaultShareMode] = useState<'cumulative' | 'daily'>('cumulative');
+    const [tempShareSectionOrder, setTempShareSectionOrder] = useState<PaddyShareSectionKey[]>(
+        () => [...DEFAULT_PADDY_SHARE_SECTION_ORDER]
+    );
     const [tempMspCommon, setTempMspCommon] = useState<number | ''>(2300);
     const [tempMspGradeA, setTempMspGradeA] = useState<number | ''>(2320);
 
@@ -161,6 +178,14 @@ const PaddyPurchase = () => {
     const [editedTextMap, setEditedTextMap] = useState<Record<string, string>>({});
     const [textModeMap, setTextModeMap] = useState<Record<string, 'cumulative' | 'daily'>>({});
     const [savedTextFeedbackId, setSavedTextFeedbackId] = useState<string | null>(null);
+    const [showSectionReorderInModal, setShowSectionReorderInModal] = useState(false);
+
+    // No Purchase (Holiday / Closed Day) WhatsApp Notice Modal States
+    const [showNoPurchaseModal, setShowNoPurchaseModal] = useState(false);
+    const [noPurchaseDate, setNoPurchaseDate] = useState(() => format(new Date(), 'yyyy-MM-dd'));
+    const [noPurchaseCenter, setNoPurchaseCenter] = useState(() => defaultCenterName);
+    const [noPurchaseReason, setNoPurchaseReason] = useState('');
+    const [noPurchaseText, setNoPurchaseText] = useState('');
 
     // Single Card Image Preview Modal State
     const [previewCardRecord, setPreviewCardRecord] = useState<PaddyPurchaseRecord | null>(null);
@@ -301,15 +326,21 @@ const PaddyPurchase = () => {
     const generateShareText = (
         r: PaddyPurchaseRecord,
         allRecords: PaddyPurchaseRecord[] = [],
-        mode: 'cumulative' | 'daily' = 'cumulative'
+        mode: 'cumulative' | 'daily' = 'cumulative',
+        sectionOrderOverride?: PaddyShareSectionKey[]
     ) => {
         let formattedDate = r.date;
-        try { formattedDate = format(new Date(r.date), 'dd/MM/yyyy'); } catch { /* fallback */ }
+        try { formattedDate = formatWhatsAppDate(r.date); } catch { /* fallback */ }
         const pad = (num: number) => num < 10 && num >= 0 ? `0${num}` : num;
 
         const stats = computePaddyStats(r, allRecords, mode);
         const headerLine = mode === 'daily' ? `${shareHeader} (दैनिक)` : shareHeader;
         const remarksLine = r.remarks?.trim() ? `\n\n> *टीप:-* ${r.remarks.trim()}` : '';
+        const sectionBlock = buildPaddyShareSectionsText(
+            sectionOrderOverride || shareSectionOrder,
+            stats,
+            pad
+        );
 
         return `${headerLine}
 \`खरेदी केंद्राचे नाव:-${r.centerName}\`
@@ -325,18 +356,7 @@ const PaddyPurchase = () => {
 * एकदा वापरलेला :- ${pad(stats.totalUsed)}
 * वजन               :- ${stats.totalUsedW.toFixed(2)}
 
-> *एकुण पोते:-*   *${pad(stats.totalRecBags)}*
-> *एकुण वजन:-* *${stats.totalRecWeight.toFixed(2)}*
-
-> *गोदामात खरेदी*
-* पोते   :- ${pad(stats.totalGodown)}
-* वजन :- ${stats.totalGodownW.toFixed(2)}
-> *शेडमध्ये खरेदी*
-* पोते   :- ${pad(stats.totalShed)}
-* वजन :- ${stats.totalShedW.toFixed(2)}
-> *उघडयावर खरेदी*
-* पोते    :- ${pad(stats.totalOpen)}
-* वजन  :- ${stats.totalOpenW.toFixed(2)}${remarksLine}`;
+${sectionBlock}${remarksLine}`;
     };
 
     const getEffectiveText = (r: PaddyPurchaseRecord) => {
@@ -386,6 +406,89 @@ const PaddyPurchase = () => {
             updatePaddyPurchase({ ...record, customShareText: '' });
         }
         showToast('मॅसेज मूळ स्वरूपात रिसेट केला!', 'info', 'रिसेट');
+    };
+
+    const persistShareSectionOrder = (nextOrder: PaddyShareSectionKey[], record?: PaddyPurchaseRecord) => {
+        const normalized = normalizePaddyShareSectionOrder(nextOrder);
+        updateSettings({
+            paddySettings: {
+                ...settings.paddySettings,
+                godownCapacity,
+                shedCapacity,
+                shareSectionOrder: normalized,
+            }
+        });
+        setTempShareSectionOrder(normalized);
+        if (record) {
+            const mode = textModeMap[record.id] || defaultShareMode;
+            const fresh = generateShareText(record, paddyPurchases, mode, normalized);
+            setEditedTextMap(prev => ({ ...prev, [record.id]: fresh }));
+        }
+    };
+
+    const handleMoveShareSectionInModal = (
+        record: PaddyPurchaseRecord,
+        key: PaddyShareSectionKey,
+        direction: 'up' | 'down'
+    ) => {
+        const nextOrder = movePaddyShareSection(shareSectionOrder, key, direction);
+        if (nextOrder.join('|') === shareSectionOrder.join('|')) return;
+        persistShareSectionOrder(nextOrder, record);
+    };
+
+    const openNoPurchaseModal = () => {
+        const initialDate = date || format(new Date(), 'yyyy-MM-dd');
+        const initialCenter = (centerName || defaultCenterName).trim() || 'ईळदा';
+        setNoPurchaseDate(initialDate);
+        setNoPurchaseCenter(initialCenter);
+        setNoPurchaseReason('');
+        setNoPurchaseText(
+            generateNoPurchaseShareText({
+                shareHeader,
+                centerName: initialCenter,
+                dateStr: initialDate,
+                reason: '',
+            })
+        );
+        setShowNoPurchaseModal(true);
+    };
+
+    const syncNoPurchaseText = (nextDate: string, nextCenter: string, nextReason: string) => {
+        setNoPurchaseDate(nextDate);
+        setNoPurchaseCenter(nextCenter);
+        setNoPurchaseReason(nextReason);
+        setNoPurchaseText(
+            generateNoPurchaseShareText({
+                shareHeader,
+                centerName: nextCenter,
+                dateStr: nextDate,
+                reason: nextReason,
+            })
+        );
+    };
+
+    const handleCopyNoPurchase = () => {
+        navigator.clipboard.writeText(noPurchaseText);
+        showToast('खरेदी बंद मेसेज कॉपी झाला!', 'success', 'कॉपी पूर्ण');
+    };
+
+    const handleWhatsAppNoPurchase = () => {
+        const url = `https://wa.me/?text=${encodeURIComponent(noPurchaseText)}`;
+        window.open(url, '_blank', 'noopener,noreferrer');
+    };
+
+    const handleShareNoPurchase = async () => {
+        try {
+            await Share.share({
+                title: `खरेदी नाही - ${noPurchaseCenter || defaultCenterName}`,
+                text: noPurchaseText,
+                dialogTitle: 'Share No Purchase Notice'
+            });
+        } catch (error) {
+            console.error('Error sharing no-purchase notice:', error);
+            navigator.clipboard.writeText(noPurchaseText);
+            showToast('खरेदी बंद मेसेज कॉपी झाला!', 'success', 'कॉपी पूर्ण');
+        }
     };
 
     const handleCopy = (r: PaddyPurchaseRecord) => {
@@ -464,6 +567,7 @@ const PaddyPurchase = () => {
         setTempDefaultCenter(defaultCenterName);
         setTempShareHeader(shareHeader);
         setTempDefaultShareMode(defaultShareMode);
+        setTempShareSectionOrder([...shareSectionOrder]);
         setTempMspCommon(currentMspCommon);
         setTempMspGradeA(currentMspGradeA);
         setIsEditingCapacities(true);
@@ -499,6 +603,7 @@ const PaddyPurchase = () => {
                 defaultCenterName: tempDefaultCenter.trim() || 'ईळदा',
                 shareHeader: tempShareHeader.trim() || '_*Online खरेदी*_',
                 defaultShareMode: tempDefaultShareMode,
+                shareSectionOrder: normalizePaddyShareSectionOrder(tempShareSectionOrder),
                 mspCommonPerQtl: nextMspCommon,
                 mspGradeAPerQtl: nextMspGradeA
             }
@@ -966,11 +1071,20 @@ const PaddyPurchase = () => {
     return (
         <div className="p-4 md:p-6 pb-24 relative">
             {/* Header */}
-            <div className="flex justify-between items-center mb-3">
+            <div className="flex flex-wrap justify-between items-center gap-2 mb-3">
                 <h2 className="text-2xl font-bold text-slate-800 dark:text-white flex items-center gap-2">
                     <ShoppingBag className="text-amber-600" /> Paddy Purchase (धान खरेदी)
                 </h2>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                    <button
+                        type="button"
+                        onClick={openNoPurchaseModal}
+                        className="px-3 py-1.5 rounded-full bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-sm transition"
+                        title="खरेदी बंद असलेल्या दिवसाचा लहानसा WhatsApp मेसेज तयार करा"
+                    >
+                        <CalendarOff size={15} />
+                        <span>खरेदी बंद मेसेज</span>
+                    </button>
                     <Link
                         to="/paddy-farmers"
                         className="px-3 py-1.5 rounded-full bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-sm transition"
@@ -1003,6 +1117,7 @@ const PaddyPurchase = () => {
                                 setTempDefaultCenter(defaultCenterName);
                                 setTempShareHeader(shareHeader);
                                 setTempDefaultShareMode(defaultShareMode);
+                                setTempShareSectionOrder([...shareSectionOrder]);
                                 setTempMspCommon(currentMspCommon);
                                 setTempMspGradeA(currentMspGradeA);
                             }
@@ -1574,6 +1689,71 @@ const PaddyPurchase = () => {
                             </div>
                         </div>
 
+                        {/* WhatsApp Share Section Order Config */}
+                        <div className="p-4 bg-sky-50 dark:bg-sky-900/10 rounded-xl border border-sky-200 dark:border-sky-800 md:col-span-2">
+                            <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                                <label className="text-sm font-bold text-sky-800 dark:text-sky-300">
+                                    WhatsApp मेसेज क्रम (वर / खाली सरकवा)
+                                </label>
+                                {isEditingCapacities && (
+                                    <button
+                                        type="button"
+                                        onClick={() => setTempShareSectionOrder([...DEFAULT_PADDY_SHARE_SECTION_ORDER])}
+                                        className="text-[11px] font-bold text-sky-700 dark:text-sky-300 hover:underline flex items-center gap-1"
+                                    >
+                                        <RotateCcw size={12} /> मूळ क्रम
+                                    </button>
+                                )}
+                            </div>
+                            {isEditingCapacities ? (
+                                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                                    {tempShareSectionOrder.map((key, idx) => (
+                                        <div
+                                            key={key}
+                                            className="flex items-center justify-between gap-2 px-3 py-2 bg-white dark:bg-slate-900 border border-sky-300 dark:border-sky-700 rounded-lg"
+                                        >
+                                            <span className="text-xs font-bold text-slate-800 dark:text-slate-200 truncate">
+                                                {idx + 1}. {PADDY_SHARE_SECTION_LABELS[key]}
+                                            </span>
+                                            <div className="flex items-center gap-1 shrink-0">
+                                                <button
+                                                    type="button"
+                                                    disabled={idx === 0}
+                                                    onClick={() => setTempShareSectionOrder(prev => movePaddyShareSection(prev, key, 'up'))}
+                                                    className="p-1 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-sky-100 dark:hover:bg-sky-900/50 disabled:opacity-35"
+                                                    title="वर सरकवा"
+                                                    aria-label={`${PADDY_SHARE_SECTION_LABELS[key]} वर सरकवा`}
+                                                >
+                                                    <ArrowUp size={13} />
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    disabled={idx === tempShareSectionOrder.length - 1}
+                                                    onClick={() => setTempShareSectionOrder(prev => movePaddyShareSection(prev, key, 'down'))}
+                                                    className="p-1 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-sky-100 dark:hover:bg-sky-900/50 disabled:opacity-35"
+                                                    title="खाली सरकवा"
+                                                    aria-label={`${PADDY_SHARE_SECTION_LABELS[key]} खाली सरकवा`}
+                                                >
+                                                    <ArrowDown size={13} />
+                                                </button>
+                                            </div>
+                                        </div>
+                                    ))}
+                                </div>
+                            ) : (
+                                <div className="flex flex-wrap gap-1.5">
+                                    {shareSectionOrder.map((key, idx) => (
+                                        <span
+                                            key={key}
+                                            className="px-2.5 py-1 rounded-full bg-white dark:bg-slate-800 border border-sky-200 dark:border-sky-800 text-[11px] font-bold text-slate-700 dark:text-slate-200"
+                                        >
+                                            {idx + 1}. {PADDY_SHARE_SECTION_LABELS[key]}
+                                        </span>
+                                    ))}
+                                </div>
+                            )}
+                        </div>
+
                         {/* Season MSP Rate Setting */}
                         <div className="p-4 bg-amber-50 dark:bg-amber-900/10 rounded-xl border border-amber-200 dark:border-amber-800 md:col-span-2">
                             <label className="block text-sm font-bold text-amber-800 dark:text-amber-300 mb-2">
@@ -1674,13 +1854,31 @@ const PaddyPurchase = () => {
                         </div>
                         <div>
                             <label className="block text-sm font-medium mb-1 text-slate-700 dark:text-slate-300">दिनांक</label>
-                            <input
-                                type="date"
-                                required
-                                value={date}
-                                onChange={e => setDate(e.target.value)}
-                                className="w-full p-2.5 border dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-900 dark:text-white font-bold outline-none focus:ring-2 focus:ring-blue-500 [color-scheme:light] dark:[color-scheme:dark]"
-                            />
+                            <div className="relative flex items-center">
+                                <input
+                                    type="date"
+                                    required
+                                    value={date}
+                                    onChange={e => setDate(e.target.value)}
+                                    className="date-input-with-custom-icon w-full p-2.5 pr-10 border dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-900 dark:text-white font-bold outline-none focus:ring-2 focus:ring-blue-500 [color-scheme:light] dark:[color-scheme:dark]"
+                                />
+                                <button
+                                    type="button"
+                                    onClick={e => {
+                                        const inputEl = e.currentTarget.previousElementSibling as HTMLInputElement | null;
+                                        if (inputEl?.showPicker) {
+                                            inputEl.showPicker();
+                                        } else {
+                                            inputEl?.focus();
+                                        }
+                                    }}
+                                    className="absolute right-2 p-1.5 rounded-md bg-blue-50 hover:bg-blue-100 dark:bg-slate-600 dark:hover:bg-slate-500 text-blue-700 dark:text-blue-200 transition"
+                                    title="कॅलेंडरमधून दिनांक निवडा"
+                                    aria-label="दिनांक कॅलेंडर उघडा"
+                                >
+                                    <Calendar size={16} />
+                                </button>
+                            </div>
                         </div>
                     </div>
 
@@ -2256,7 +2454,19 @@ const PaddyPurchase = () => {
                                     </button>
                                 </div>
 
-                                <div className="flex items-center gap-2">
+                                <div className="flex items-center gap-2 flex-wrap">
+                                    <button
+                                        type="button"
+                                        onClick={() => setShowSectionReorderInModal(prev => !prev)}
+                                        className={`px-2.5 py-1.5 text-xs font-bold rounded-lg border flex items-center gap-1 transition ${
+                                            showSectionReorderInModal
+                                                ? 'bg-sky-600 text-white border-sky-600'
+                                                : 'dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700'
+                                        }`}
+                                        title="पोते, वजन, गोदाम, शेड, उघडयावर यांचा क्रम बदला"
+                                    >
+                                        <ArrowUp size={12} /><ArrowDown size={12} className="-ml-1.5" /> क्रम बदला
+                                    </button>
                                     {activeTextRecord.customShareText && (
                                         <span className="px-2 py-0.5 bg-blue-100 text-blue-700 dark:bg-blue-900/50 dark:text-blue-300 rounded text-[10px] font-bold">
                                             Edited
@@ -2272,6 +2482,58 @@ const PaddyPurchase = () => {
                                     </button>
                                 </div>
                             </div>
+
+                            {/* Collapsible Section Reorder Bar */}
+                            {showSectionReorderInModal && (
+                                <div className="px-4 py-2.5 bg-sky-50 dark:bg-sky-950/40 border-b dark:border-slate-700 shrink-0 space-y-2">
+                                    <div className="flex flex-wrap items-center justify-between gap-2">
+                                        <span className="text-[11px] font-bold text-sky-900 dark:text-sky-200">
+                                            पोते, वजन, गोदाम, शेड, उघडयावर — वर/खाली सरकवा (आपोआप सेव्ह होते)
+                                        </span>
+                                        <button
+                                            type="button"
+                                            onClick={() => persistShareSectionOrder(DEFAULT_PADDY_SHARE_SECTION_ORDER, activeTextRecord)}
+                                            className="text-[11px] font-bold text-sky-700 dark:text-sky-300 hover:underline flex items-center gap-1"
+                                        >
+                                            <RotateCcw size={11} /> मूळ क्रम
+                                        </button>
+                                    </div>
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-1.5">
+                                        {shareSectionOrder.map((key, idx) => (
+                                            <div
+                                                key={key}
+                                                className="flex items-center justify-between gap-1.5 px-2.5 py-1.5 bg-white dark:bg-slate-800 border border-sky-200 dark:border-sky-800 rounded-lg"
+                                            >
+                                                <span className="text-xs font-bold text-slate-800 dark:text-slate-100 truncate">
+                                                    {idx + 1}. {PADDY_SHARE_SECTION_LABELS[key]}
+                                                </span>
+                                                <div className="flex items-center gap-1 shrink-0">
+                                                    <button
+                                                        type="button"
+                                                        disabled={idx === 0}
+                                                        onClick={() => handleMoveShareSectionInModal(activeTextRecord, key, 'up')}
+                                                        className="p-1 rounded border border-slate-200 dark:border-slate-600 bg-slate-50 dark:bg-slate-700 text-slate-700 dark:text-slate-100 hover:bg-sky-100 dark:hover:bg-sky-900/50 disabled:opacity-35"
+                                                        title="वर सरकवा"
+                                                        aria-label={`${PADDY_SHARE_SECTION_LABELS[key]} वर सरकवा`}
+                                                    >
+                                                        <ArrowUp size={12} />
+                                                    </button>
+                                                    <button
+                                                        type="button"
+                                                        disabled={idx === shareSectionOrder.length - 1}
+                                                        onClick={() => handleMoveShareSectionInModal(activeTextRecord, key, 'down')}
+                                                        className="p-1 rounded border border-slate-200 dark:border-slate-600 bg-slate-50 dark:bg-slate-700 text-slate-700 dark:text-slate-100 hover:bg-sky-100 dark:hover:bg-sky-900/50 disabled:opacity-35"
+                                                        title="खाली सरकवा"
+                                                        aria-label={`${PADDY_SHARE_SECTION_LABELS[key]} खाली सरकवा`}
+                                                    >
+                                                        <ArrowDown size={12} />
+                                                    </button>
+                                                </div>
+                                            </div>
+                                        ))}
+                                    </div>
+                                </div>
+                            )}
 
                             {/* Editable Textarea Body */}
                             <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-3 sm:p-4 bg-slate-100/70 dark:bg-slate-950/50">
@@ -2338,7 +2600,7 @@ const PaddyPurchase = () => {
                                             onClick={() => setPreviewCardMode('cumulative')}
                                             className={`px-2.5 py-1 ${previewCardMode === 'cumulative' ? 'bg-indigo-600 text-white' : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300'}`}
                                         >
-                                            एकूण संचित
+                                            एकूण खरेदी
                                         </button>
                                         <button
                                             onClick={() => setPreviewCardMode('daily')}
@@ -2358,7 +2620,7 @@ const PaddyPurchase = () => {
                                     <div className="text-center border-b-2 border-blue-500 pb-2">
                                         <h4 className="text-xl font-black text-blue-700">खरेदी केंद्र {previewCardRecord.centerName}</h4>
                                         <p className="text-sm font-bold text-slate-600">
-                                            दिनांक: {formatDateDisplay(previewCardRecord.date)} | हंगाम: {previewCardRecord.season || '-'} ({previewCardMode === 'cumulative' ? 'एकूण संचित' : 'दैनिक'})
+                                            दिनांक: {formatDateDisplay(previewCardRecord.date)} | हंगाम: {previewCardRecord.season || '-'} ({previewCardMode === 'cumulative' ? 'एकूण खरेदी' : 'दैनिक'})
                                         </p>
                                     </div>
 
@@ -2421,6 +2683,212 @@ const PaddyPurchase = () => {
                         </div>
                     </div>
                 );
+            })()}
+
+            {/* No-Purchase / Holiday WhatsApp Message Modal */}
+            {showNoPurchaseModal && (() => {
+                const reasonPresets = ['', 'रविवार', 'शासकीय सुट्टी', 'सर्व्हर बंद', 'पाऊस', 'बारदाना उपलब्ध नाही'];
+                const cleanHeaderPreview = (shareHeader || '_*Online खरेदी*_').replace(/[*_`]/g, '').trim();
+                const previewCenter = (noPurchaseCenter || defaultCenterName || 'ईळदा').trim();
+                const previewDate = formatWhatsAppDate(noPurchaseDate);
+                const noPurchaseNode = (
+                    <div className="fixed inset-0 z-[125] !mt-0 bg-black/65 backdrop-blur-sm flex justify-center p-3 sm:p-4 overflow-y-auto">
+                        <div className="my-auto bg-white dark:bg-slate-800 rounded-2xl w-full max-w-lg shadow-2xl border dark:border-slate-700 overflow-hidden modal-viewport-safe flex flex-col">
+                            {/* Header */}
+                            <div className="px-4 py-3 bg-rose-600 text-white flex justify-between items-center gap-2 shrink-0">
+                                <div className="min-w-0">
+                                    <h3 className="font-bold text-base sm:text-lg flex items-center gap-2 leading-snug">
+                                        <CalendarOff size={18} className="shrink-0" />
+                                        <span>खरेदी बंद WhatsApp मेसेज</span>
+                                    </h3>
+                                    <p className="text-xs text-rose-100 mt-0.5">
+                                        ज्या दिवशी धान खरेदी बंद असेल तेव्हा पाठवण्याचा छोटा मेसेज
+                                    </p>
+                                </div>
+                                <button
+                                    type="button"
+                                    onClick={() => setShowNoPurchaseModal(false)}
+                                    className="p-1.5 rounded-lg hover:bg-white/15 shrink-0 transition"
+                                    aria-label="बंद करा"
+                                >
+                                    <X size={20} />
+                                </button>
+                            </div>
+
+                            {/* Body */}
+                            <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 space-y-4">
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                    <div>
+                                        <label className="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1">
+                                            दिनांक
+                                        </label>
+                                        <div className="relative flex items-center">
+                                            <input
+                                                type="date"
+                                                value={noPurchaseDate}
+                                                onChange={(e) => syncNoPurchaseText(e.target.value, noPurchaseCenter, noPurchaseReason)}
+                                                className="date-input-with-custom-icon w-full p-2 pr-10 border dark:border-slate-600 rounded-lg bg-white dark:bg-slate-900 text-slate-900 dark:text-white text-sm font-bold [color-scheme:light] dark:[color-scheme:dark]"
+                                            />
+                                            <button
+                                                type="button"
+                                                onClick={e => {
+                                                    const inputEl = e.currentTarget.previousElementSibling as HTMLInputElement | null;
+                                                    if (inputEl?.showPicker) {
+                                                        inputEl.showPicker();
+                                                    } else {
+                                                        inputEl?.focus();
+                                                    }
+                                                }}
+                                                className="absolute right-1.5 p-1 rounded-md bg-rose-50 hover:bg-rose-100 dark:bg-slate-700 dark:hover:bg-slate-600 text-rose-700 dark:text-rose-200 transition"
+                                                title="कॅलेंडरमधून दिनांक निवडा"
+                                                aria-label="खरेदी बंद दिनांक कॅलेंडर उघडा"
+                                            >
+                                                <Calendar size={15} />
+                                            </button>
+                                        </div>
+                                    </div>
+                                    <div>
+                                        <label className="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1">
+                                            खरेदी केंद्राचे नाव
+                                        </label>
+                                        <input
+                                            type="text"
+                                            value={noPurchaseCenter}
+                                            onChange={(e) => syncNoPurchaseText(noPurchaseDate, e.target.value, noPurchaseReason)}
+                                            placeholder="उदा. ईळदा"
+                                            className="w-full p-2 border dark:border-slate-600 rounded-lg bg-white dark:bg-slate-900 text-slate-900 dark:text-white text-sm font-bold"
+                                        />
+                                    </div>
+                                </div>
+
+                                {uniqueCenters.length > 1 && (
+                                    <div className="flex flex-wrap gap-1.5">
+                                        {uniqueCenters.map(c => (
+                                            <button
+                                                key={c}
+                                                type="button"
+                                                onClick={() => syncNoPurchaseText(noPurchaseDate, c, noPurchaseReason)}
+                                                className={`text-[11px] px-2.5 py-0.5 rounded-full border font-bold transition ${
+                                                    noPurchaseCenter === c
+                                                        ? 'bg-rose-100 border-rose-400 text-rose-800 dark:bg-rose-900/40 dark:text-rose-200'
+                                                        : 'bg-slate-50 border-slate-200 text-slate-600 dark:bg-slate-900 dark:border-slate-700 dark:text-slate-300'
+                                                }`}
+                                            >
+                                                {c}
+                                            </button>
+                                        ))}
+                                    </div>
+                                )}
+
+                                {/* Optional Reason */}
+                                <div>
+                                    <label className="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1">
+                                        कारण (ऐच्छिक — रिकामे ठेवल्यास साधा ३ ओळींचा मेसेज राहील)
+                                    </label>
+                                    <div className="flex flex-wrap gap-1.5 mb-2">
+                                        {reasonPresets.map(preset => (
+                                            <button
+                                                key={preset || 'none'}
+                                                type="button"
+                                                onClick={() => syncNoPurchaseText(noPurchaseDate, noPurchaseCenter, preset)}
+                                                className={`text-[11px] px-2.5 py-1 rounded-full border font-bold transition ${
+                                                    noPurchaseReason === preset
+                                                        ? 'bg-emerald-600 text-white border-emerald-600'
+                                                        : 'bg-slate-50 border-slate-200 text-slate-700 dark:bg-slate-900 dark:border-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700'
+                                                }`}
+                                            >
+                                                {preset || 'साधा मेसेज'}
+                                            </button>
+                                        ))}
+                                    </div>
+                                    <input
+                                        type="text"
+                                        value={noPurchaseReason}
+                                        onChange={(e) => syncNoPurchaseText(noPurchaseDate, noPurchaseCenter, e.target.value)}
+                                        placeholder="इतर कारण लिहा (ऐच्छिक)..."
+                                        className="w-full p-2 border dark:border-slate-600 rounded-lg bg-white dark:bg-slate-900 text-slate-900 dark:text-white text-xs sm:text-sm"
+                                    />
+                                </div>
+
+                                {/* WhatsApp Style Live Bubble Preview */}
+                                <div className="p-3 rounded-xl bg-[#efeae2] dark:bg-slate-900/90 border border-slate-200 dark:border-slate-700">
+                                    <div className="text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase mb-1.5">
+                                        WhatsApp Preview
+                                    </div>
+                                    <div className="inline-block max-w-full bg-[#d9fdd3] text-slate-900 rounded-xl rounded-tr-none px-3 py-2 shadow-sm border border-emerald-200/70 space-y-0.5 text-sm leading-snug">
+                                        <div className="font-extrabold italic">{cleanHeaderPreview}</div>
+                                        <div>
+                                            <span className="inline-block px-1.5 py-0.5 rounded bg-black/5 font-mono text-[13px]">
+                                                खरेदी केंद्राचे नाव:-{previewCenter}
+                                            </span>
+                                        </div>
+                                        <div>दिनांक:- {previewDate} ला खरेदी नाही</div>
+                                        {noPurchaseReason.trim() && (
+                                            <div className="text-xs text-slate-700 pt-0.5">कारण:- {noPurchaseReason.trim()}</div>
+                                        )}
+                                    </div>
+                                </div>
+
+                                {/* Editable Raw Text */}
+                                <div>
+                                    <div className="flex items-center justify-between mb-1">
+                                        <label className="text-xs font-bold text-slate-600 dark:text-slate-300">
+                                            मेसेज टेक्स्ट (आवश्यक असल्यास बदला)
+                                        </label>
+                                        <button
+                                            type="button"
+                                            onClick={() => syncNoPurchaseText(noPurchaseDate, noPurchaseCenter, noPurchaseReason)}
+                                            className="text-[11px] font-bold text-blue-600 dark:text-blue-400 hover:underline flex items-center gap-1"
+                                        >
+                                            <RotateCcw size={11} /> रिसेट
+                                        </button>
+                                    </div>
+                                    <textarea
+                                        value={noPurchaseText}
+                                        onChange={(e) => setNoPurchaseText(e.target.value)}
+                                        rows={4}
+                                        className="w-full p-2.5 border dark:border-slate-600 rounded-xl bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 font-mono text-xs sm:text-sm leading-relaxed outline-none focus:ring-2 focus:ring-rose-500"
+                                    />
+                                </div>
+                            </div>
+
+                            {/* Footer Actions */}
+                            <div className="shrink-0 px-4 py-3 bg-slate-50 dark:bg-slate-900 border-t dark:border-slate-700 flex flex-wrap items-center justify-between gap-2">
+                                <button
+                                    type="button"
+                                    onClick={() => setShowNoPurchaseModal(false)}
+                                    className="px-3 py-2 rounded-lg bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200 font-bold text-xs sm:text-sm hover:bg-slate-300 dark:hover:bg-slate-600 transition"
+                                >
+                                    बंद करा
+                                </button>
+                                <div className="flex flex-wrap items-center gap-2">
+                                    <button
+                                        type="button"
+                                        onClick={handleCopyNoPurchase}
+                                        className="px-3 py-2 text-xs sm:text-sm font-bold rounded-lg bg-blue-600 hover:bg-blue-700 text-white flex items-center gap-1.5 transition shadow-sm"
+                                    >
+                                        <Copy size={14} /> कॉपी
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={handleWhatsAppNoPurchase}
+                                        className="px-3 py-2 text-xs sm:text-sm font-bold rounded-lg bg-green-600 hover:bg-green-700 text-white flex items-center gap-1.5 transition shadow-sm"
+                                    >
+                                        <Send size={14} /> WhatsApp
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={handleShareNoPurchase}
+                                        className="px-3 py-2 text-xs sm:text-sm font-bold rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white flex items-center gap-1.5 transition shadow-sm"
+                                    >
+                                        <Share2 size={14} /> शेअर
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                );
+                return typeof document !== 'undefined' ? createPortal(noPurchaseNode, document.body) : noPurchaseNode;
             })()}
 
             {/* Delete Confirmation Modal */}

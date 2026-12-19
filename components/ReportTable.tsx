@@ -289,27 +289,64 @@ function ReportTable<T extends { id?: string | number }>({
                 </div>
 
                 {enableDateFilter && (
-                    <div className="flex items-center gap-2 bg-slate-50 dark:bg-slate-900 p-1.5 rounded-lg border dark:border-slate-700 w-full md:w-auto self-start">
-                        <Calendar size={16} className="text-slate-400 ml-1.5" />
-                        <input
-                            type="date"
-                            value={startDate}
-                            onChange={(e) => {
-                                setStartDate(e.target.value);
-                                if (onDateRangeChange) onDateRangeChange(e.target.value, endDate);
-                            }}
-                            className="bg-transparent text-xs outline-none text-slate-700 dark:text-slate-300 w-full md:w-28"
-                        />
-                        <span className="text-slate-400">-</span>
-                        <input
-                            type="date"
-                            value={endDate}
-                            onChange={(e) => {
-                                setEndDate(e.target.value);
-                                if (onDateRangeChange) onDateRangeChange(startDate, e.target.value);
-                            }}
-                            className="bg-transparent text-xs outline-none text-slate-700 dark:text-slate-300 w-full md:w-28"
-                        />
+                    <div className="flex flex-wrap sm:flex-nowrap items-center gap-1.5 bg-slate-50 dark:bg-slate-900 p-1.5 rounded-lg border dark:border-slate-700 w-full md:w-auto self-start">
+                        <div className="relative flex items-center flex-1 sm:flex-initial min-w-[132px]">
+                            <input
+                                type="date"
+                                value={startDate}
+                                onChange={(e) => {
+                                    setStartDate(e.target.value);
+                                    if (onDateRangeChange) onDateRangeChange(e.target.value, endDate);
+                                }}
+                                aria-label="सुरुवातीची तारीख (From Date)"
+                                className="date-input-with-custom-icon bg-transparent text-xs outline-none text-slate-700 dark:text-slate-200 w-full md:w-[140px] pr-7 pl-1.5 py-1 [color-scheme:light] dark:[color-scheme:dark]"
+                            />
+                            <button
+                                type="button"
+                                onClick={e => {
+                                    const inputEl = e.currentTarget.previousElementSibling as HTMLInputElement | null;
+                                    if (inputEl?.showPicker) {
+                                        inputEl.showPicker();
+                                    } else {
+                                        inputEl?.focus();
+                                    }
+                                }}
+                                className="absolute right-0.5 p-1 rounded bg-blue-50 hover:bg-blue-100 dark:bg-slate-700 dark:hover:bg-slate-600 text-blue-700 dark:text-blue-200 transition"
+                                title="सुरुवातीची तारीख निवडा"
+                                aria-label="सुरुवातीची तारीख कॅलेंडर उघडा"
+                            >
+                                <Calendar size={13} />
+                            </button>
+                        </div>
+                        <span className="text-slate-400 text-xs font-bold">-</span>
+                        <div className="relative flex items-center flex-1 sm:flex-initial min-w-[132px]">
+                            <input
+                                type="date"
+                                value={endDate}
+                                onChange={(e) => {
+                                    setEndDate(e.target.value);
+                                    if (onDateRangeChange) onDateRangeChange(startDate, e.target.value);
+                                }}
+                                aria-label="शेवटची तारीख (To Date)"
+                                className="date-input-with-custom-icon bg-transparent text-xs outline-none text-slate-700 dark:text-slate-200 w-full md:w-[140px] pr-7 pl-1.5 py-1 [color-scheme:light] dark:[color-scheme:dark]"
+                            />
+                            <button
+                                type="button"
+                                onClick={e => {
+                                    const inputEl = e.currentTarget.previousElementSibling as HTMLInputElement | null;
+                                    if (inputEl?.showPicker) {
+                                        inputEl.showPicker();
+                                    } else {
+                                        inputEl?.focus();
+                                    }
+                                }}
+                                className="absolute right-0.5 p-1 rounded bg-blue-50 hover:bg-blue-100 dark:bg-slate-700 dark:hover:bg-slate-600 text-blue-700 dark:text-blue-200 transition"
+                                title="शेवटची तारीख निवडा"
+                                aria-label="शेवटची तारीख कॅलेंडर उघडा"
+                            >
+                                <Calendar size={13} />
+                            </button>
+                        </div>
                     </div>
                 )}
 
