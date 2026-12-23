@@ -47,6 +47,18 @@ test('generateNoPurchaseShareText appends optional reason cleanly', () => {
   );
 });
 
+test('generateNoPurchaseShareText matches exact farmer kata-band WhatsApp message', () => {
+  const msg = generateNoPurchaseShareText({
+    dateStr: '2026-12-22',
+    template: 'farmer_kata_band',
+    dayWord: 'उद्या',
+  });
+  assert.equal(
+    msg,
+    'तांत्रिक अडचण निर्माण झाल्यामुळे उद्या दिनांक 22/12/2026 ला धान काटा बंद राहील येणाऱ्या गावांचे नंबर पुढे ढकलण्यात आले आहे'
+  );
+});
+
 test('formatWhatsAppDate formats yyyy-MM-dd without timezone shifts', () => {
   assert.equal(formatWhatsAppDate('2026-12-19'), '19/12/2026');
   assert.equal(formatWhatsAppDate('2026-01-05'), '05/01/2026');

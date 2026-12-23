@@ -123,16 +123,30 @@ export function formatWhatsAppDate(dateStr: string): string {
   return trimmed;
 }
 
+export type NoPurchaseTemplateKey = 'office' | 'farmer_kata_band';
+
 export function generateNoPurchaseShareText(params: {
   shareHeader?: string;
   centerName?: string;
   dateStr: string;
   reason?: string;
+  template?: NoPurchaseTemplateKey;
+  dayWord?: 'उद्या' | 'आज';
 }): string {
+  const formattedDate = formatWhatsAppDate(params.dateStr);
+  const cleanReason = (params.reason || '').trim();
+
+  if (params.template === 'farmer_kata_band') {
+    const dayWord = params.dayWord === 'आज' ? 'आज' : 'उद्या';
+    const cause =
+      !cleanReason || cleanReason === 'तांत्रिक अडचण'
+        ? 'तांत्रिक अडचण निर्माण झाल्यामुळे'
+        : `${cleanReason} असल्यामुळे`;
+    return `${cause} ${dayWord} दिनांक ${formattedDate} ला धान काटा बंद राहील येणाऱ्या गावांचे नंबर पुढे ढकलण्यात आले आहे`;
+  }
+
   const header = (params.shareHeader || '_*Online खरेदी*_').trim();
   const center = (params.centerName || 'ईळदा').trim();
-  const formattedDate = formatWhatsAppDate(params.dateStr);
   const base = `${header}\n\`खरेदी केंद्राचे नाव:-${center}\`\nदिनांक:- ${formattedDate} ला खरेदी नाही`;
-  const cleanReason = (params.reason || '').trim();
   return cleanReason ? `${base}\nकारण:- ${cleanReason}` : base;
 }

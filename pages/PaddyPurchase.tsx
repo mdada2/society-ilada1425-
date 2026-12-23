@@ -21,7 +21,8 @@ import {
     movePaddyShareSection,
     buildPaddyShareSectionsText,
     formatWhatsAppDate,
-    generateNoPurchaseShareText
+    generateNoPurchaseShareText,
+    NoPurchaseTemplateKey
 } from '../utils/paddyShareUtils';
 import { Share } from '@capacitor/share';
 import html2canvas from 'html2canvas';
@@ -185,6 +186,8 @@ const PaddyPurchase = () => {
     const [noPurchaseDate, setNoPurchaseDate] = useState(() => format(new Date(), 'yyyy-MM-dd'));
     const [noPurchaseCenter, setNoPurchaseCenter] = useState(() => defaultCenterName);
     const [noPurchaseReason, setNoPurchaseReason] = useState('');
+    const [noPurchaseTemplate, setNoPurchaseTemplate] = useState<NoPurchaseTemplateKey>('office');
+    const [noPurchaseDayWord, setNoPurchaseDayWord] = useState<'उद्या' | 'आज'>('उद्या');
     const [noPurchaseText, setNoPurchaseText] = useState('');
 
     // Single Card Image Preview Modal State
@@ -245,10 +248,30 @@ const PaddyPurchase = () => {
     const [usedOnceBags, setUsedOnceBags] = useState<number | ''>('');
     const [usedOnceWeight, setUsedOnceWeight] = useState<number | ''>('');
 
-    // Lock States
-    const [isNewLocked, setIsNewLocked] = useState(false);
-    const [isOldLocked, setIsOldLocked] = useState(false);
-    const [isUsedOnceLocked, setIsUsedOnceLocked] = useState(true);
+    // Cloud-Synced Bag Row Lock States
+    const isNewLocked = Boolean(settings.paddySettings?.bagRowLocks?.newBags);
+    const isOldLocked = Boolean(settings.paddySettings?.bagRowLocks?.oldBags);
+    const isUsedOnceLocked = settings.paddySettings?.bagRowLocks?.usedOnceBags ?? true;
+
+    const toggleBagRowLock = (rowKey: 'newBags' | 'oldBags' | 'usedOnceBags') => {
+        const currentLocks = {
+            newBags: isNewLocked,
+            oldBags: isOldLocked,
+            usedOnceBags: isUsedOnceLocked,
+        };
+        const nextLocks = {
+            ...currentLocks,
+            [rowKey]: !currentLocks[rowKey],
+        };
+        updateSettings({
+            paddySettings: {
+                ...settings.paddySettings,
+                godownCapacity,
+                shedCapacity,
+                bagRowLocks: nextLocks,
+            }
+        });
+    };
 
     const [godownBags, setGodownBags] = useState(0);
     const [godownWeight, setGodownWeight] = useState(0);
@@ -442,27 +465,41 @@ ${sectionBlock}${remarksLine}`;
         setNoPurchaseDate(initialDate);
         setNoPurchaseCenter(initialCenter);
         setNoPurchaseReason('');
+        setNoPurchaseTemplate('office');
+        setNoPurchaseDayWord('उद्या');
         setNoPurchaseText(
             generateNoPurchaseShareText({
                 shareHeader,
                 centerName: initialCenter,
                 dateStr: initialDate,
                 reason: '',
+                template: 'office',
+                dayWord: 'उद्या',
             })
         );
         setShowNoPurchaseModal(true);
     };
 
-    const syncNoPurchaseText = (nextDate: string, nextCenter: string, nextReason: string) => {
+    const syncNoPurchaseText = (
+        nextDate: string,
+        nextCenter: string,
+        nextReason: string,
+        nextTemplate: NoPurchaseTemplateKey = noPurchaseTemplate,
+        nextDayWord: 'उद्या' | 'आज' = noPurchaseDayWord
+    ) => {
         setNoPurchaseDate(nextDate);
         setNoPurchaseCenter(nextCenter);
         setNoPurchaseReason(nextReason);
+        setNoPurchaseTemplate(nextTemplate);
+        setNoPurchaseDayWord(nextDayWord);
         setNoPurchaseText(
             generateNoPurchaseShareText({
                 shareHeader,
                 centerName: nextCenter,
                 dateStr: nextDate,
                 reason: nextReason,
+                template: nextTemplate,
+                dayWord: nextDayWord,
             })
         );
     };
@@ -748,10 +785,6 @@ ${sectionBlock}${remarksLine}`;
         setOldWeight(record.oldWeight || '');
         setUsedOnceBags(record.usedOnceBags || '');
         setUsedOnceWeight(record.usedOnceWeight || '');
-
-        setIsNewLocked(false);
-        setIsOldLocked(false);
-        setIsUsedOnceLocked(false);
 
         window.scrollTo({ top: 0, behavior: 'smooth' });
     };
@@ -1044,7 +1077,7 @@ ${sectionBlock}${remarksLine}`;
             setBags: setNewBags,
             setWeight: setNewWeight,
             isLocked: isNewLocked,
-            toggleLock: () => setIsNewLocked(prev => !prev),
+            toggleLock: () => toggleBagRowLock('newBags'),
         },
         {
             key: 'old',
@@ -1054,7 +1087,7 @@ ${sectionBlock}${remarksLine}`;
             setBags: setOldBags,
             setWeight: setOldWeight,
             isLocked: isOldLocked,
-            toggleLock: () => setIsOldLocked(prev => !prev),
+            toggleLock: () => toggleBagRowLock('oldBags'),
         },
         {
             key: 'usedOnce',
@@ -1064,7 +1097,7 @@ ${sectionBlock}${remarksLine}`;
             setBags: setUsedOnceBags,
             setWeight: setUsedOnceWeight,
             isLocked: isUsedOnceLocked,
-            toggleLock: () => setIsUsedOnceLocked(prev => !prev),
+            toggleLock: () => toggleBagRowLock('usedOnceBags'),
         },
     ];
 
@@ -2717,6 +2750,57 @@ ${sectionBlock}${remarksLine}`;
 
                             {/* Body */}
                             <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 space-y-4">
+                                {/* Message Template Switcher */}
+                                <div>
+                                    <label className="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1.5">
+                                        मेसेज नमुना निवडा
+                                    </label>
+                                    <div className="grid grid-cols-2 gap-2">
+                                        <button
+                                            type="button"
+                                            onClick={() => syncNoPurchaseText(noPurchaseDate, noPurchaseCenter, noPurchaseReason, 'office', noPurchaseDayWord)}
+                                            className={`px-3 py-2 rounded-lg border text-xs font-bold transition ${
+                                                noPurchaseTemplate === 'office'
+                                                    ? 'bg-rose-600 text-white border-rose-600 shadow-sm'
+                                                    : 'bg-slate-50 dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700'
+                                            }`}
+                                        >
+                                            ऑफिस / ग्रुप मेसेज (३ ओळी)
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={() => syncNoPurchaseText(noPurchaseDate, noPurchaseCenter, noPurchaseReason, 'farmer_kata_band', noPurchaseDayWord)}
+                                            className={`px-3 py-2 rounded-lg border text-xs font-bold transition ${
+                                                noPurchaseTemplate === 'farmer_kata_band'
+                                                    ? 'bg-rose-600 text-white border-rose-600 shadow-sm'
+                                                    : 'bg-slate-50 dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700'
+                                            }`}
+                                        >
+                                            शेतकरी सूचना (काटा बंद)
+                                        </button>
+                                    </div>
+                                </div>
+
+                                {noPurchaseTemplate === 'farmer_kata_band' && (
+                                    <div className="flex items-center gap-2">
+                                        <span className="text-xs font-bold text-slate-600 dark:text-slate-300">वेळ:</span>
+                                        {(['उद्या', 'आज'] as const).map(dw => (
+                                            <button
+                                                key={dw}
+                                                type="button"
+                                                onClick={() => syncNoPurchaseText(noPurchaseDate, noPurchaseCenter, noPurchaseReason, noPurchaseTemplate, dw)}
+                                                className={`px-3 py-1 rounded-full border text-xs font-bold transition ${
+                                                    noPurchaseDayWord === dw
+                                                        ? 'bg-amber-600 text-white border-amber-600'
+                                                        : 'bg-slate-50 dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'
+                                                }`}
+                                            >
+                                                {dw}
+                                            </button>
+                                        ))}
+                                    </div>
+                                )}
+
                                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                                     <div>
                                         <label className="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1">
@@ -2816,15 +2900,21 @@ ${sectionBlock}${remarksLine}`;
                                         WhatsApp Preview
                                     </div>
                                     <div className="inline-block max-w-full bg-[#d9fdd3] text-slate-900 rounded-xl rounded-tr-none px-3 py-2 shadow-sm border border-emerald-200/70 space-y-0.5 text-sm leading-snug">
-                                        <div className="font-extrabold italic">{cleanHeaderPreview}</div>
-                                        <div>
-                                            <span className="inline-block px-1.5 py-0.5 rounded bg-black/5 font-mono text-[13px]">
-                                                खरेदी केंद्राचे नाव:-{previewCenter}
-                                            </span>
-                                        </div>
-                                        <div>दिनांक:- {previewDate} ला खरेदी नाही</div>
-                                        {noPurchaseReason.trim() && (
-                                            <div className="text-xs text-slate-700 pt-0.5">कारण:- {noPurchaseReason.trim()}</div>
+                                        {noPurchaseTemplate === 'farmer_kata_band' ? (
+                                            <div>{noPurchaseText}</div>
+                                        ) : (
+                                            <>
+                                                <div className="font-extrabold italic">{cleanHeaderPreview}</div>
+                                                <div>
+                                                    <span className="inline-block px-1.5 py-0.5 rounded bg-black/5 font-mono text-[13px]">
+                                                        खरेदी केंद्राचे नाव:-{previewCenter}
+                                                    </span>
+                                                </div>
+                                                <div>दिनांक:- {previewDate} ला खरेदी नाही</div>
+                                                {noPurchaseReason.trim() && (
+                                                    <div className="text-xs text-slate-700 pt-0.5">कारण:- {noPurchaseReason.trim()}</div>
+                                                )}
+                                            </>
                                         )}
                                     </div>
                                 </div>

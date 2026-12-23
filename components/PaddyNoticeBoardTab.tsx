@@ -18,7 +18,9 @@ import {
   FileCheck2,
   Clock,
   Copy,
-  Edit3
+  Edit3,
+  FileSpreadsheet,
+  RotateCcw
 } from 'lucide-react';
 import {
   Member,
@@ -31,6 +33,17 @@ import {
 import { useDialog } from '../context/DialogContext';
 import SearchInput from './SearchInput';
 import FitPreviewBox from './FitPreviewBox';
+import { downloadBlob } from '../utils/downloadUtils';
+import {
+  buildSavedNoticeExportData,
+  getAvailableVillagesFromNotices
+} from '../utils/savedNoticeExcelUtils';
+import {
+  buildSavedNoticesWorkbook,
+  buildSingleNoticeWorkbook,
+  sanitizeExcelFilePart,
+  workbookToXlsxBlob
+} from '../utils/savedNoticeExcelBuilder';
 import {
   exportElementAsJpg,
   exportElementAsPdf,
@@ -319,20 +332,113 @@ const PaddyNoticeBoardTab: React.FC<PaddyNoticeBoardTabProps> = ({
 
   // --- HISTORY STATE ---
   const [historyFilter, setHistoryFilter] = useState<'ALL' | 'daily_farmers' | 'village_schedule'>('ALL');
+  const [historyStartDate, setHistoryStartDate] = useState('');
+  const [historyEndDate, setHistoryEndDate] = useState('');
+  const [historyVillage, setHistoryVillage] = useState('ALL');
+  const [historyPendingOnly, setHistoryPendingOnly] = useState(false);
   const [expandedNoticeId, setExpandedNoticeId] = useState<string | null>(null);
+  const historyStartRef = useRef<HTMLInputElement>(null);
+  const historyEndRef = useRef<HTMLInputElement>(null);
+
+  const historyVillages = useMemo(
+    () => getAvailableVillagesFromNotices(notices, selectedSeason),
+    [notices, selectedSeason]
+  );
+
+  const savedNoticeExportData = useMemo(
+    () =>
+      buildSavedNoticeExportData({
+        notices,
+        farmerTokenSummaryMap,
+        bagWeightQtl,
+        selectedSeason,
+        filters: {
+          startDate: historyStartDate,
+          endDate: historyEndDate,
+          village: historyVillage,
+          pendingOnly: historyPendingOnly
+        }
+      }),
+    [notices, farmerTokenSummaryMap, bagWeightQtl, selectedSeason, historyStartDate, historyEndDate, historyVillage, historyPendingOnly]
+  );
 
   const filteredSavedNotices = useMemo(() => {
+    const dailyIdSet = new Set(savedNoticeExportData.filteredNotices.map(n => n.id));
+    const hasDailyOnlyFilter =
+      Boolean(historyStartDate || historyEndDate || historyPendingOnly) || historyVillage !== 'ALL';
+
     return notices
       .filter(n => {
-        if (selectedSeason !== 'ALL' && n.season && n.season !== selectedSeason && n.noticeType === 'daily_farmers') {
-          // Show season-matched notices, or keep schedule notices accessible
-          return false;
-        }
         if (historyFilter !== 'ALL' && n.noticeType !== historyFilter) return false;
+        if (n.noticeType === 'daily_farmers') {
+          return dailyIdSet.has(n.id);
+        }
+        // Keep schedule notices accessible unless user applied daily-specific filters
+        if (hasDailyOnlyFilter && historyFilter === 'ALL') return false;
+        if (historyStartDate && n.noticeDate && n.noticeDate.slice(0, 10) < historyStartDate) return false;
+        if (historyEndDate && n.noticeDate && n.noticeDate.slice(0, 10) > historyEndDate) return false;
         return true;
       })
       .sort((a, b) => (b.updatedAt || b.createdAt) - (a.updatedAt || a.createdAt));
-  }, [notices, selectedSeason, historyFilter]);
+  }, [notices, historyFilter, savedNoticeExportData.filteredNotices, historyStartDate, historyEndDate, historyVillage, historyPendingOnly]);
+
+  const handleResetHistoryFilters = () => {
+    setHistoryStartDate('');
+    setHistoryEndDate('');
+    setHistoryVillage('ALL');
+    setHistoryPendingOnly(false);
+  };
+
+  const handleExportAllSavedNoticesExcel = async () => {
+    if (savedNoticeExportData.filteredNotices.length === 0) {
+      showToast('Export करण्यासाठी किमान एक दैनिक शेतकरी नोटीस आवश्यक आहे.', 'info');
+      return;
+    }
+    try {
+      const wb = buildSavedNoticesWorkbook(savedNoticeExportData, {
+        societyName,
+        seasonLabel: seasonName || selectedSeason,
+        filters: {
+          startDate: historyStartDate,
+          endDate: historyEndDate,
+          village: historyVillage,
+          pendingOnly: historyPendingOnly
+        }
+      });
+      const blob = workbookToXlsxBlob(wb);
+      const seasonPart = sanitizeExcelFilePart(selectedSeason === 'ALL' ? 'All_Seasons' : selectedSeason);
+      const villagePart = historyVillage !== 'ALL' ? `_${sanitizeExcelFilePart(historyVillage)}` : '';
+      const modePart = historyPendingOnly ? '_Pending' : '';
+      const dateStamp = new Date().toISOString().slice(0, 10);
+      const fileName = `Saved_Daily_Notices_${seasonPart}${villagePart}${modePart}_${dateStamp}.xlsx`;
+      await downloadBlob(blob, fileName);
+      showToast(
+        `${savedNoticeExportData.stats.totalNotices} नोटीस (${savedNoticeExportData.stats.uniqueFarmers} अद्वितीय शेतकरी) Excel मध्ये Export झाले.`,
+        'success',
+        'Excel Export पूर्ण'
+      );
+    } catch (err) {
+      console.error('Saved notices Excel export error:', err);
+      showToast('Excel तयार करताना अडचण आली. कृपया पुन्हा प्रयत्न करा.', 'error');
+    }
+  };
+
+  const handleExportSingleNoticeExcel = async (notice: PaddyNoticeRecord) => {
+    try {
+      const wb = buildSingleNoticeWorkbook(notice, farmerTokenSummaryMap, bagWeightQtl, {
+        societyName,
+        seasonLabel: seasonName || notice.season || selectedSeason
+      });
+      const blob = workbookToXlsxBlob(wb);
+      const villagePart = sanitizeExcelFilePart(notice.village || notice.title || 'Daily_Notice');
+      const datePart = sanitizeExcelFilePart(notice.noticeDate || new Date().toISOString().slice(0, 10));
+      await downloadBlob(blob, `Notice_${villagePart}_${datePart}.xlsx`);
+      showToast(`"${notice.village || notice.title}" नोटीस Excel मध्ये Export झाली.`, 'success');
+    } catch (err) {
+      console.error('Single notice Excel export error:', err);
+      showToast('Excel तयार करताना अडचण आली.', 'error');
+    }
+  };
 
   // --- DAILY NOTICE HANDLERS ---
   const handleAddSuggestedFarmer = (f: NoticeFarmerSuggestion) => {
@@ -2053,8 +2159,9 @@ const PaddyNoticeBoardTab: React.FC<PaddyNoticeBoardTabProps> = ({
       {/* ===================================================================== */}
       {subTab === 'history' && (
         <div className="space-y-3">
+          {/* Top Type Tabs + Bulk Excel Export */}
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5">
+            <div className="flex flex-wrap items-center gap-1.5">
               {(['ALL', 'daily_farmers', 'village_schedule'] as const).map(f => (
                 <button
                   key={f}
@@ -2070,7 +2177,165 @@ const PaddyNoticeBoardTab: React.FC<PaddyNoticeBoardTabProps> = ({
                 </button>
               ))}
             </div>
+
+            {historyFilter !== 'village_schedule' && (
+              <button
+                type="button"
+                onClick={handleExportAllSavedNoticesExcel}
+                disabled={savedNoticeExportData.filteredNotices.length === 0}
+                className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs font-bold flex items-center gap-1.5 shadow-sm transition-colors"
+                title="सर्व फिल्टर केलेल्या दैनिक नोटीस व शेतकरी यादी (3-4 Sheets) Excel मध्ये Export करा"
+              >
+                <FileSpreadsheet size={14} />
+                <span>Excel Export</span>
+                <span className="px-1.5 py-0.5 rounded bg-emerald-800/60 text-[10px] font-mono">
+                  {savedNoticeExportData.stats.totalNotices}
+                </span>
+              </button>
+            )}
           </div>
+
+          {/* Date Range / Village / Pending Filters */}
+          {historyFilter !== 'village_schedule' && (
+            <div className="bg-slate-50 dark:bg-slate-900/50 rounded-xl border border-slate-200 dark:border-slate-700 p-2.5 flex flex-wrap items-end gap-2.5">
+              <div>
+                <label className="block text-[10px] font-bold text-slate-500 dark:text-slate-400 mb-1">
+                  दिनांक पासून
+                </label>
+                <div className="relative flex items-center">
+                  <input
+                    ref={historyStartRef}
+                    type="date"
+                    value={historyStartDate}
+                    onChange={e => setHistoryStartDate(e.target.value)}
+                    className="date-input-with-custom-icon pl-2.5 pr-8 py-1.5 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-xs text-slate-800 dark:text-white"
+                  />
+                  <button
+                    type="button"
+                    aria-label="सुरुवात दिनांक निवडा"
+                    onClick={() => historyStartRef.current?.showPicker?.()}
+                    className="absolute right-2 text-slate-500 hover:text-emerald-600 dark:text-slate-400"
+                  >
+                    <Calendar size={14} />
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-[10px] font-bold text-slate-500 dark:text-slate-400 mb-1">
+                  दिनांक पर्यंत
+                </label>
+                <div className="relative flex items-center">
+                  <input
+                    ref={historyEndRef}
+                    type="date"
+                    value={historyEndDate}
+                    onChange={e => setHistoryEndDate(e.target.value)}
+                    className="date-input-with-custom-icon pl-2.5 pr-8 py-1.5 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-xs text-slate-800 dark:text-white"
+                  />
+                  <button
+                    type="button"
+                    aria-label="शेवट दिनांक निवडा"
+                    onClick={() => historyEndRef.current?.showPicker?.()}
+                    className="absolute right-2 text-slate-500 hover:text-emerald-600 dark:text-slate-400"
+                  >
+                    <Calendar size={14} />
+                  </button>
+                </div>
+              </div>
+
+              <div className="min-w-[140px]">
+                <label className="block text-[10px] font-bold text-slate-500 dark:text-slate-400 mb-1">
+                  गाव निवडा
+                </label>
+                <select
+                  value={historyVillage}
+                  onChange={e => setHistoryVillage(e.target.value)}
+                  className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-xs text-slate-800 dark:text-white"
+                >
+                  <option value="ALL">सर्व गावे ({historyVillages.length})</option>
+                  {historyVillages.map(v => (
+                    <option key={v} value={v}>
+                      {v}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <label className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-amber-300 dark:border-amber-700/70 bg-amber-50 dark:bg-amber-900/20 text-amber-800 dark:text-amber-300 text-xs font-bold cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={historyPendingOnly}
+                  onChange={e => setHistoryPendingOnly(e.target.checked)}
+                  className="rounded border-amber-400 text-amber-600 focus:ring-amber-500"
+                />
+                <span>फक्त टोकन बाकी</span>
+              </label>
+
+              {(historyStartDate || historyEndDate || historyVillage !== 'ALL' || historyPendingOnly) && (
+                <button
+                  type="button"
+                  onClick={handleResetHistoryFilters}
+                  className="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100 text-xs font-bold inline-flex items-center gap-1"
+                >
+                  <RotateCcw size={12} /> रीसेट
+                </button>
+              )}
+            </div>
+          )}
+
+          {/* KPI Summary Strip */}
+          {historyFilter !== 'village_schedule' && (
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2">
+              <div className="bg-white dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700 p-2.5">
+                <div className="text-[10px] font-bold text-slate-500 dark:text-slate-400">एकूण नोटीस नोंदी</div>
+                <div className="text-base font-black text-slate-800 dark:text-white mt-0.5">
+                  {savedNoticeExportData.stats.totalEntries}
+                </div>
+                <div className="text-[10px] text-slate-400">
+                  {savedNoticeExportData.stats.totalNotices} जतन नोटीस
+                </div>
+              </div>
+              <div className="bg-indigo-50/70 dark:bg-indigo-900/20 rounded-xl border border-indigo-200 dark:border-indigo-800/60 p-2.5">
+                <div className="text-[10px] font-bold text-indigo-700 dark:text-indigo-300">अद्वितीय शेतकरी (Unique)</div>
+                <div className="text-base font-black text-indigo-800 dark:text-indigo-200 mt-0.5">
+                  {savedNoticeExportData.stats.uniqueFarmers}
+                </div>
+                <div className="text-[10px] text-indigo-600/80 dark:text-indigo-400">
+                  दुहेरी नावे वगळून
+                </div>
+              </div>
+              <div className="bg-emerald-50/70 dark:bg-emerald-900/20 rounded-xl border border-emerald-200 dark:border-emerald-800/60 p-2.5">
+                <div className="text-[10px] font-bold text-emerald-700 dark:text-emerald-300">टोकन पूर्ण</div>
+                <div className="text-base font-black text-emerald-800 dark:text-emerald-200 mt-0.5">
+                  {savedNoticeExportData.stats.tokenizedEntries}
+                </div>
+                <div className="text-[10px] text-emerald-600/80 dark:text-emerald-400">
+                  {savedNoticeExportData.stats.partialEntries > 0
+                    ? `${savedNoticeExportData.stats.partialEntries} अर्धवट`
+                    : 'खरेदी नोंद झालेली'}
+                </div>
+              </div>
+              <div className="bg-amber-50/70 dark:bg-amber-900/20 rounded-xl border border-amber-200 dark:border-amber-800/60 p-2.5">
+                <div className="text-[10px] font-bold text-amber-700 dark:text-amber-300">टोकन बाकी (Pending)</div>
+                <div className="text-base font-black text-amber-800 dark:text-amber-200 mt-0.5">
+                  {savedNoticeExportData.stats.pendingEntries}
+                </div>
+                <div className="text-[10px] text-amber-600/80 dark:text-amber-400">
+                  फॉलो-अप साठी
+                </div>
+              </div>
+              <div className="col-span-2 sm:col-span-1 bg-slate-50 dark:bg-slate-800/80 rounded-xl border border-slate-200 dark:border-slate-700 p-2.5">
+                <div className="text-[10px] font-bold text-slate-500 dark:text-slate-400">प्रत्यक्ष खरेदी पोती</div>
+                <div className="text-base font-black text-emerald-700 dark:text-emerald-300 mt-0.5">
+                  {savedNoticeExportData.stats.totalActualBags}
+                </div>
+                <div className="text-[10px] text-slate-400">
+                  नोटीस: {savedNoticeExportData.stats.totalNoticeBags} पोती
+                </div>
+              </div>
+            </div>
+          )}
 
           {filteredSavedNotices.length === 0 ? (
             <div className="bg-slate-50 dark:bg-slate-900/40 rounded-xl border border-dashed border-slate-300 dark:border-slate-700 p-8 text-center text-xs text-slate-500">
@@ -2147,6 +2412,16 @@ const PaddyNoticeBoardTab: React.FC<PaddyNoticeBoardTabProps> = ({
                             {isExpanded ? 'यादी लपवा' : 'यादी व टोकन पहा'}
                           </button>
                         )}
+                        {n.noticeType === 'daily_farmers' && (
+                          <button
+                            type="button"
+                            onClick={() => handleExportSingleNoticeExcel(n)}
+                            className="px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-900/30 text-emerald-700 dark:text-emerald-300 text-xs font-bold flex items-center gap-1"
+                            title="ही नोटीस Excel मध्ये डाउनलोड करा"
+                          >
+                            <FileSpreadsheet size={12} /> Excel
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => handleLoadNoticeForEdit(n, false)}
@@ -2204,7 +2479,12 @@ const PaddyNoticeBoardTab: React.FC<PaddyNoticeBoardTabProps> = ({
                             </tr>
                           </thead>
                           <tbody className="divide-y divide-slate-200 dark:divide-slate-700">
-                            {(n.entries || []).map((entry, idx) => {
+                            {(n.entries || [])
+                              .filter(entry => {
+                                if (!historyPendingOnly) return true;
+                                return evaluateNoticeEntryComparison(entry, farmerTokenSummaryMap).status === 'pending';
+                              })
+                              .map((entry, idx) => {
                               const comp = evaluateNoticeEntryComparison(entry, farmerTokenSummaryMap);
                               return (
                                 <tr key={entry.id}>

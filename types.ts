@@ -607,6 +607,11 @@ export interface AppSettings {
     shareHeader?: string;        // Custom title header for WhatsApp share text
     defaultShareMode?: 'cumulative' | 'daily'; // Default text share mode
     shareSectionOrder?: PaddyShareSectionKey[]; // Custom vertical order for total bags/weight & storage blocks in share text
+    bagRowLocks?: {
+      newBags?: boolean;
+      oldBags?: boolean;
+      usedOnceBags?: boolean;
+    };
     mspCommonPerQtl?: number;    // Default / fallback Common Paddy MSP (₹/Qtl)
     mspGradeAPerQtl?: number;    // Default / fallback Grade-A Paddy MSP (₹/Qtl)
     formAOrgHeader?: string;     // Saved Form A/F/G letterhead / sub-regional office line
