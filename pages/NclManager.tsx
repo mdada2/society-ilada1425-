@@ -149,38 +149,58 @@ export default function NclManager() {
     showToast('यादी पुन्हा गावनिहाय क्रमाने लावली आहे.', 'success', 'क्रम अपडेट');
   };
 
-  // Filter NCL records based on search query
+  // Filter NCL records based on search query (Marathi + English name, memberNo, village, revenueCircle)
   const filteredNclRecords = useMemo(() => {
-    if (!nclSearchQuery.trim()) return sortedNclRecords;
-    const q = nclSearchQuery.toLowerCase();
+    const q = nclSearchQuery.trim().toLowerCase();
+    if (!q) return sortedNclRecords;
     return sortedNclRecords.filter(r => {
       const m = members.find(mem => mem.id === r.memberId);
       if (!m) return false;
       return (
-        m.name.toLowerCase().includes(q) ||
-        m.memberNo.includes(q) ||
-        m.village.toLowerCase().includes(q) ||
-        r.revenueCircle.toLowerCase().includes(q)
+        (m.name || '').toLowerCase().includes(q) ||
+        (m.nameEn || '').toLowerCase().includes(q) ||
+        String(m.memberNo || '').toLowerCase().includes(q) ||
+        (m.village || '').toLowerCase().includes(q) ||
+        (r.revenueCircle || '').toLowerCase().includes(q)
       );
     });
   }, [sortedNclRecords, nclSearchQuery, members]);
 
-  // List of members who are NOT already in the NCL list
+  // List of members who are NOT already in the NCL list (used by Excel import template)
   const availableMembers = useMemo(() => {
     const existingIds = new Set(nclRecords.map(r => r.memberId));
     return members.filter(m => !existingIds.has(m.id));
   }, [members, nclRecords]);
 
-  // Search filtered list of available members
+  // Map memberId -> existing NCL record + current 1-based serial number
+  const existingNclByMemberId = useMemo(() => {
+    const map = new Map<string, { record: NclRecord; srNo: number }>();
+    sortedNclRecords.forEach((rec, idx) => {
+      map.set(rec.memberId, { record: rec, srNo: idx + 1 });
+    });
+    return map;
+  }, [sortedNclRecords]);
+
+  // Search all members (Marathi + English name, memberNo, village) so already-added members
+  // clearly show their Sr. No. and an Edit shortcut instead of a confusing empty message.
   const searchedMembers = useMemo(() => {
-    if (!searchQuery.trim()) return [];
-    const q = searchQuery.toLowerCase();
-    return availableMembers.filter(m =>
-      m.name.toLowerCase().includes(q) ||
-      m.memberNo.includes(q) ||
-      m.village.toLowerCase().includes(q)
-    ).slice(0, 10);
-  }, [searchQuery, availableMembers]);
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return [];
+    const matched = members.filter(m =>
+      (m.name || '').toLowerCase().includes(q) ||
+      (m.nameEn || '').toLowerCase().includes(q) ||
+      String(m.memberNo || '').toLowerCase().includes(q) ||
+      (m.village || '').toLowerCase().includes(q)
+    );
+    // Show members NOT yet in NCL first, then already-added members
+    return matched
+      .sort((a, b) => {
+        const aExists = existingNclByMemberId.has(a.id) ? 1 : 0;
+        const bExists = existingNclByMemberId.has(b.id) ? 1 : 0;
+        return aExists - bExists;
+      })
+      .slice(0, 12);
+  }, [searchQuery, members, existingNclByMemberId]);
 
   // Add member to NCL list
   const handleAddMember = (memberId: string) => {
@@ -832,27 +852,63 @@ export default function NclManager() {
                 leftIconSize={16}
               />
 
-              {searchQuery && (
-                <div className="absolute top-11 left-0 right-0 border dark:border-slate-700 rounded-xl max-h-64 overflow-y-auto bg-white dark:bg-slate-800 shadow-xl z-30">
+              {searchQuery.trim() && (
+                <div className="absolute top-11 left-0 right-0 border dark:border-slate-700 rounded-xl max-h-72 overflow-y-auto bg-white dark:bg-slate-800 shadow-xl z-30">
                   {searchedMembers.length > 0 ? (
-                    searchedMembers.map(m => (
-                      <div
-                        key={m.id}
-                        onClick={() => handleAddMember(m.id)}
-                        className="p-2.5 sm:p-3 hover:bg-blue-50 dark:hover:bg-slate-700 cursor-pointer flex flex-col sm:flex-row sm:justify-between sm:items-center gap-1 text-xs sm:text-sm border-b dark:border-slate-700 last:border-b-0"
-                      >
-                        <div className="min-w-0">
-                          <span className="font-bold text-slate-800 dark:text-slate-200">{m.name}</span>
-                          <span className="text-xs text-slate-500 ml-1.5">({m.village})</span>
+                    searchedMembers.map(m => {
+                      const existing = existingNclByMemberId.get(m.id);
+                      if (existing) {
+                        return (
+                          <div
+                            key={m.id}
+                            className="p-2.5 sm:p-3 bg-emerald-50/60 dark:bg-emerald-950/25 flex flex-col sm:flex-row sm:justify-between sm:items-center gap-1.5 text-xs sm:text-sm border-b dark:border-slate-700 last:border-b-0"
+                          >
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <span className="font-bold text-slate-800 dark:text-slate-100">{m.name}</span>
+                                <span className="text-xs text-slate-500">({m.village})</span>
+                                <span className="px-1.5 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-900/50 text-emerald-700 dark:text-emerald-300 text-[10px] font-bold">
+                                  ✓ आधीच यादीत (अ.क्र. #{existing.srNo})
+                                </span>
+                              </div>
+                              <span className="text-[11px] text-slate-400">क्र.: {m.memberNo} | जमीन: {m.landArea || '0'} एकर</span>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingRecord(existing.record);
+                                setSearchQuery('');
+                              }}
+                              className="self-start sm:self-center px-2.5 py-1 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-bold inline-flex items-center gap-1 shrink-0 transition"
+                            >
+                              <Edit2 size={12} /> संपादन
+                            </button>
+                          </div>
+                        );
+                      }
+                      return (
+                        <div
+                          key={m.id}
+                          onClick={() => handleAddMember(m.id)}
+                          className="p-2.5 sm:p-3 hover:bg-blue-50 dark:hover:bg-slate-700 cursor-pointer flex flex-col sm:flex-row sm:justify-between sm:items-center gap-1 text-xs sm:text-sm border-b dark:border-slate-700 last:border-b-0"
+                        >
+                          <div className="min-w-0">
+                            <span className="font-bold text-slate-800 dark:text-slate-200">{m.name}</span>
+                            <span className="text-xs text-slate-500 ml-1.5">({m.village})</span>
+                          </div>
+                          <div className="flex items-center justify-between sm:justify-end gap-2">
+                            <span className="text-[11px] text-slate-400">क्र.: {m.memberNo} | जमीन: {m.landArea || '0'} एकर</span>
+                            <span className="inline-flex items-center gap-0.5 text-blue-600 font-bold text-[11px] shrink-0">
+                              <Plus size={14} /> जोडा
+                            </span>
+                          </div>
                         </div>
-                        <div className="flex items-center justify-between sm:justify-end gap-2">
-                          <span className="text-[11px] text-slate-400">क्र.: {m.memberNo} | जमीन: {m.landArea || '0'} एकर</span>
-                          <Plus size={16} className="text-blue-600 shrink-0" />
-                        </div>
-                      </div>
-                    ))
+                      );
+                    })
                   ) : (
-                    <div className="p-3 text-center text-slate-400 text-xs">कोणतेही नवीन सभासद सापडले नाहीत किंवा आधीच यादीत समाविष्ट आहेत.</div>
+                    <div className="p-3 text-center text-slate-500 dark:text-slate-400 text-xs">
+                      &quot;{searchQuery.trim()}&quot; या नावाने कोणताही सभासद संस्थेत आढळला नाही.
+                    </div>
                   )}
                 </div>
               )}
@@ -894,6 +950,7 @@ export default function NclManager() {
               {filteredNclRecords.length > 0 ? (
                 filteredNclRecords.map((r, idx) => {
                   const m = members.find(mem => mem.id === r.memberId);
+                  const actualSrNo = existingNclByMemberId.get(r.memberId)?.srNo ?? (idx + 1);
                   const totalAcres = r.wetPaddyAcres + r.dryPaddyAcres + r.summerCropAcres;
                   const totalCash = totalAcres * ratePerAcre;
 
@@ -902,8 +959,11 @@ export default function NclManager() {
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center gap-1.5 flex-wrap">
-                            <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300 font-mono text-[10px] font-bold">
-                              #{idx + 1}
+                            <span
+                              className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300 font-mono text-[10px] font-bold"
+                              title={`संपूर्ण NCL यादीतील अ.क्र. ${actualSrNo}`}
+                            >
+                              #{actualSrNo}
                             </span>
                             {m?.id ? (
                               <Link
@@ -1027,12 +1087,15 @@ export default function NclManager() {
                   {filteredNclRecords.length > 0 ? (
                     filteredNclRecords.map((r, idx) => {
                       const m = members.find(mem => mem.id === r.memberId);
+                      const actualSrNo = existingNclByMemberId.get(r.memberId)?.srNo ?? (idx + 1);
                       const totalAcres = r.wetPaddyAcres + r.dryPaddyAcres + r.summerCropAcres;
                       const totalCash = totalAcres * ratePerAcre;
 
                       return (
                         <tr key={r.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40 transition">
-                          <td className="p-3 font-mono">{idx + 1}</td>
+                          <td className="p-3 font-mono font-semibold" title={`संपूर्ण NCL यादीतील अ.क्र. ${actualSrNo}`}>
+                            {actualSrNo}
+                          </td>
                           <td className="p-3">
                             {m?.id ? (
                               <Link
