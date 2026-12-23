@@ -449,6 +449,8 @@ export interface NclRecord {
   recommendedCash?: number;
   inspectorAcres?: number;
   inspectorCash?: number;
+  /** Persistent manual display order (1-based). New members append at the bottom so existing Sr. Nos. stay fixed. */
+  sortOrder?: number;
 }
 
 export type CustomFormulaOp =

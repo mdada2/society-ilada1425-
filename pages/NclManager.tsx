@@ -1,5 +1,14 @@
 import React, { useState, useMemo, useRef } from 'react';
-import { FileText, Plus, Trash2, Edit2, Download, Printer, Settings, Check, X, Calculator, Upload, RotateCcw } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { FileText, Plus, Trash2, Edit2, Download, Printer, Settings, Check, X, Calculator, Upload, RotateCcw, ExternalLink, ArrowUp, ArrowDown } from 'lucide-react';
+import {
+  computeMoveNclUpdates,
+  computeSnapshotSortUpdates,
+  computeVillageResetUpdates,
+  DEFAULT_NCL_VILLAGE_ORDER,
+  getNextNclSortOrder,
+  sortNclRecords
+} from '../utils/nclSortUtils';
 import SearchInput from '../components/SearchInput';
 import { useApp } from '../context/AppContext';
 import { useDialog } from '../context/DialogContext';
@@ -13,23 +22,7 @@ const DEFAULT_NCL_BANK_NAME = 'दि गोंदिया डिस्ट्�
 const DEFAULT_NCL_SOCIETY_SUBTITLE = 'आदिवासी विविध कार्यकारी सहकारी संस्था मर्यादित ईळदा र. न. १४२५ विकास खंड - अर्जुनी/मोर.';
 const DEFAULT_NCL_YEAR_LABEL = 'सन २०२६-२०२७ ते २०२८-२०२९ पावेतो कमाल कर्ज मर्यादा पत्रके (NCL)';
 
-const VILLAGE_SORT_ORDER = [
-  'ईळदा',
-  'परसटोला',
-  'अरततोंडी',
-  'धमदिटोला',
-  'धमदीटोला',
-  'जुनेवानी',
-  'जांभळी',
-  'कन्हाळगाव',
-  'सायगाव',
-  'सायगांव',
-  'राजोली',
-  'भरनोली',
-  'खडकी',
-  'तिरखुरी',
-  'दतरखुरी'
-];
+const VILLAGE_SORT_ORDER = DEFAULT_NCL_VILLAGE_ORDER;
 
 export default function NclManager() {
   const {
@@ -120,48 +113,41 @@ export default function NclManager() {
     showToast('NCL शीर्षक, वर्ष व दर सेटिंग्ज जतन केल्या!', 'success', 'सेटिंग्ज अपडेट');
   };
 
-  // Sort function to order NCL entries by village using custom order
+  // Hybrid sort: respects saved manual `sortOrder` first (keeping old Sr. Nos. fixed);
+  // falls back to village + Large Farmer + addition timestamp order when unset.
   const sortedNclRecords = useMemo(() => {
-    return [...nclRecords].sort((a, b) => {
-      const memberA = members.find(m => m.id === a.memberId);
-      const memberB = members.find(m => m.id === b.memberId);
-      if (!memberA) return 1;
-      if (!memberB) return -1;
-
-      // 1. Group by Village custom sort order (गावनिहाय वर्गीकरण)
-      const idxA = VILLAGE_SORT_ORDER.findIndex(v => 
-        memberA.village.toLowerCase().includes(v.toLowerCase()) || 
-        v.toLowerCase().includes(memberA.village.toLowerCase())
-      );
-      const idxB = VILLAGE_SORT_ORDER.findIndex(v => 
-        memberB.village.toLowerCase().includes(v.toLowerCase()) || 
-        v.toLowerCase().includes(memberB.village.toLowerCase())
-      );
-
-      const valA = idxA === -1 ? 999 : idxA;
-      const valB = idxB === -1 ? 999 : idxB;
-
-      if (valA !== valB) return valA - valB;
-
-      // 2. Put Big Farmers (मोठे कृषक / Large Farmer) on top of each village group
-      const typeA = memberA.farmerType === 'Large Farmer' ? 0 : 1;
-      const typeB = memberB.farmerType === 'Large Farmer' ? 0 : 1;
-      if (typeA !== typeB) return typeA - typeB;
-
-      // 3. Keep addition order (first added -> on top)
-      const parseTimestamp = (idStr: string) => {
-        const parts = idStr.split('_');
-        const ts = parseInt(parts[2]);
-        return isNaN(ts) ? 0 : ts;
-      };
-      const tsA = parseTimestamp(a.id);
-      const tsB = parseTimestamp(b.id);
-      if (tsA !== tsB) return tsA - tsB;
-
-      // Fallback to member number comparison
-      return memberA.memberNo.localeCompare(memberB.memberNo);
-    });
+    return sortNclRecords(nclRecords, members, VILLAGE_SORT_ORDER);
   }, [nclRecords, members]);
+
+  const isNclSearching = nclSearchQuery.trim().length > 0;
+
+  const handleMoveRecord = (recordId: string, direction: 'up' | 'down') => {
+    if (isNclSearching) {
+      showToast('शोध (Search) चालू असताना क्रम बदलता येत नाही. कृपया आधी शोध रिकामा करा.', 'info');
+      return;
+    }
+    const updates = computeMoveNclUpdates(sortedNclRecords, recordId, direction);
+    updates.forEach(u => updateNclRecord(u));
+  };
+
+  const handleResetVillageSort = async () => {
+    if (nclRecords.length < 2) return;
+    const confirmed = await showConfirm({
+      title: 'Reset Village-wise Order',
+      titleMr: 'गावनिहाय क्रम पुन्हा लावायचा?',
+      message: 'Re-sort all NCL members by village order? Existing serial numbers will change.',
+      messageMr: 'सर्व NCL सभासदांचा क्रम पुन्हा गावनिहाय (मोठे कृषक वर) लावायचा का? यामुळे जुने अनुक्रमांक बदलतील.',
+      icon: '↕️',
+      confirmText: 'Re-sort',
+      confirmTextMr: 'होय, क्रम लावा',
+      cancelTextMr: 'रद्द',
+      confirmColor: 'blue'
+    });
+    if (!confirmed) return;
+    const updates = computeVillageResetUpdates(nclRecords, members, VILLAGE_SORT_ORDER);
+    updates.forEach(u => updateNclRecord(u));
+    showToast('यादी पुन्हा गावनिहाय क्रमाने लावली आहे.', 'success', 'क्रम अपडेट');
+  };
 
   // Filter NCL records based on search query
   const filteredNclRecords = useMemo(() => {
@@ -203,6 +189,13 @@ export default function NclManager() {
 
     const landNum = parseFloat(member.landArea) || 0;
 
+    // Lock current order of existing records (if unset) so old Sr. Nos. never shift
+    const snapshotUpdates = computeSnapshotSortUpdates(sortedNclRecords);
+    snapshotUpdates.forEach(u => updateNclRecord(u));
+    const nextOrder = getNextNclSortOrder(
+      sortedNclRecords.map((r, i) => ({ ...r, sortOrder: r.sortOrder ?? i + 1 }))
+    );
+
     const newRecord: NclRecord = {
       id: `ncl_${memberId}_${Date.now()}`,
       memberId,
@@ -214,7 +207,8 @@ export default function NclManager() {
       recommendedAcres: landNum,
       recommendedCash: landNum * ratePerAcre,
       inspectorAcres: landNum,
-      inspectorCash: landNum * ratePerAcre
+      inspectorCash: landNum * ratePerAcre,
+      sortOrder: nextOrder
     };
 
     addNclRecord(newRecord);
@@ -557,6 +551,11 @@ export default function NclManager() {
         }
 
         let importedCount = 0;
+        const snapshotUpdates = computeSnapshotSortUpdates(sortedNclRecords);
+        snapshotUpdates.forEach(u => updateNclRecord(u));
+        let runningOrder = getNextNclSortOrder(
+          sortedNclRecords.map((r, idx) => ({ ...r, sortOrder: r.sortOrder ?? idx + 1 }))
+        );
         // Skip header row
         for (let i = 1; i < jsonRows.length; i++) {
           const row = jsonRows[i];
@@ -593,7 +592,8 @@ export default function NclManager() {
             recommendedAcres: totalAcres,
             recommendedCash: totalCash,
             inspectorAcres: totalAcres,
-            inspectorCash: totalCash
+            inspectorCash: totalCash,
+            sortOrder: runningOrder++
           };
 
           addNclRecord(newRecord);
@@ -863,10 +863,20 @@ export default function NclManager() {
           <div className="bg-white dark:bg-slate-800 rounded-2xl shadow-md border dark:border-slate-700 overflow-hidden min-w-0">
             <div className="p-3.5 sm:p-4 border-b dark:border-slate-700 bg-slate-50 dark:bg-slate-900 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2.5">
               <div className="font-bold text-slate-700 dark:text-slate-300 text-xs sm:text-sm flex items-center gap-2 flex-wrap">
-                <span>NCL सभासद यादी (गावानुसार)</span>
+                <span>NCL सभासद यादी</span>
                 <span className="px-2 py-0.5 rounded-full bg-blue-100 dark:bg-blue-900/40 text-blue-700 dark:text-blue-300 text-[11px] font-bold">
                   {filteredNclRecords.length} नोंदी
                 </span>
+                {nclRecords.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={handleResetVillageSort}
+                    className="px-2 py-0.5 rounded-lg bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-600 text-slate-600 dark:text-slate-300 text-[10px] font-bold inline-flex items-center gap-1 transition"
+                    title="सर्व सभासद पुन्हा मूळ गावनिहाय क्रमाने (मोठे कृषक वर) लावा"
+                  >
+                    <RotateCcw size={11} /> गावनिहाय क्रम लावा
+                  </button>
+                )}
               </div>
               <SearchInput
                 placeholder="यादीतून नाव/क्रमांक/गाव शोधा..."
@@ -895,9 +905,20 @@ export default function NclManager() {
                             <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300 font-mono text-[10px] font-bold">
                               #{idx + 1}
                             </span>
-                            <p className="font-bold text-sm text-slate-900 dark:text-white break-words">
-                              {m?.name || 'N/A'}
-                            </p>
+                            {m?.id ? (
+                              <Link
+                                to={`/members/${m.id}`}
+                                title="सभासदाचे प्रोफाईल पहा"
+                                className="inline-flex items-center gap-1 font-bold text-sm text-blue-700 dark:text-blue-400 hover:underline break-words"
+                              >
+                                <span>{m.name}</span>
+                                <ExternalLink size={12} className="shrink-0 opacity-70" />
+                              </Link>
+                            ) : (
+                              <p className="font-bold text-sm text-slate-900 dark:text-white break-words">
+                                {m?.name || 'N/A'}
+                              </p>
+                            )}
                           </div>
                           <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
                             क्र.: {m?.memberNo || 'N/A'} • गाव: {m?.village || 'N/A'} ({r.revenueCircle})
@@ -908,6 +929,24 @@ export default function NclManager() {
                         </div>
 
                         <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => handleMoveRecord(r.id, 'up')}
+                            disabled={isNclSearching || idx === 0}
+                            className="p-2 text-slate-600 dark:text-slate-300 bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 disabled:opacity-35 disabled:cursor-not-allowed rounded-lg transition"
+                            title={isNclSearching ? 'शोध चालू असताना क्रम बदलता येत नाही' : 'वर सरकवा'}
+                          >
+                            <ArrowUp size={14} />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleMoveRecord(r.id, 'down')}
+                            disabled={isNclSearching || idx === filteredNclRecords.length - 1}
+                            className="p-2 text-slate-600 dark:text-slate-300 bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 disabled:opacity-35 disabled:cursor-not-allowed rounded-lg transition"
+                            title={isNclSearching ? 'शोध चालू असताना क्रम बदलता येत नाही' : 'खाली सरकवा'}
+                          >
+                            <ArrowDown size={14} />
+                          </button>
                           <button
                             onClick={() => setEditingRecord(r)}
                             className="p-2 text-blue-600 bg-blue-50 dark:bg-blue-900/30 hover:bg-blue-100 rounded-lg transition"
@@ -995,7 +1034,18 @@ export default function NclManager() {
                         <tr key={r.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40 transition">
                           <td className="p-3 font-mono">{idx + 1}</td>
                           <td className="p-3">
-                            <p className="font-bold text-slate-900 dark:text-white">{m?.name || 'N/A'}</p>
+                            {m?.id ? (
+                              <Link
+                                to={`/members/${m.id}`}
+                                title="सभासदाचे प्रोफाईल पहा"
+                                className="inline-flex items-center gap-1 font-bold text-blue-700 dark:text-blue-400 hover:underline group"
+                              >
+                                <span>{m.name}</span>
+                                <ExternalLink size={12} className="shrink-0 opacity-50 group-hover:opacity-100 transition-opacity" />
+                              </Link>
+                            ) : (
+                              <p className="font-bold text-slate-900 dark:text-white">{m?.name || 'N/A'}</p>
+                            )}
                             <p className="text-[10px] text-slate-400">क्रमांक: {m?.memberNo || 'N/A'} | हिस्से: ₹{formatInr(m?.shareBalance || 0)}</p>
                           </td>
                           <td className="p-3">
@@ -1011,7 +1061,25 @@ export default function NclManager() {
                             <p className="text-[10px] text-slate-400 font-mono">₹{formatInr(totalCash)}</p>
                           </td>
                           <td className="p-3 text-center">
-                            <div className="flex items-center justify-center gap-2">
+                            <div className="flex items-center justify-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => handleMoveRecord(r.id, 'up')}
+                                disabled={isNclSearching || idx === 0}
+                                className="p-1 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-30 disabled:cursor-not-allowed rounded transition"
+                                title={isNclSearching ? 'शोध चालू असताना क्रम बदलता येत नाही' : 'वर सरकवा'}
+                              >
+                                <ArrowUp size={13} />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleMoveRecord(r.id, 'down')}
+                                disabled={isNclSearching || idx === filteredNclRecords.length - 1}
+                                className="p-1 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-30 disabled:cursor-not-allowed rounded transition"
+                                title={isNclSearching ? 'शोध चालू असताना क्रम बदलता येत नाही' : 'खाली सरकवा'}
+                              >
+                                <ArrowDown size={13} />
+                              </button>
                               <button
                                 onClick={() => setEditingRecord(r)}
                                 className="p-1 text-blue-600 hover:bg-blue-50 dark:hover:bg-slate-700 rounded transition"
