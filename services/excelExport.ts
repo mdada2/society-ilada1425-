@@ -1,4 +1,5 @@
 import * as XLSX from 'xlsx';
+import XLSXStyle from 'xlsx-js-style';
 import { Member, Transaction, PaddyDO, DispatchRecord } from '../types';
 import { format } from 'date-fns';
 import { compareLedgerPageAsc } from '../utils/reportExcelBuilders';
@@ -7,87 +8,386 @@ import { compareLedgerPageAsc } from '../utils/reportExcelBuilders';
 // EXCEL EXPORT SERVICE
 // ============================================================================
 
-// --- 1. Export Members to Excel ---
+// --- 1. Export Members to Excel (Import-compatible + styled + village summary) ---
 export const exportMembersToExcel = (members: Member[], returnBlob: boolean = false): void | { blob: Blob, fileName: string } => {
-    // Prepare data for Excel using exact same headers as the Import Template (sorted ascending by खाते पान क्र.)
     const sortedMembers = [...members].sort((a, b) => compareLedgerPageAsc(a.ledgerPageNo, b.ledgerPageNo, a.name, b.name));
-    const data = sortedMembers.map(m => ({
-        'MemberNo': m.memberNo,
-        'Name': m.name,
-        'Designation': m.designation || 'शेतकरी',
-        'Gender': m.gender,
-        'Village': m.village,
-        'MembershipDate': m.membershipDate || '',
-        'Mobile': m.mobile || '',
-        'Category': m.category,
-        'DOB': m.dob || '',
-        'Aadhar': m.aadhar || '',
-        'FarmerId': m.farmerId || '',
-        'PaddyFarmerId': m.paddyFarmerId || '',
-        'OriginalLoanPrincipal': m.loanPrincipal || 0,
-        'OriginalLoanDate': m.originalLoanDate || '',
-        'LastLoanPrincipal': m.loanPrincipal || 0,
-        'LastPaymentDate': m.lastLoanCalculationDate || '',
-        'LoanInterestDue': m.loanInterestDue || 0,
-        'LoanAccountNo': m.loanAccountNo || '',
-        'LoanType': m.loanType || '',
-        'BankAccountNo': m.bankAccountNo || '',
-        'IFSCCode': m.ifscCode || '',
-        'LandArea': m.landArea || '',
-        'SavingsBalance': m.savingsBalance || 0,
-        'ShareBalance': m.shareBalance || 0,
-        'FDBalance': m.fdBalance || 0,
-        'खाते पान क्र.': m.ledgerPageNo || ''
-    }));
 
-    // Create workbook and worksheet
-    const wb = XLSX.utils.book_new();
-    const ws = XLSX.utils.json_to_sheet(data);
-
-    // Set column widths for all 24 columns
-    ws['!cols'] = [
-        { wch: 12 }, // MemberNo
-        { wch: 25 }, // Name
-        { wch: 15 }, // Designation
-        { wch: 10 }, // Gender
-        { wch: 20 }, // Village
-        { wch: 15 }, // MembershipDate
-        { wch: 12 }, // Mobile
-        { wch: 12 }, // Category
-        { wch: 15 }, // DOB
-        { wch: 15 }, // Aadhar
-        { wch: 16 }, // FarmerId
-        { wch: 18 }, // PaddyFarmerId
-        { wch: 20 }, // OriginalLoanPrincipal
-        { wch: 15 }, // OriginalLoanDate
-        { wch: 20 }, // LastLoanPrincipal
-        { wch: 15 }, // LastPaymentDate
-        { wch: 15 }, // LoanInterestDue
-        { wch: 15 }, // LoanAccountNo
-        { wch: 15 }, // LoanType
-        { wch: 15 }, // BankAccountNo
-        { wch: 15 }, // IFSCCode
-        { wch: 12 }, // LandArea
-        { wch: 15 }, // SavingsBalance
-        { wch: 15 }, // ShareBalance
-        { wch: 15 }, // FDBalance
-        { wch: 15 }  // खाते पान क्र.
+    const headers = [
+        'MemberNo',
+        'Name',
+        'NameEn',
+        'Designation',
+        'Gender',
+        'Village',
+        'MembershipDate',
+        'Mobile',
+        'Category',
+        'DOB',
+        'Aadhar',
+        'FarmerId',
+        'PaddyFarmerId',
+        'FarmerType',
+        'OriginalLoanPrincipal',
+        'OriginalLoanDate',
+        'LastLoanPrincipal',
+        'LastPaymentDate',
+        'LoanInterestDue',
+        'TotalLoanDue',
+        'LoanAccountNo',
+        'LoanType',
+        'BankAccountNo',
+        'IFSCCode',
+        'LandArea',
+        'SavingsBalance',
+        'ShareBalance',
+        'FDBalance',
+        'खाते पान क्र.'
     ];
 
-    // Add worksheet to workbook
-    XLSX.utils.book_append_sheet(wb, ws, 'Members');
+    const TEXT_COLS = new Set([0, 7, 10, 11, 12, 20, 22, 23, 28]);
+    const MONEY_COLS = new Set([14, 16, 18, 19, 25, 26, 27]);
+    const LAND_COL = 24;
 
-    // Generate filename with timestamp
+    const THIN_BORDER = {
+        top: { style: 'thin', color: { rgb: 'CBD5E1' } },
+        bottom: { style: 'thin', color: { rgb: 'CBD5E1' } },
+        left: { style: 'thin', color: { rgb: 'CBD5E1' } },
+        right: { style: 'thin', color: { rgb: 'CBD5E1' } }
+    };
+
+    const HEADER_STYLE = {
+        font: { name: 'Calibri', sz: 10, bold: true, color: { rgb: 'FFFFFF' } },
+        fill: { fgColor: { rgb: '1E293B' } },
+        alignment: { horizontal: 'center', vertical: 'center', wrapText: true },
+        border: THIN_BORDER
+    };
+
+    const TOTAL_STYLE_BASE = {
+        font: { name: 'Calibri', sz: 10, bold: true, color: { rgb: '0F172A' } },
+        fill: { fgColor: { rgb: 'FEF3C7' } },
+        border: THIN_BORDER
+    };
+
+    const TITLE_STYLE = {
+        font: { name: 'Calibri', sz: 13, bold: true, color: { rgb: 'FFFFFF' } },
+        fill: { fgColor: { rgb: '065F46' } },
+        alignment: { horizontal: 'center', vertical: 'center' }
+    };
+
+    const aoa: (string | number)[][] = [headers];
+    const villageMap = new Map<string, {
+        village: string;
+        count: number;
+        land: number;
+        principal: number;
+        interest: number;
+        savings: number;
+        shares: number;
+        fd: number;
+    }>();
+
+    sortedMembers.forEach(m => {
+        const principal = Number(m.loanPrincipal) || 0;
+        const interest = Number(m.loanInterestDue) || 0;
+        const totalDue = Number((principal + interest).toFixed(2));
+        const savings = Number(m.savingsBalance) || 0;
+        const shares = Number(m.shareBalance) || 0;
+        const fd = Number(m.fdBalance) || 0;
+        const landNum = parseFloat(String(m.landArea || '0')) || 0;
+        const farmerTypeLabel = m.farmerType === 'Large Farmer'
+            ? 'मोठे कृषक'
+            : m.farmerType === 'Small Farmer'
+                ? 'लहान कृषक'
+                : '';
+
+        aoa.push([
+            String(m.memberNo || ''),
+            m.name || '',
+            m.nameEn || '',
+            m.designation || 'शेतकरी',
+            m.gender || '',
+            m.village || '',
+            m.membershipDate || '',
+            String(m.mobile || ''),
+            m.category || '',
+            m.dob || '',
+            String(m.aadhar || ''),
+            String(m.farmerId || ''),
+            String(m.paddyFarmerId || ''),
+            farmerTypeLabel,
+            principal,
+            m.originalLoanDate || '',
+            principal,
+            m.lastLoanCalculationDate || '',
+            interest,
+            totalDue,
+            String(m.loanAccountNo || ''),
+            m.loanType || '',
+            String(m.bankAccountNo || ''),
+            String(m.ifscCode || ''),
+            landNum > 0 ? Number(landNum.toFixed(2)) : 0,
+            savings,
+            shares,
+            fd,
+            String(m.ledgerPageNo || '')
+        ]);
+
+        const vName = String(m.village || 'इतर').trim() || 'इतर';
+        const vKey = vName.toLowerCase();
+        const prev = villageMap.get(vKey) || {
+            village: vName,
+            count: 0,
+            land: 0,
+            principal: 0,
+            interest: 0,
+            savings: 0,
+            shares: 0,
+            fd: 0
+        };
+        prev.count += 1;
+        prev.land += landNum;
+        prev.principal += principal;
+        prev.interest += interest;
+        prev.savings += savings;
+        prev.shares += shares;
+        prev.fd += fd;
+        villageMap.set(vKey, prev);
+    });
+
+    const wb = XLSXStyle.utils.book_new();
+    const ws = XLSXStyle.utils.aoa_to_sheet(aoa);
+
+    // Style header row
+    for (let c = 0; c < headers.length; c += 1) {
+        const hAddr = XLSXStyle.utils.encode_cell({ r: 0, c });
+        if (ws[hAddr]) ws[hAddr].s = HEADER_STYLE;
+    }
+
+    // Style data rows + enforce Text (@) format on ID/Aadhar/Bank/Mobile columns
+    for (let r = 1; r <= sortedMembers.length; r += 1) {
+        const zebra = r % 2 === 0 ? 'F8FAFC' : undefined;
+        for (let c = 0; c < headers.length; c += 1) {
+            const addr = XLSXStyle.utils.encode_cell({ r, c });
+            const cell = ws[addr];
+            if (!cell) continue;
+            if (TEXT_COLS.has(c)) {
+                cell.t = 's';
+                cell.v = String(cell.v ?? '');
+                cell.z = '@';
+                cell.s = {
+                    font: { name: 'Calibri', sz: 10, color: { rgb: '0F172A' } },
+                    alignment: { horizontal: 'center', vertical: 'center' },
+                    border: THIN_BORDER,
+                    numFmt: '@',
+                    ...(zebra ? { fill: { fgColor: { rgb: zebra } } } : {})
+                };
+            } else if (MONEY_COLS.has(c)) {
+                cell.s = {
+                    font: { name: 'Calibri', sz: 10, bold: c === 19, color: { rgb: '0F172A' } },
+                    alignment: { horizontal: 'right', vertical: 'center' },
+                    border: THIN_BORDER,
+                    numFmt: '#,##0.00',
+                    ...(zebra ? { fill: { fgColor: { rgb: zebra } } } : {})
+                };
+            } else if (c === LAND_COL) {
+                cell.s = {
+                    font: { name: 'Calibri', sz: 10, color: { rgb: '0F172A' } },
+                    alignment: { horizontal: 'right', vertical: 'center' },
+                    border: THIN_BORDER,
+                    numFmt: '0.00',
+                    ...(zebra ? { fill: { fgColor: { rgb: zebra } } } : {})
+                };
+            } else {
+                const isLeft = c === 1 || c === 2 || c === 5;
+                cell.s = {
+                    font: { name: 'Calibri', sz: 10, bold: c === 1, color: { rgb: '0F172A' } },
+                    alignment: { horizontal: isLeft ? 'left' : 'center', vertical: 'center', wrapText: isLeft },
+                    border: THIN_BORDER,
+                    ...(zebra ? { fill: { fgColor: { rgb: zebra } } } : {})
+                };
+            }
+        }
+    }
+
+    // Total row (leave MemberNo blank so Excel Import safely ignores this row if re-imported)
+    const totalRowIdx = sortedMembers.length + 1;
+    const hasRows = sortedMembers.length > 0;
+    const lastDataRow = sortedMembers.length + 1; // 1-indexed Excel row
+    for (let c = 0; c < headers.length; c += 1) {
+        const colLetter = XLSXStyle.utils.encode_col(c);
+        let cell: XLSXStyle.CellObject = { t: 's', v: '' };
+        let align: 'left' | 'center' | 'right' = 'center';
+        let numFmt: string | undefined;
+
+        if (c === 1) {
+            cell = { t: 's', v: `एकूण (${sortedMembers.length} सभासद)` };
+            align = 'left';
+        } else if (hasRows && (MONEY_COLS.has(c) || c === LAND_COL)) {
+            cell = { t: 'n', f: `SUM(${colLetter}2:${colLetter}${lastDataRow})` };
+            align = 'right';
+            numFmt = c === LAND_COL ? '0.00' : '#,##0.00';
+        } else if (MONEY_COLS.has(c) || c === LAND_COL) {
+            cell = { t: 'n', v: 0 };
+            align = 'right';
+            numFmt = c === LAND_COL ? '0.00' : '#,##0.00';
+        }
+
+        ws[XLSXStyle.utils.encode_cell({ r: totalRowIdx, c })] = {
+            ...cell,
+            s: {
+                ...TOTAL_STYLE_BASE,
+                alignment: { horizontal: align, vertical: 'center' },
+                ...(numFmt ? { numFmt } : {})
+            }
+        };
+    }
+
+    ws['!ref'] = XLSXStyle.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: totalRowIdx, c: headers.length - 1 } });
+    ws['!rows'] = [{ hpt: 28 }];
+    ws['!autofilter'] = { ref: `A1:${XLSXStyle.utils.encode_col(headers.length - 1)}${Math.max(1, totalRowIdx)}` };
+    ws['!cols'] = [
+        { wch: 11 }, // MemberNo
+        { wch: 26 }, // Name
+        { wch: 24 }, // NameEn
+        { wch: 14 }, // Designation
+        { wch: 9 },  // Gender
+        { wch: 18 }, // Village
+        { wch: 14 }, // MembershipDate
+        { wch: 13 }, // Mobile
+        { wch: 10 }, // Category
+        { wch: 13 }, // DOB
+        { wch: 15 }, // Aadhar
+        { wch: 17 }, // FarmerId
+        { wch: 19 }, // PaddyFarmerId
+        { wch: 13 }, // FarmerType
+        { wch: 18 }, // OriginalLoanPrincipal
+        { wch: 15 }, // OriginalLoanDate
+        { wch: 17 }, // LastLoanPrincipal
+        { wch: 14 }, // LastPaymentDate
+        { wch: 15 }, // LoanInterestDue
+        { wch: 15 }, // TotalLoanDue
+        { wch: 16 }, // LoanAccountNo
+        { wch: 13 }, // LoanType
+        { wch: 18 }, // BankAccountNo
+        { wch: 13 }, // IFSCCode
+        { wch: 11 }, // LandArea
+        { wch: 14 }, // SavingsBalance
+        { wch: 13 }, // ShareBalance
+        { wch: 13 }, // FDBalance
+        { wch: 13 }  // खाते पान क्र.
+    ];
+
+    XLSXStyle.utils.book_append_sheet(wb, ws, 'Members');
+
+    // --- Sheet 2: गावनिहाय गोषवारा ---
+    const villageRows = Array.from(villageMap.values()).sort((a, b) => a.village.localeCompare(b.village, 'mr'));
+    const s2Headers = [
+        'अ.क्र.',
+        'गाव',
+        'सभासद संख्या',
+        'एकूण जमीन (एकर)',
+        'कर्ज मुद्दल (₹)',
+        'कर्ज व्याज (₹)',
+        'एकूण कर्ज बाकी (₹)',
+        'बचत (₹)',
+        'हिस्से (₹)',
+        'FD (₹)'
+    ];
+    const s2Title = `गावनिहाय सभासद व कर्ज-ठेव गोषवारा (${format(new Date(), 'dd-MM-yyyy')})`;
+    const s2Aoa: (string | number)[][] = [[s2Title], [], s2Headers];
+    villageRows.forEach((v, idx) => {
+        s2Aoa.push([
+            idx + 1,
+            v.village,
+            v.count,
+            Number(v.land.toFixed(2)),
+            Number(v.principal.toFixed(2)),
+            Number(v.interest.toFixed(2)),
+            Number((v.principal + v.interest).toFixed(2)),
+            Number(v.savings.toFixed(2)),
+            Number(v.shares.toFixed(2)),
+            Number(v.fd.toFixed(2))
+        ]);
+    });
+
+    const ws2 = XLSXStyle.utils.aoa_to_sheet(s2Aoa);
+    ws2['!merges'] = [{ s: { r: 0, c: 0 }, e: { r: 0, c: s2Headers.length - 1 } }];
+    for (let c = 0; c < s2Headers.length; c += 1) {
+        ws2[XLSXStyle.utils.encode_cell({ r: 0, c })] = { t: 's', v: c === 0 ? s2Title : '', s: TITLE_STYLE };
+        const hAddr = XLSXStyle.utils.encode_cell({ r: 2, c });
+        if (ws2[hAddr]) ws2[hAddr].s = HEADER_STYLE;
+    }
+
+    for (let i = 0; i < villageRows.length; i += 1) {
+        const rIdx = 3 + i;
+        const zebra = i % 2 === 1 ? 'F8FAFC' : undefined;
+        for (let c = 0; c < s2Headers.length; c += 1) {
+            const addr = XLSXStyle.utils.encode_cell({ r: rIdx, c });
+            if (!ws2[addr]) continue;
+            ws2[addr].s = {
+                font: { name: 'Calibri', sz: 10, bold: c === 1 || c === 6, color: { rgb: '0F172A' } },
+                alignment: { horizontal: c === 0 ? 'center' : c === 1 ? 'left' : 'right', vertical: 'center' },
+                border: THIN_BORDER,
+                ...(c === 2 ? { numFmt: '#,##0' } : c === 3 ? { numFmt: '0.00' } : c >= 4 ? { numFmt: '#,##0.00' } : {}),
+                ...(zebra ? { fill: { fgColor: { rgb: zebra } } } : {})
+            };
+        }
+    }
+
+    const s2TotalIdx = 3 + villageRows.length;
+    const s2Has = villageRows.length > 0;
+    const s2Last = 3 + villageRows.length; // 1-indexed Excel row
+    for (let c = 0; c < s2Headers.length; c += 1) {
+        const colLetter = XLSXStyle.utils.encode_col(c);
+        let cell: XLSXStyle.CellObject = { t: 's', v: '' };
+        let align: 'left' | 'center' | 'right' = 'right';
+        let numFmt: string | undefined;
+        if (c === 0) {
+            align = 'center';
+        } else if (c === 1) {
+            cell = { t: 's', v: `एकूण (${villageRows.length} गावे)` };
+            align = 'left';
+        } else {
+            cell = s2Has ? { t: 'n', f: `SUM(${colLetter}4:${colLetter}${s2Last})` } : { t: 'n', v: 0 };
+            numFmt = c === 2 ? '#,##0' : c === 3 ? '0.00' : '#,##0.00';
+        }
+        ws2[XLSXStyle.utils.encode_cell({ r: s2TotalIdx, c })] = {
+            ...cell,
+            s: {
+                ...TOTAL_STYLE_BASE,
+                alignment: { horizontal: align, vertical: 'center' },
+                ...(numFmt ? { numFmt } : {})
+            }
+        };
+    }
+
+    ws2['!ref'] = XLSXStyle.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: s2TotalIdx, c: s2Headers.length - 1 } });
+    ws2['!rows'] = [{ hpt: 26 }, { hpt: 8 }, { hpt: 26 }];
+    ws2['!autofilter'] = { ref: `A3:J${Math.max(3, s2TotalIdx)}` };
+    ws2['!cols'] = [
+        { wch: 7 },  // अ.क्र.
+        { wch: 22 }, // गाव
+        { wch: 14 }, // सभासद संख्या
+        { wch: 15 }, // एकूण जमीन
+        { wch: 16 }, // कर्ज मुद्दल
+        { wch: 15 }, // कर्ज व्याज
+        { wch: 18 }, // एकूण कर्ज बाकी
+        { wch: 14 }, // बचत
+        { wch: 14 }, // हिस्से
+        { wch: 14 }  // FD
+    ];
+
+    XLSXStyle.utils.book_append_sheet(wb, ws2, 'गावनिहाय गोषवारा');
+
     const fileName = `Members_${format(new Date(), 'yyyy-MM-dd_HHmmss')}.xlsx`;
 
     if (returnBlob) {
-        const wbout = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
+        const wbout = XLSXStyle.write(wb, { bookType: 'xlsx', type: 'array' });
         const blob = new Blob([wbout], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
         return { blob, fileName };
     }
 
-    // Write file
-    XLSX.writeFile(wb, fileName);
+    XLSXStyle.writeFile(wb, fileName);
 };
 
 // --- 2. Export Transactions to Excel ---

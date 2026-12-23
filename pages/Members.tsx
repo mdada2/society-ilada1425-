@@ -1729,7 +1729,10 @@ const Members = () => {
 
           <button
             onClick={async () => {
-              exportMembersToExcel(filteredMembers);
+              const result = exportMembersToExcel(filteredMembers, true);
+              if (result && 'blob' in result) {
+                await downloadBlob(result.blob, result.fileName);
+              }
               await showConfirm({
                 title: 'Export Successful!',
                 titleMr: 'एक्सपोर्ट यशस्वी झाले!',
