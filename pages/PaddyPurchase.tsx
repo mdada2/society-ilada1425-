@@ -2990,7 +2990,12 @@ ${sectionBlock}${remarksLine}`;
                                         </button>
                                         <button
                                             type="button"
-                                            onClick={() => syncNoPurchaseText(noPurchaseDate, noPurchaseCenter, noPurchaseReason, 'farmer_kata_band', noPurchaseDayWord)}
+                                            onClick={() => {
+                                                const d = new Date();
+                                                if (noPurchaseDayWord === 'उद्या') d.setDate(d.getDate() + 1);
+                                                const autoDate = format(d, 'yyyy-MM-dd');
+                                                syncNoPurchaseText(autoDate, noPurchaseCenter, noPurchaseReason, 'farmer_kata_band', noPurchaseDayWord);
+                                            }}
                                             className={`px-3 py-2 rounded-lg border text-xs font-bold transition ${
                                                 noPurchaseTemplate === 'farmer_kata_band'
                                                     ? 'bg-rose-600 text-white border-rose-600 shadow-sm'
@@ -3009,7 +3014,12 @@ ${sectionBlock}${remarksLine}`;
                                             <button
                                                 key={dw}
                                                 type="button"
-                                                onClick={() => syncNoPurchaseText(noPurchaseDate, noPurchaseCenter, noPurchaseReason, noPurchaseTemplate, dw)}
+                                                onClick={() => {
+                                                    const d = new Date();
+                                                    if (dw === 'उद्या') d.setDate(d.getDate() + 1);
+                                                    const autoDate = format(d, 'yyyy-MM-dd');
+                                                    syncNoPurchaseText(autoDate, noPurchaseCenter, noPurchaseReason, noPurchaseTemplate, dw);
+                                                }}
                                                 className={`px-3 py-1 rounded-full border text-xs font-bold transition ${
                                                     noPurchaseDayWord === dw
                                                         ? 'bg-amber-600 text-white border-amber-600'
