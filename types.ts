@@ -582,6 +582,20 @@ export interface CurrentUserAccess {
   canManageFinanceSensitive: boolean;
 }
 
+export type PaddyStorageLocation = 'godown' | 'shed' | 'open';
+
+export interface PaddyStockShift {
+  id: string;
+  date: string;           // yyyy-MM-dd
+  season: string;         // e.g. '26K'
+  fromLocation: PaddyStorageLocation;
+  toLocation: PaddyStorageLocation;
+  bags: number;
+  weightQtl: number;
+  remarks?: string;
+  createdAt: number;
+}
+
 export type PaddyShareSectionKey = 'total_bags' | 'total_weight' | 'godown' | 'shed' | 'open';
 
 export interface AppSettings {
@@ -614,6 +628,7 @@ export interface AppSettings {
       oldBags?: boolean;
       usedOnceBags?: boolean;
     };
+    stockShifts?: PaddyStockShift[]; // Location transfers (Godown/Shed/Open) without altering historical purchases
     mspCommonPerQtl?: number;    // Default / fallback Common Paddy MSP (₹/Qtl)
     mspGradeAPerQtl?: number;    // Default / fallback Grade-A Paddy MSP (₹/Qtl)
     formAOrgHeader?: string;     // Saved Form A/F/G letterhead / sub-regional office line

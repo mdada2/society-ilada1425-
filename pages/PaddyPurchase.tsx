@@ -9,11 +9,17 @@ import {
     Archive, Check, Calculator, ShieldCheck, Warehouse, Lock, Unlock,
     ChevronUp, ChevronDown, Calendar, CalendarOff, Filter, Download, FileSpreadsheet,
     RotateCcw, Image as ImageIcon, MessageSquare, Users, Package, Receipt,
-    ArrowUp, ArrowDown, Send
+    ArrowUp, ArrowDown, Send, ArrowLeftRight
 } from 'lucide-react';
 import SearchInput from '../components/SearchInput';
-import { PaddyPurchaseRecord, PaddySeason, PaddyShareSectionKey } from '../types';
+import { PaddyPurchaseRecord, PaddySeason, PaddyShareSectionKey, PaddyStockShift, PaddyStorageLocation } from '../types';
 import { computePaddyStockSummary } from '../utils/paddyStockUtils';
+import {
+    PADDY_LOCATION_LABELS_MR,
+    applyPaddyStockShifts,
+    getCapacityStatus,
+    validatePaddyStockShift
+} from '../utils/paddyStockShiftUtils';
 import {
     DEFAULT_PADDY_SHARE_SECTION_ORDER,
     PADDY_SHARE_SECTION_LABELS,
@@ -117,7 +123,7 @@ const PaddyPurchase = () => {
         settings, updateSettings, currentAccess
     } = useApp();
     const isAdminUser = currentAccess?.isAdmin !== false;
-    const { showToast } = useDialog();
+    const { showToast, showConfirm } = useDialog();
 
     // Settings & Calculator UI State
     const [showSettings, setShowSettings] = useState(false);
@@ -156,6 +162,7 @@ const PaddyPurchase = () => {
     // Delete Security State
     const [showDeleteModal, setShowDeleteModal] = useState(false);
     const [recordToDelete, setRecordToDelete] = useState<string | null>(null);
+    const [shiftToDelete, setShiftToDelete] = useState<PaddyStockShift | null>(null);
     const [deletePin, setDeletePin] = useState('');
     const [deleteError, setDeleteError] = useState('');
 
@@ -252,6 +259,16 @@ const PaddyPurchase = () => {
     const isNewLocked = Boolean(settings.paddySettings?.bagRowLocks?.newBags);
     const isOldLocked = Boolean(settings.paddySettings?.bagRowLocks?.oldBags);
     const isUsedOnceLocked = settings.paddySettings?.bagRowLocks?.usedOnceBags ?? true;
+
+    // Stock Shift modal state (location transfers without altering historical purchases)
+    const stockShifts = settings.paddySettings?.stockShifts || [];
+    const [showShiftModal, setShowShiftModal] = useState(false);
+    const [shiftDate, setShiftDate] = useState(() => format(new Date(), 'yyyy-MM-dd'));
+    const [shiftFrom, setShiftFrom] = useState<PaddyStorageLocation>('open');
+    const [shiftTo, setShiftTo] = useState<PaddyStorageLocation>('shed');
+    const [shiftBags, setShiftBags] = useState<number | ''>('');
+    const [shiftRemarks, setShiftRemarks] = useState('');
+    const shiftDateRef = useRef<HTMLInputElement>(null);
 
     const toggleBagRowLock = (rowKey: 'newBags' | 'oldBags' | 'usedOnceBags') => {
         const currentLocks = {
@@ -718,13 +735,27 @@ ${sectionBlock}${remarksLine}`;
             excludePurchaseId: editingId,
         });
 
+        const shifted = applyPaddyStockShifts(
+            {
+                godown: Math.max(0, summary.godown.bags),
+                shed: Math.max(0, summary.shed.bags),
+                open: Math.max(0, summary.open.bags),
+            },
+            stockShifts,
+            currentSeasonCode || 'all',
+            bagWeightQtl
+        );
+
         return {
-            godown: Math.max(0, summary.godown.bags),
-            godownWeight: Math.max(0, summary.godown.weight),
-            shed: Math.max(0, summary.shed.bags),
-            shedWeight: Math.max(0, summary.shed.weight),
-            open: Math.max(0, summary.open.bags),
-            openWeight: Math.max(0, summary.open.weight),
+            godown: shifted.godown,
+            godownWeight: Math.max(0, Number((summary.godown.weight + shifted.godownWeightDelta).toFixed(2))),
+            shed: shifted.shed,
+            shedWeight: Math.max(0, Number((summary.shed.weight + shifted.shedWeightDelta).toFixed(2))),
+            open: shifted.open,
+            openWeight: Math.max(0, Number((summary.open.weight + shifted.openWeightDelta).toFixed(2))),
+            shiftCount: shifted.relevantShifts.length,
+            totalShiftBags: shifted.totalShiftBags,
+            seasonShifts: shifted.relevantShifts,
             newBags: purchasesSum.newBags,
             newWeight: purchasesSum.newWeight,
             oldBags: purchasesSum.oldBags,
@@ -736,7 +767,53 @@ ${sectionBlock}${remarksLine}`;
             grossBags: purchasesSum.grossBags,
             grossWeight: purchasesSum.grossWeight,
         };
-    }, [paddyPurchases, dispatches, inventoryAdjustments, paddySeasons, currentSeasonCode, editingId]);
+    }, [paddyPurchases, dispatches, inventoryAdjustments, paddySeasons, currentSeasonCode, editingId, stockShifts, bagWeightQtl]);
+
+    const handleSaveStockShift = () => {
+        const bagsNum = Math.round(Number(shiftBags) || 0);
+        const validation = validatePaddyStockShift(
+            { fromLocation: shiftFrom, toLocation: shiftTo, bags: bagsNum },
+            { godown: currentStocks.godown, shed: currentStocks.shed, open: currentStocks.open }
+        );
+        if (!validation.ok) {
+            showToast(validation.errorMr || 'अवैध स्थलांतर नोंद.', 'warning');
+            return;
+        }
+        const newShift: PaddyStockShift = {
+            id: `shift_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+            date: shiftDate || format(new Date(), 'yyyy-MM-dd'),
+            season: currentSeasonCode || 'all',
+            fromLocation: shiftFrom,
+            toLocation: shiftTo,
+            bags: bagsNum,
+            weightQtl: Number((bagsNum * bagWeightQtl).toFixed(2)),
+            remarks: shiftRemarks.trim() || undefined,
+            createdAt: Date.now()
+        };
+        updateSettings({
+            paddySettings: {
+                ...settings.paddySettings,
+                godownCapacity,
+                shedCapacity,
+                stockShifts: [newShift, ...stockShifts]
+            }
+        });
+        setShiftBags('');
+        setShiftRemarks('');
+        showToast(
+            `${bagsNum} पोती ${PADDY_LOCATION_LABELS_MR[shiftFrom]} → ${PADDY_LOCATION_LABELS_MR[shiftTo]} स्थलांतरित झाली!`,
+            'success',
+            'साठा स्थलांतर जतन'
+        );
+    };
+
+    const handleDeleteStockShift = (shift: PaddyStockShift) => {
+        setRecordToDelete(null);
+        setShiftToDelete(shift);
+        setDeletePin('');
+        setDeleteError('');
+        setShowDeleteModal(true);
+    };
 
     const remainingGodown = Math.max(0, godownCapacity - currentStocks.godown);
     const remainingShed = Math.max(0, shedCapacity - currentStocks.shed);
@@ -797,14 +874,30 @@ ${sectionBlock}${remarksLine}`;
     };
 
     const confirmDelete = () => {
-        if (deletePin === settings.securityPin && recordToDelete) {
-            deletePaddyPurchase(recordToDelete);
-            setShowDeleteModal(false);
-            setRecordToDelete(null);
-            showToast('खरेदी नोंद काढून टाकली!', 'success', 'डिलीट पूर्ण');
-        } else {
-            setDeleteError("चुकीचा पिन! (Incorrect PIN)");
+        if (deletePin === settings.securityPin) {
+            if (shiftToDelete) {
+                updateSettings({
+                    paddySettings: {
+                        ...settings.paddySettings,
+                        godownCapacity,
+                        shedCapacity,
+                        stockShifts: stockShifts.filter(s => s.id !== shiftToDelete.id)
+                    }
+                });
+                setShowDeleteModal(false);
+                setShiftToDelete(null);
+                showToast('स्थलांतर नोंद काढून टाकली!', 'success', 'डिलीट पूर्ण');
+                return;
+            }
+            if (recordToDelete) {
+                deletePaddyPurchase(recordToDelete);
+                setShowDeleteModal(false);
+                setRecordToDelete(null);
+                showToast('खरेदी नोंद काढून टाकली!', 'success', 'डिलीट पूर्ण');
+                return;
+            }
         }
+        setDeleteError("चुकीचा पिन! (Incorrect PIN)");
     };
 
     const handleSubmit = (e: React.FormEvent) => {
@@ -1265,7 +1358,19 @@ ${sectionBlock}${remarksLine}`;
                 <div className="p-3.5 bg-white dark:bg-slate-800 rounded-xl border dark:border-slate-700 shadow-sm">
                     <div className="flex items-center justify-between text-xs font-bold text-slate-500 dark:text-slate-400 mb-1">
                         <span>शिल्लक साठा (Net Stock)</span>
-                        <Warehouse size={14} className="text-indigo-500" />
+                        <button
+                            type="button"
+                            onClick={() => setShowShiftModal(true)}
+                            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-900/40 dark:hover:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300 text-[10px] font-bold transition"
+                            title="जुन्या खरेदी नोंदी न बदलता गोदाम / शेड / उघड्यावरील साठा स्थलांतरित करा"
+                        >
+                            <ArrowLeftRight size={11} /> स्थलांतर
+                            {currentStocks.shiftCount > 0 && (
+                                <span className="px-1 rounded bg-indigo-600 text-white text-[9px] font-mono">
+                                    {currentStocks.shiftCount}
+                                </span>
+                            )}
+                        </button>
                     </div>
                     <p className="text-lg font-black text-indigo-600 dark:text-indigo-400">
                         {(currentStocks.godown + currentStocks.shed + currentStocks.open).toLocaleString()} पोते
@@ -1629,9 +1734,19 @@ ${sectionBlock}${remarksLine}`;
                                     {godownCapacity} Bags
                                 </div>
                             )}
-                            <div className="mt-2 text-[10px] text-slate-500 uppercase font-bold flex justify-between">
+                            <div className="mt-2 text-[10px] text-slate-500 uppercase font-bold flex justify-between items-center gap-2">
                                 <span>Stock: {currentStocks.godown}</span>
-                                <span className="text-green-600">Free: {Math.max(0, (isEditingCapacities ? (Number(tempGodownCap) || 0) : godownCapacity) - currentStocks.godown)}</span>
+                                {(() => {
+                                    const cap = isEditingCapacities ? (Number(tempGodownCap) || 0) : godownCapacity;
+                                    const status = getCapacityStatus(currentStocks.godown, cap);
+                                    return status.isOver ? (
+                                        <span className="px-1.5 py-0.5 rounded bg-rose-100 dark:bg-rose-900/40 text-rose-700 dark:text-rose-300 font-bold">
+                                            +{status.over} जास्त (Over)
+                                        </span>
+                                    ) : (
+                                        <span className="text-green-600">Free: {status.free}</span>
+                                    );
+                                })()}
                             </div>
                         </div>
 
@@ -1654,9 +1769,19 @@ ${sectionBlock}${remarksLine}`;
                                     {shedCapacity} Bags
                                 </div>
                             )}
-                            <div className="mt-2 text-[10px] text-slate-500 uppercase font-bold flex justify-between">
+                            <div className="mt-2 text-[10px] text-slate-500 uppercase font-bold flex justify-between items-center gap-2">
                                 <span>Stock: {currentStocks.shed}</span>
-                                <span className="text-green-600">Free: {Math.max(0, (isEditingCapacities ? (Number(tempShedCap) || 0) : shedCapacity) - currentStocks.shed)}</span>
+                                {(() => {
+                                    const cap = isEditingCapacities ? (Number(tempShedCap) || 0) : shedCapacity;
+                                    const status = getCapacityStatus(currentStocks.shed, cap);
+                                    return status.isOver ? (
+                                        <span className="px-1.5 py-0.5 rounded bg-rose-100 dark:bg-rose-900/40 text-rose-700 dark:text-rose-300 font-bold">
+                                            +{status.over} जास्त (Over)
+                                        </span>
+                                    ) : (
+                                        <span className="text-green-600">Free: {status.free}</span>
+                                    );
+                                })()}
                             </div>
                         </div>
 
@@ -2990,7 +3115,11 @@ ${sectionBlock}${remarksLine}`;
                                 <ShieldCheck size={32} />
                             </div>
                             <h3 className="text-xl font-bold text-slate-800 dark:text-white">Security Check</h3>
-                            <p className="text-slate-500 dark:text-slate-400 mt-1 text-sm">ही नोंद काढून टाकण्यासाठी Security PIN टाका.</p>
+                            <p className="text-slate-500 dark:text-slate-400 mt-1 text-sm">
+                                {shiftToDelete
+                                    ? `${shiftToDelete.bags} पोती (${PADDY_LOCATION_LABELS_MR[shiftToDelete.fromLocation]} → ${PADDY_LOCATION_LABELS_MR[shiftToDelete.toLocation]}) ही स्थलांतर नोंद काढण्यासाठी Admin Security PIN टाका.`
+                                    : 'ही नोंद काढून टाकण्यासाठी Security PIN टाका.'}
+                            </p>
                         </div>
 
                         <div className="space-y-4">
@@ -3008,7 +3137,11 @@ ${sectionBlock}${remarksLine}`;
 
                             <div className="flex gap-3">
                                 <button
-                                    onClick={() => setShowDeleteModal(false)}
+                                    onClick={() => {
+                                        setShowDeleteModal(false);
+                                        setShiftToDelete(null);
+                                        setRecordToDelete(null);
+                                    }}
                                     className="flex-1 py-2 border dark:border-slate-600 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700"
                                 >
                                     Cancel
@@ -3023,6 +3156,227 @@ ${sectionBlock}${remarksLine}`;
                         </div>
                     </div>
                 </div>
+            )}
+            {/* Stock Shift Modal (Godown / Shed / Open transfers without altering past purchases) */}
+            {showShiftModal && createPortal(
+                <div className="fixed inset-0 z-[100] bg-black/50 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4">
+                    <div className="bg-white dark:bg-slate-800 rounded-2xl shadow-2xl border dark:border-slate-700 w-full max-w-lg max-h-[92vh] overflow-y-auto">
+                        <div className="p-4 border-b dark:border-slate-700 flex items-center justify-between sticky top-0 bg-white dark:bg-slate-800 z-10">
+                            <div>
+                                <h3 className="font-bold text-slate-800 dark:text-white flex items-center gap-2 text-sm sm:text-base">
+                                    <ArrowLeftRight size={18} className="text-indigo-600" /> साठा स्थलांतर (Stock Shift)
+                                </h3>
+                                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                                    जुन्या खरेदी नोंदी न बदलता फक्त भौतिक साठ्याची जागा बदला ({currentSeasonCode || 'All'})
+                                </p>
+                            </div>
+                            <button
+                                type="button"
+                                onClick={() => setShowShiftModal(false)}
+                                className="p-1.5 text-slate-400 hover:text-red-500 rounded-lg transition"
+                            >
+                                <X size={18} />
+                            </button>
+                        </div>
+
+                        <div className="p-4 space-y-4">
+                            {/* Current Net Stock Strip */}
+                            <div className="grid grid-cols-3 gap-2 text-center">
+                                {(['godown', 'shed', 'open'] as PaddyStorageLocation[]).map(loc => {
+                                    const val = currentStocks[loc];
+                                    const cap = loc === 'godown' ? godownCapacity : loc === 'shed' ? shedCapacity : 0;
+                                    const st = cap > 0 ? getCapacityStatus(val, cap) : null;
+                                    return (
+                                        <div
+                                            key={loc}
+                                            className="p-2 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-700"
+                                        >
+                                            <div className="text-[10px] font-bold text-slate-500 dark:text-slate-400">
+                                                {PADDY_LOCATION_LABELS_MR[loc]}
+                                            </div>
+                                            <div className="text-sm font-black text-slate-800 dark:text-white font-mono">
+                                                {val.toLocaleString()}
+                                            </div>
+                                            {st && (
+                                                <div className={`text-[9px] font-bold ${st.isOver ? 'text-rose-600 dark:text-rose-400' : 'text-emerald-600 dark:text-emerald-400'}`}>
+                                                    {st.isOver ? `+${st.over} जास्त` : `Free: ${st.free}`}
+                                                </div>
+                                            )}
+                                        </div>
+                                    );
+                                })}
+                            </div>
+
+                            {/* New Shift Form */}
+                            <div className="bg-indigo-50/50 dark:bg-indigo-950/20 rounded-xl border border-indigo-200/70 dark:border-indigo-900/60 p-3 space-y-3">
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                                    <div>
+                                        <label className="block text-[10px] font-bold text-slate-600 dark:text-slate-300 mb-1">
+                                            स्थलांतर दिनांक
+                                        </label>
+                                        <div className="relative flex items-center">
+                                            <input
+                                                ref={shiftDateRef}
+                                                type="date"
+                                                value={shiftDate}
+                                                onChange={e => setShiftDate(e.target.value)}
+                                                className="date-input-with-custom-icon w-full pl-2.5 pr-8 py-1.5 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-xs text-slate-800 dark:text-white"
+                                            />
+                                            <button
+                                                type="button"
+                                                onClick={() => shiftDateRef.current?.showPicker?.()}
+                                                className="absolute right-2 text-slate-500 hover:text-indigo-600"
+                                                aria-label="दिनांक निवडा"
+                                            >
+                                                <Calendar size={14} />
+                                            </button>
+                                        </div>
+                                    </div>
+                                    <div>
+                                        <label className="block text-[10px] font-bold text-slate-600 dark:text-slate-300 mb-1">
+                                            पोती संख्या {Number(shiftBags) > 0 && (
+                                                <span className="text-indigo-600 dark:text-indigo-400 font-mono">
+                                                    ({(Number(shiftBags) * bagWeightQtl).toFixed(2)} Qtl)
+                                                </span>
+                                            )}
+                                        </label>
+                                        <input
+                                            type="number"
+                                            min={1}
+                                            value={shiftBags}
+                                            onChange={e => setShiftBags(e.target.value === '' ? '' : Number(e.target.value))}
+                                            placeholder="उदा. 200"
+                                            className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-xs font-bold text-slate-800 dark:text-white"
+                                        />
+                                    </div>
+                                </div>
+
+                                <div className="grid grid-cols-[1fr_auto_1fr] items-end gap-2">
+                                    <div>
+                                        <label className="block text-[10px] font-bold text-slate-600 dark:text-slate-300 mb-1">
+                                            कुठून (From)
+                                        </label>
+                                        <select
+                                            value={shiftFrom}
+                                            onChange={e => setShiftFrom(e.target.value as PaddyStorageLocation)}
+                                            className="w-full px-2 py-1.5 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-xs font-bold text-slate-800 dark:text-white"
+                                        >
+                                            {(['open', 'shed', 'godown'] as PaddyStorageLocation[]).map(loc => (
+                                                <option key={loc} value={loc}>
+                                                    {PADDY_LOCATION_LABELS_MR[loc]} ({currentStocks[loc]})
+                                                </option>
+                                            ))}
+                                        </select>
+                                    </div>
+
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            setShiftFrom(shiftTo);
+                                            setShiftTo(shiftFrom);
+                                        }}
+                                        className="p-2 rounded-lg bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-indigo-600 hover:bg-indigo-50 transition"
+                                        title="अदलाबदल करा"
+                                    >
+                                        <ArrowLeftRight size={14} />
+                                    </button>
+
+                                    <div>
+                                        <label className="block text-[10px] font-bold text-slate-600 dark:text-slate-300 mb-1">
+                                            कुठे (To)
+                                        </label>
+                                        <select
+                                            value={shiftTo}
+                                            onChange={e => setShiftTo(e.target.value as PaddyStorageLocation)}
+                                            className="w-full px-2 py-1.5 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-xs font-bold text-slate-800 dark:text-white"
+                                        >
+                                            {(['godown', 'shed', 'open'] as PaddyStorageLocation[]).map(loc => (
+                                                <option key={loc} value={loc}>
+                                                    {PADDY_LOCATION_LABELS_MR[loc]} ({currentStocks[loc]})
+                                                </option>
+                                            ))}
+                                        </select>
+                                    </div>
+                                </div>
+
+                                <div>
+                                    <label className="block text-[10px] font-bold text-slate-600 dark:text-slate-300 mb-1">
+                                        टीप / कारण (ऐच्छिक)
+                                    </label>
+                                    <input
+                                        type="text"
+                                        value={shiftRemarks}
+                                        onChange={e => setShiftRemarks(e.target.value)}
+                                        placeholder="उदा. शेडमध्ये रिकामी जागा असल्याने उघड्यावरून हलवले"
+                                        className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-xs text-slate-800 dark:text-white"
+                                    />
+                                </div>
+
+                                <button
+                                    type="button"
+                                    onClick={handleSaveStockShift}
+                                    className="w-full py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold flex items-center justify-center gap-1.5 shadow-sm transition"
+                                >
+                                    <Save size={14} /> स्थलांतर जतन करा (Cloud Sync)
+                                </button>
+                            </div>
+
+                            {/* Season Shift History */}
+                            <div>
+                                <div className="flex items-center justify-between mb-2">
+                                    <h4 className="text-xs font-bold text-slate-700 dark:text-slate-200">
+                                        स्थलांतर इतिहास ({currentStocks.seasonShifts.length})
+                                    </h4>
+                                    {currentStocks.totalShiftBags > 0 && (
+                                        <span className="text-[10px] font-bold text-indigo-600 dark:text-indigo-400">
+                                            एकूण हलवलेली: {currentStocks.totalShiftBags.toLocaleString()} पोती
+                                        </span>
+                                    )}
+                                </div>
+                                {currentStocks.seasonShifts.length === 0 ? (
+                                    <div className="p-4 text-center text-xs text-slate-400 bg-slate-50 dark:bg-slate-900/40 rounded-xl border border-dashed border-slate-300 dark:border-slate-700">
+                                        या हंगामात अद्याप कोणतीही स्थलांतर नोंद नाही.
+                                    </div>
+                                ) : (
+                                    <div className="space-y-1.5 max-h-52 overflow-y-auto pr-1">
+                                        {currentStocks.seasonShifts.map(s => (
+                                            <div
+                                                key={s.id}
+                                                className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-700 flex items-center justify-between gap-2 text-xs"
+                                            >
+                                                <div className="min-w-0">
+                                                    <div className="flex items-center gap-1.5 flex-wrap font-bold text-slate-800 dark:text-white">
+                                                        <span>{PADDY_LOCATION_LABELS_MR[s.fromLocation]}</span>
+                                                        <span className="text-indigo-600">→</span>
+                                                        <span>{PADDY_LOCATION_LABELS_MR[s.toLocation]}</span>
+                                                        <span className="px-1.5 py-0.5 rounded bg-indigo-100 dark:bg-indigo-900/40 text-indigo-700 dark:text-indigo-300 font-mono text-[10px]">
+                                                            {s.bags} पोती ({s.weightQtl.toFixed(2)} Qtl)
+                                                        </span>
+                                                    </div>
+                                                    <div className="text-[10px] text-slate-500 mt-0.5">
+                                                        दि. {formatWhatsAppDate(s.date)}
+                                                        {s.remarks ? ` • ${s.remarks}` : ''}
+                                                    </div>
+                                                </div>
+                                                {currentAccess?.canEdit !== false && (
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => handleDeleteStockShift(s)}
+                                                        className="p-1.5 text-red-500 hover:bg-red-50 dark:hover:bg-red-900/30 rounded-lg shrink-0"
+                                                        title="नोंद काढा"
+                                                    >
+                                                        <Trash2 size={14} />
+                                                    </button>
+                                                )}
+                                            </div>
+                                        ))}
+                                    </div>
+                                )}
+                            </div>
+                        </div>
+                    </div>
+                </div>,
+                document.body
             )}
         </div>
     );
