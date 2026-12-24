@@ -71,6 +71,7 @@ interface PaddyNoticeBoardTabProps {
   selectedSeason: string;
   seasonName: string;
   bagWeightQtl: number;
+  seasonLimitPerHa?: number;
   profiles: PaddyFarmerProfile[];
   tokens: PaddyTokenRecord[];
   members: Member[];
@@ -157,6 +158,7 @@ const PaddyNoticeBoardTab: React.FC<PaddyNoticeBoardTabProps> = ({
   selectedSeason,
   seasonName,
   bagWeightQtl,
+  seasonLimitPerHa,
   profiles,
   tokens,
   members,
@@ -193,15 +195,30 @@ const PaddyNoticeBoardTab: React.FC<PaddyNoticeBoardTabProps> = ({
     [tokens, selectedSeason]
   );
 
+  const defaultBagsFactor = useMemo(() => {
+    const limit = Number(seasonLimitPerHa);
+    const weight = Number(bagWeightQtl) > 0 ? Number(bagWeightQtl) : 0.4;
+    if (Number.isFinite(limit) && limit > 0) {
+      return Number((limit / weight).toFixed(2));
+    }
+    return DEFAULT_BAGS_PER_HECTOR;
+  }, [seasonLimitPerHa, bagWeightQtl]);
+
   // --- DAILY VILLAGE NOTICE STATE (PDF 1 FORMAT) ---
   const dailyPreviewRef = useRef<HTMLDivElement>(null);
   const [editingDailyId, setEditingDailyId] = useState<string | null>(null);
   const [dailyVillage, setDailyVillage] = useState<string>(() => availableVillages[0] || 'ईळदा');
   const [dailyDate, setDailyDate] = useState<string>(() => new Date().toISOString().slice(0, 10));
-  const [bagsFactor, setBagsFactor] = useState<number>(DEFAULT_BAGS_PER_HECTOR);
+  const [bagsFactor, setBagsFactor] = useState<number>(defaultBagsFactor);
   const [dailyMarathiDate, setDailyMarathiDate] = useState<boolean>(true);
   const [dailyStyle, setDailyStyle] = useState<'classic' | 'poster'>('classic');
   const [dailyEntries, setDailyEntries] = useState<PaddyDailyNoticeEntry[]>([]);
+
+  React.useEffect(() => {
+    if (!editingDailyId) {
+      setBagsFactor(defaultBagsFactor);
+    }
+  }, [defaultBagsFactor, selectedSeason, editingDailyId]);
 
   const priorNoticeMap = useMemo(
     () => summarizeFarmerPriorNotices(notices, selectedSeason, editingDailyId),

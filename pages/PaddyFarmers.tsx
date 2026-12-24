@@ -1141,6 +1141,7 @@ const PaddyFarmers: React.FC = () => {
                 selectedSeason={selectedSeason}
                 seasonName={paddySeasons.find(s => s.code === selectedSeason)?.name || selectedSeason}
                 bagWeightQtl={settings.paddySettings?.bagWeightQtl || 0.4}
+                seasonLimitPerHa={seasonLimitPerHa}
                 profiles={paddyFarmerProfiles}
                 tokens={paddyTokens}
                 members={members}

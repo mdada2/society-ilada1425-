@@ -179,6 +179,7 @@ const PaddyPurchase = () => {
     );
     const [tempMspCommon, setTempMspCommon] = useState<number | ''>(2300);
     const [tempMspGradeA, setTempMspGradeA] = useState<number | ''>(2320);
+    const [tempLimitPerHa, setTempLimitPerHa] = useState<number | ''>(40);
 
     // Edit Mode & Text Edit States
     const [editingId, setEditingId] = useState<string | null>(null);
@@ -235,10 +236,19 @@ const PaddyPurchase = () => {
         activeSeasonConfig?.mspCommonPerQtl || settings.paddySettings?.mspCommonPerQtl || 2300;
     const currentMspGradeA =
         activeSeasonConfig?.mspGradeAPerQtl || settings.paddySettings?.mspGradeAPerQtl || (currentMspCommon + 20);
+    const currentLimitPerHa =
+        activeSeasonConfig?.paddyLimitQtlPerHa && activeSeasonConfig.paddyLimitQtlPerHa > 0
+            ? activeSeasonConfig.paddyLimitQtlPerHa
+            : 40;
+    const currentBagsPerHa = Number((currentLimitPerHa / (bagWeightQtl > 0 ? bagWeightQtl : 0.40)).toFixed(2));
 
     useEffect(() => {
         setCalcPrice(String(currentMspCommon));
     }, [currentMspCommon]);
+
+    useEffect(() => {
+        setCalcRate(String(currentLimitPerHa));
+    }, [currentLimitPerHa, currentSeasonCode]);
 
     // Form State (using number | '' so zero is hidden / easily clearable)
     const [date, setDate] = useState(format(new Date(), 'yyyy-MM-dd'));
@@ -624,14 +634,20 @@ ${sectionBlock}${remarksLine}`;
         setTempShareSectionOrder([...shareSectionOrder]);
         setTempMspCommon(currentMspCommon);
         setTempMspGradeA(currentMspGradeA);
+        setTempLimitPerHa(currentLimitPerHa);
         setIsEditingCapacities(true);
     };
 
-    const saveSeasonMspConfig = (seasonCode: string, commonRate: number, gradeARate: number) => {
+    const saveSeasonMspConfig = (seasonCode: string, commonRate: number, gradeARate: number, limitPerHa?: number) => {
         if (!seasonCode) return;
         const existingCfg =
             paddyCommissionConfigs.find(c => c.season === seasonCode) || paddyCommissionConfigs[0];
+        const nextLimit =
+            limitPerHa !== undefined && Number.isFinite(limitPerHa) && limitPerHa > 0
+                ? Number(limitPerHa.toFixed(2))
+                : existingCfg?.paddyLimitQtlPerHa;
         upsertPaddyCommissionConfig({
+            ...(existingCfg || {}),
             season: seasonCode,
             mspCommonPerQtl: commonRate,
             mspGradeAPerQtl: gradeARate,
@@ -641,6 +657,7 @@ ${sectionBlock}${remarksLine}`;
             transportPerQtl: existingCfg?.transportPerQtl ?? 0,
             godownRentPerQtl: existingCfg?.godownRentPerQtl ?? 0,
             otherPerQtl: existingCfg?.otherPerQtl ?? 0,
+            ...(nextLimit !== undefined ? { paddyLimitQtlPerHa: nextLimit } : {}),
             updatedAt: Date.now()
         });
     };
@@ -648,6 +665,7 @@ ${sectionBlock}${remarksLine}`;
     const handleSaveCapacities = () => {
         const nextMspCommon = Number(tempMspCommon) > 0 ? Math.round(Number(tempMspCommon)) : currentMspCommon;
         const nextMspGradeA = Number(tempMspGradeA) > 0 ? Math.round(Number(tempMspGradeA)) : (nextMspCommon + 20);
+        const nextLimitPerHa = Number(tempLimitPerHa) > 0 ? Number(Number(tempLimitPerHa).toFixed(2)) : currentLimitPerHa;
         updateSettings({
             paddySettings: {
                 ...settings.paddySettings,
@@ -663,19 +681,21 @@ ${sectionBlock}${remarksLine}`;
             }
         });
         if (currentSeasonCode) {
-            saveSeasonMspConfig(currentSeasonCode, nextMspCommon, nextMspGradeA);
+            saveSeasonMspConfig(currentSeasonCode, nextMspCommon, nextMspGradeA, nextLimitPerHa);
         }
         setCalcPrice(String(nextMspCommon));
+        setCalcRate(String(nextLimitPerHa));
         if (!editingId && tempDefaultCenter.trim()) {
             setCenterName(tempDefaultCenter.trim());
         }
         setIsEditingCapacities(false);
-        showToast('क्षमता व दर सेटिंग्ज सेव्ह झाल्या!', 'success', 'सेटिंग्ज सेव्ह');
+        showToast('क्षमता, आणेवारी मर्यादा व दर सेटिंग्ज सेव्ह झाल्या!', 'success', 'सेटिंग्ज सेव्ह');
     };
 
     const openMspQuickModal = () => {
         setTempMspCommon(currentMspCommon);
         setTempMspGradeA(currentMspGradeA);
+        setTempLimitPerHa(currentLimitPerHa);
         setShowMspModal(true);
     };
 
@@ -683,10 +703,12 @@ ${sectionBlock}${remarksLine}`;
         e.preventDefault();
         const nextCommon = Number(tempMspCommon) > 0 ? Math.round(Number(tempMspCommon)) : 2300;
         const nextGradeA = Number(tempMspGradeA) > 0 ? Math.round(Number(tempMspGradeA)) : (nextCommon + 20);
+        const nextLimit = Number(tempLimitPerHa) > 0 ? Number(Number(tempLimitPerHa).toFixed(2)) : currentLimitPerHa;
         const targetCode = currentSeasonCode || suggestedSeason?.code || '';
         if (targetCode) {
-            saveSeasonMspConfig(targetCode, nextCommon, nextGradeA);
+            saveSeasonMspConfig(targetCode, nextCommon, nextGradeA, nextLimit);
         }
+        setCalcRate(String(nextLimit));
         updateSettings({
             paddySettings: {
                 ...settings.paddySettings,
@@ -1435,6 +1457,30 @@ ${sectionBlock}${remarksLine}`;
                                     />
                                 </div>
                             </div>
+                            <div>
+                                <label className="block text-xs font-bold text-emerald-700 dark:text-emerald-400 mb-1">
+                                    हेक्टरी शासकीय उत्पादन मर्यादा / आणेवारी (Qtl/Ha)
+                                </label>
+                                <div className="flex items-center gap-2">
+                                    <input
+                                        type="number"
+                                        step="0.01"
+                                        min="0.01"
+                                        required
+                                        value={tempLimitPerHa === '' ? '' : tempLimitPerHa}
+                                        onChange={e => setTempLimitPerHa(e.target.value === '' ? '' : Number(e.target.value))}
+                                        onFocus={e => e.target.select()}
+                                        placeholder="उदा. 34.22"
+                                        className="flex-1 p-2.5 border border-emerald-400 dark:border-emerald-700 rounded-lg bg-emerald-50 dark:bg-slate-900 text-slate-900 dark:text-white font-bold text-lg outline-none focus:ring-2 focus:ring-emerald-500"
+                                    />
+                                    <span className="px-2.5 py-2 rounded-lg bg-emerald-100 dark:bg-emerald-900/40 text-emerald-800 dark:text-emerald-200 text-xs font-bold whitespace-nowrap">
+                                        ≈ {((Number(tempLimitPerHa) || 0) / (bagWeightQtl > 0 ? bagWeightQtl : 0.4)).toFixed(2)} पोती/Ha
+                                    </span>
+                                </div>
+                                <p className="text-[10px] text-slate-500 mt-1">
+                                    खरेदी गणकयंत्र, ७/१२ मर्यादा व दैनिक शेतकरी नोटीसमध्ये आपोआप लागू (मागील हंगाम सुरक्षित राहतात).
+                                </p>
+                            </div>
                             <div className="flex gap-3 pt-2">
                                 <button
                                     type="button"
@@ -1604,17 +1650,28 @@ ${sectionBlock}${remarksLine}`;
                 </div>
             )}
 
-            {/* QUICK CALCULATOR PANEL */}
-            {showCalculator && (
-                <div className="mb-6 p-5 bg-white dark:bg-slate-800 rounded-2xl shadow-xl border border-blue-200 dark:border-blue-900 animate-fade-in ring-4 ring-blue-500/5">
-                    <div className="flex justify-between items-center mb-5">
-                        <h3 className="font-bold text-blue-700 dark:text-blue-400 flex items-center gap-2">
-                            <Calculator size={20} /> खरेदी गणकयंत्र (Smart Calculator)
-                        </h3>
-                        <button onClick={() => setShowCalculator(false)} className="text-slate-400 hover:text-red-500 transition">
-                            <X size={20} />
-                        </button>
-                    </div>
+            {/* QUICK CALCULATOR MODAL */}
+            {showCalculator && createPortal(
+                <div
+                    className="fixed inset-0 z-[100] bg-black/50 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4"
+                    onClick={() => setShowCalculator(false)}
+                >
+                    <div
+                        className="w-full max-w-2xl max-h-[90vh] overflow-y-auto p-4 sm:p-5 bg-white dark:bg-slate-800 rounded-2xl shadow-2xl border border-blue-200 dark:border-blue-900 animate-fade-in"
+                        onClick={(e) => e.stopPropagation()}
+                    >
+                        <div className="flex justify-between items-center mb-4 pb-2.5 border-b dark:border-slate-700 sticky top-0 bg-white dark:bg-slate-800 z-10">
+                            <h3 className="font-bold text-blue-700 dark:text-blue-400 flex items-center gap-2">
+                                <Calculator size={20} /> खरेदी गणकयंत्र (Smart Calculator)
+                            </h3>
+                            <button
+                                onClick={() => setShowCalculator(false)}
+                                className="p-1.5 text-slate-400 hover:text-red-500 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-700 transition"
+                                aria-label="बंद करा"
+                            >
+                                <X size={20} />
+                            </button>
+                        </div>
 
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                         <div className="space-y-4">
@@ -1629,9 +1686,14 @@ ${sectionBlock}${remarksLine}`;
                                 />
                             </div>
                             <div>
-                                <label className="block text-[11px] font-bold text-slate-500 uppercase mb-1 ml-1">वजन दर (Weight Rate)</label>
+                                <div className="flex flex-wrap items-center justify-between gap-1 mb-1 ml-1">
+                                    <label className="block text-[11px] font-bold text-slate-500 uppercase">वजन दर / आणेवारी (Qtl/Ha)</label>
+                                    <span className="text-[10px] font-bold text-emerald-600 dark:text-emerald-400">
+                                        हंगाम {currentSeasonCode || 'सक्रिय'}: {currentLimitPerHa} Qtl/Ha (≈ {currentBagsPerHa} पोती)
+                                    </span>
+                                </div>
                                 <input
-                                    type="number" placeholder="0"
+                                    type="number" step="0.01" placeholder="उदा. 34.22"
                                     value={calcRate}
                                     onChange={(e) => setCalcRate(e.target.value)}
                                     onFocus={(e) => e.target.select()}
@@ -1699,20 +1761,33 @@ ${sectionBlock}${remarksLine}`;
                             </div>
                         </div>
                     </div>
-                </div>
+                    </div>
+                </div>,
+                document.body
             )}
 
-            {/* Settings Panel */}
-            {showSettings && (
-                <div className="mb-6 p-5 bg-white dark:bg-slate-800 rounded-2xl shadow-xl border border-slate-200 dark:border-slate-700 animate-fade-in">
-                    <div className="flex justify-between items-center mb-4">
-                        <h3 className="font-bold text-slate-800 dark:text-white flex items-center gap-2">
-                            <Archive size={18} className="text-amber-600" /> धान खरेदी आणि साठवणूक सेटिंग्ज (Paddy Settings)
-                        </h3>
-                        <button onClick={() => setShowSettings(false)} className="text-slate-400 hover:text-red-500 transition">
-                            <X size={20} />
-                        </button>
-                    </div>
+            {/* Settings Modal */}
+            {showSettings && createPortal(
+                <div
+                    className="fixed inset-0 z-[100] bg-black/50 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4"
+                    onClick={() => setShowSettings(false)}
+                >
+                    <div
+                        className="w-full max-w-3xl max-h-[90vh] overflow-y-auto p-4 sm:p-5 bg-white dark:bg-slate-800 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-700 animate-fade-in"
+                        onClick={(e) => e.stopPropagation()}
+                    >
+                        <div className="flex justify-between items-center mb-4 pb-2.5 border-b dark:border-slate-700 sticky top-0 bg-white dark:bg-slate-800 z-10">
+                            <h3 className="font-bold text-slate-800 dark:text-white flex items-center gap-2">
+                                <Archive size={18} className="text-amber-600" /> धान खरेदी आणि साठवणूक सेटिंग्ज (Paddy Settings)
+                            </h3>
+                            <button
+                                onClick={() => setShowSettings(false)}
+                                className="p-1.5 text-slate-400 hover:text-red-500 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-700 transition"
+                                aria-label="बंद करा"
+                            >
+                                <X size={20} />
+                            </button>
+                        </div>
 
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-3 mb-4">
                         {/* Godown Setting */}
@@ -1912,13 +1987,13 @@ ${sectionBlock}${remarksLine}`;
                             )}
                         </div>
 
-                        {/* Season MSP Rate Setting */}
+                        {/* Season MSP Rate & Yield Limit Setting */}
                         <div className="p-4 bg-amber-50 dark:bg-amber-900/10 rounded-xl border border-amber-200 dark:border-amber-800 md:col-span-2">
                             <label className="block text-sm font-bold text-amber-800 dark:text-amber-300 mb-2">
-                                हंगाम {currentSeasonCode || 'सक्रिय'} — शासकीय धान MSP दर (₹ / Qtl)
+                                हंगाम {currentSeasonCode || 'सक्रिय'} — शासकीय धान MSP दर व हेक्टरी मर्यादा (आणेवारी)
                             </label>
                             {isEditingCapacities ? (
-                                <div className="grid grid-cols-2 gap-3">
+                                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                                     <div>
                                         <span className="block text-[11px] font-bold text-slate-500 mb-1">सामान्य (Common) ₹/Qtl</span>
                                         <input
@@ -1941,12 +2016,31 @@ ${sectionBlock}${remarksLine}`;
                                             className="w-full p-2 border border-amber-500 rounded-lg bg-white dark:bg-slate-900 text-slate-900 dark:text-white font-bold"
                                         />
                                     </div>
+                                    <div>
+                                        <span className="block text-[11px] font-bold text-emerald-700 dark:text-emerald-400 mb-1">
+                                            हेक्टरी मर्यादा (Qtl/Ha)
+                                        </span>
+                                        <input
+                                            type="number"
+                                            step="0.01"
+                                            min="0.01"
+                                            value={tempLimitPerHa === '' ? '' : tempLimitPerHa}
+                                            onChange={(e) => setTempLimitPerHa(e.target.value === '' ? '' : Number(e.target.value))}
+                                            onFocus={(e) => e.target.select()}
+                                            placeholder="उदा. 34.22"
+                                            className="w-full p-2 border border-emerald-500 rounded-lg bg-white dark:bg-slate-900 text-slate-900 dark:text-white font-bold"
+                                        />
+                                        <span className="block text-[10px] font-bold text-emerald-700 dark:text-emerald-400 mt-1">
+                                            ≈ {((Number(tempLimitPerHa) || 0) / (Number(tempBagWeight) > 0 ? Number(tempBagWeight) : bagWeightQtl || 0.4)).toFixed(2)} पोती / हेक्टर
+                                        </span>
+                                    </div>
                                 </div>
                             ) : (
                                 <div className="flex flex-wrap items-center gap-4 text-sm font-bold text-slate-700 dark:text-slate-200">
                                     <span>सामान्य: <span className="text-amber-700 dark:text-amber-300">₹{currentMspCommon}/Qtl</span></span>
                                     <span>ग्रेड-A: <span className="text-amber-700 dark:text-amber-300">₹{currentMspGradeA}/Qtl</span></span>
-                                    <span className="text-[11px] font-normal text-slate-500">(टोकन नोंद, Excel Import व गणकयंत्रात आपोआप लागू)</span>
+                                    <span>मर्यादा: <span className="text-emerald-700 dark:text-emerald-300">{currentLimitPerHa} Qtl/Ha (≈ {currentBagsPerHa} पोती/Ha)</span></span>
+                                    <span className="text-[11px] font-normal text-slate-500">(गणकयंत्र, ७/१२ मर्यादा व नोटीसमध्ये आपोआप लागू)</span>
                                 </div>
                             )}
                         </div>
@@ -1964,7 +2058,9 @@ ${sectionBlock}${remarksLine}`;
                             </button>
                         )}
                     </div>
-                </div>
+                    </div>
+                </div>,
+                document.body
             )}
 
             {/* Input Form */}
