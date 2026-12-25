@@ -6,9 +6,9 @@ import {
     CalendarRange, Loader2, Check, AlertTriangle, AlertCircle, Copy,
     CloudDownload, RefreshCw, Sliders, Bot, Smartphone, CheckCircle2,
     ShieldCheck, Palette, Percent, Eye, EyeOff, Archive, ExternalLink,
-    LogOut, History, Clock, Edit3, Trash2, X, Tablet
+    LogOut, History, Clock, Edit3, Trash2, X, Tablet, LayoutDashboard, Sparkles
 } from 'lucide-react';
-import { ThemeMode } from '../types';
+import { DashboardStyle, ThemeMode } from '../types';
 import { format } from 'date-fns';
 import { downloadBlob } from '../utils/downloadUtils';
 import { validateAndNormalizeBackup } from '../utils/backupUtils';
@@ -716,6 +716,79 @@ const Settings = () => {
                                             <span className="text-[10px] opacity-75">{t.mr}</span>
                                         </button>
                                     ))}
+                                </div>
+                            </div>
+
+                            {/* Dashboard Layout Style Card (Cloud Synced) */}
+                            <div className="bg-white dark:bg-slate-800 p-4 sm:p-5 rounded-2xl shadow-sm border border-slate-200/80 dark:border-slate-700 space-y-4">
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <div>
+                                        <h3 className="font-bold text-base md:text-lg text-slate-800 dark:text-white flex items-center gap-2">
+                                            <LayoutDashboard size={19} className="text-indigo-600" />
+                                            Dashboard स्टाइल (Layout Mode)
+                                        </h3>
+                                        <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                                            तुमच्या सोयीनुसार पारंपारिक, आधुनिक किंवा कॉम्पॅक्ट डॅशबोर्ड निवडा
+                                        </p>
+                                    </div>
+                                    <span className="px-2.5 py-1 rounded-full bg-emerald-50 dark:bg-emerald-900/30 text-emerald-700 dark:text-emerald-300 text-[10px] font-bold border border-emerald-200 dark:border-emerald-800">
+                                        ☁️ Cloud Sync
+                                    </span>
+                                </div>
+
+                                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                                    {[
+                                        {
+                                            id: 'classic' as DashboardStyle,
+                                            label: 'पारंपारिक (Classic)',
+                                            desc: 'मूळ साधा व ओळखीचा डॅशबोर्ड',
+                                            icon: <LayoutDashboard size={20} />
+                                        },
+                                        {
+                                            id: 'modern' as DashboardStyle,
+                                            label: 'आधुनिक (Modern)',
+                                            desc: 'ट्रेंड चार्ट, साठा प्रगती पट्टी व अलर्ट्स',
+                                            icon: <Sparkles size={20} />
+                                        },
+                                        {
+                                            id: 'compact' as DashboardStyle,
+                                            label: 'कॉम्पॅक्ट (Quick)',
+                                            desc: 'मोबाईलसाठी झटपट मोठी बटणे व ४ मुख्य आकडे',
+                                            icon: <Smartphone size={20} />
+                                        }
+                                    ].map(mode => {
+                                        const isActive = (settings.dashboardStyle || 'classic') === mode.id;
+                                        return (
+                                            <button
+                                                key={mode.id}
+                                                type="button"
+                                                onClick={() => {
+                                                    updateSettings({ dashboardStyle: mode.id });
+                                                    showToast(
+                                                        `Dashboard स्टाइल "${mode.label}" वर बदलली आहे!`,
+                                                        'success',
+                                                        'Dashboard अपडेट'
+                                                    );
+                                                }}
+                                                className={`p-3.5 rounded-xl border text-left flex flex-col gap-1.5 transition-all ${
+                                                    isActive
+                                                        ? 'bg-indigo-50 border-indigo-500 text-indigo-700 dark:bg-indigo-900/30 dark:border-indigo-400 dark:text-indigo-200 shadow-sm'
+                                                        : 'border-slate-200 dark:border-slate-600 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700/40'
+                                                }`}
+                                            >
+                                                <div className="flex items-center justify-between w-full">
+                                                    {mode.icon}
+                                                    {isActive && (
+                                                        <span className="px-2 py-0.5 rounded-full bg-indigo-600 text-white text-[10px] font-bold">
+                                                            सक्रिय
+                                                        </span>
+                                                    )}
+                                                </div>
+                                                <span className="text-sm font-bold">{mode.label}</span>
+                                                <span className="text-[11px] opacity-80 leading-snug">{mode.desc}</span>
+                                            </button>
+                                        );
+                                    })}
                                 </div>
                             </div>
 

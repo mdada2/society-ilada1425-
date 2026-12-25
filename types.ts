@@ -596,6 +596,8 @@ export interface PaddyStockShift {
   createdAt: number;
 }
 
+export type DashboardStyle = 'classic' | 'modern' | 'compact';
+
 export type PaddyShareSectionKey = 'total_bags' | 'total_weight' | 'godown' | 'shed' | 'open';
 
 export interface AppSettings {
@@ -605,6 +607,7 @@ export interface AppSettings {
   financialYearEnd: string;
   memberNameLanguage?: 'mr' | 'en';
   appNumeralLanguage?: 'mr' | 'en';
+  dashboardStyle?: DashboardStyle;
   expenseMonthlyBudget?: number;
   reportHeaders: ReportHeaders;
   columnLabelOverrides?: Record<string, string>;

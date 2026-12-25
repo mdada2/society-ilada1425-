@@ -10,11 +10,33 @@ import {
 import { format } from 'date-fns';
 import { TransactionType } from '../types';
 import { computePaddyStockSummary } from '../utils/paddyStockUtils';
+import { applyPaddyStockShifts } from '../utils/paddyStockShiftUtils';
 import { computeCashInHand } from '../utils/bankAuditUtils';
 import { isExpenseTransaction } from '../utils/expenseStatementUtils';
+import {
+    computeDashboardAlerts,
+    computeLast7DaysTrend,
+    getRecentTransactions,
+    normalizeDashboardStyle
+} from '../utils/dashboardUtils';
+import ModernDashboard from '../components/ModernDashboard';
+import CompactDashboard from '../components/CompactDashboard';
 
 const Dashboard = () => {
-    const { members, transactions, societyBanks, paddyPurchases, paddySeasons, getActiveSeason, dispatches, inventoryAdjustments, settings } = useApp();
+    const {
+        members,
+        transactions,
+        societyBanks,
+        paddyPurchases,
+        paddySeasons,
+        getActiveSeason,
+        dispatches,
+        inventoryAdjustments,
+        auditNotes,
+        paddyNotices,
+        paddyTokens,
+        settings
+    } = useApp();
     const navigate = useNavigate();
     const [paddySeasonFilter, setPaddySeasonFilter] = useState<string>('active');
 
@@ -107,15 +129,57 @@ const Dashboard = () => {
             seasonCode: targetSeasonCode || 'all',
         });
 
+        const shifted = applyPaddyStockShifts(
+            {
+                godown: Math.max(0, stockSummary.godown.bags),
+                shed: Math.max(0, stockSummary.shed.bags),
+                open: Math.max(0, stockSummary.open.bags)
+            },
+            settings?.paddySettings?.stockShifts,
+            targetSeasonCode || 'all',
+            settings?.paddySettings?.bagWeightQtl || 0.4
+        );
+
         return {
             weight,
             bags,
             dispatchWeight,
             dispatchBags,
             stockBags: Math.max(0, bags + stockSummary.adjustmentTotal.bags - dispatchBags),
-            stockWeight: Math.max(0, weight + stockSummary.adjustmentTotal.weight - dispatchWeight)
+            stockWeight: Math.max(0, weight + stockSummary.adjustmentTotal.weight - dispatchWeight),
+            godownBags: shifted.godown,
+            shedBags: shifted.shed,
+            openBags: shifted.open
         };
-    }, [paddyPurchases, dispatches, inventoryAdjustments, paddySeasons, paddySeasonFilter, activeSeasonCode]);
+    }, [paddyPurchases, dispatches, inventoryAdjustments, paddySeasons, paddySeasonFilter, activeSeasonCode, settings?.paddySettings?.stockShifts, settings?.paddySettings?.bagWeightQtl]);
+
+    const trend7Days = useMemo(
+        () => computeLast7DaysTrend(transactions),
+        [transactions]
+    );
+
+    const alerts = useMemo(
+        () =>
+            computeDashboardAlerts({
+                members,
+                auditNotes: auditNotes || [],
+                paddyNotices: paddyNotices || [],
+                paddyTokens: paddyTokens || [],
+                seasonCode: activeSeasonCode || 'all'
+            }),
+        [members, auditNotes, paddyNotices, paddyTokens, activeSeasonCode]
+    );
+
+    const recentTransactions = useMemo(
+        () => getRecentTransactions(transactions, 5),
+        [transactions]
+    );
+
+    const dashboardStyle = normalizeDashboardStyle(settings?.dashboardStyle);
+    const fyStartYear = settings?.financialYearStart ? settings.financialYearStart.slice(0, 4) : '';
+    const fyEndYear = settings?.financialYearEnd ? settings.financialYearEnd.slice(2, 4) : '';
+    const fyLabel = fyStartYear && fyEndYear ? `FY ${fyStartYear}-${fyEndYear}` : 'FY';
+    const fyRangeText = `${settings?.financialYearStart ? format(new Date(settings.financialYearStart), 'dd-MM-yyyy') : ''} ते ${settings?.financialYearEnd ? format(new Date(settings.financialYearEnd), 'dd-MM-yyyy') : ''}`;
 
     // Enhanced Chart Data
     const chartData = [
@@ -202,6 +266,34 @@ const Dashboard = () => {
             </div>
         );
     };
+
+    const sharedProps = {
+        societyName: settings?.societyName || 'Society Ilada',
+        fyLabel,
+        showFYWarning,
+        fyRangeText,
+        stats,
+        paddySeasonFilter,
+        setPaddySeasonFilter,
+        activeSeasonCode,
+        paddySeasons,
+        paddyStats,
+        godownCapacity: settings?.paddySettings?.godownCapacity || 10000,
+        shedCapacity: settings?.paddySettings?.shedCapacity || 5000,
+        societyBanks,
+        chartData,
+        trend7Days,
+        alerts,
+        recentTransactions
+    };
+
+    if (dashboardStyle === 'modern') {
+        return <ModernDashboard {...sharedProps} />;
+    }
+
+    if (dashboardStyle === 'compact') {
+        return <CompactDashboard {...sharedProps} />;
+    }
 
     return (
         <div className="p-4 pt-1 md:p-6 pb-28 bg-ios-gray-50 dark:bg-black min-h-screen">
