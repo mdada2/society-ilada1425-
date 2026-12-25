@@ -644,7 +644,8 @@ const PaddyNoticeBoardTab: React.FC<PaddyNoticeBoardTabProps> = ({
     mode: 'print' | 'pdf' | 'jpg' | 'whatsapp_jpg' | 'whatsapp_pdf',
     filenameBase: string,
     shareTitle: string,
-    shareText: string
+    shareText: string,
+    savedNoticeId?: string | null
   ) => {
     if (!targetEl) return;
     setIsExporting(true);
@@ -671,6 +672,19 @@ const PaddyNoticeBoardTab: React.FC<PaddyNoticeBoardTabProps> = ({
               shareTitle,
               shareText
             });
+        if (res.success || res.method === 'fallback_download') {
+          if (savedNoticeId) {
+            const existingNotice = notices.find(item => item.id === savedNoticeId);
+            if (existingNotice) {
+              onUpdateNotice({
+                ...existingNotice,
+                whatsappSentCount: (existingNotice.whatsappSentCount || 0) + 1,
+                lastWhatsappSentAt: Date.now(),
+                lastWhatsappFormat: isPdf ? 'pdf' : 'jpg'
+              });
+            }
+          }
+        }
         if (res.method === 'fallback_download') {
           showToast(
             `${isPdf ? 'PDF' : 'JPG'} फाईल डाउनलोड झाली व WhatsApp उघडले — डाउनलोड केलेली ${isPdf ? 'PDF' : 'JPG'} फाईल चॅटमध्ये अटॅच करा!`,
@@ -1236,7 +1250,8 @@ const PaddyNoticeBoardTab: React.FC<PaddyNoticeBoardTabProps> = ({
                       },
                       societyName,
                       bagWeightQtl
-                    )
+                    ),
+                    editingDailyId
                   )
                 }
                 className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1 shadow-sm disabled:opacity-40"
@@ -1263,7 +1278,8 @@ const PaddyNoticeBoardTab: React.FC<PaddyNoticeBoardTabProps> = ({
                       },
                       societyName,
                       bagWeightQtl
-                    )
+                    ),
+                    editingDailyId
                   )
                 }
                 className="px-3 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold flex items-center gap-1 shadow-sm disabled:opacity-40"
@@ -1872,7 +1888,8 @@ const PaddyNoticeBoardTab: React.FC<PaddyNoticeBoardTabProps> = ({
                         useMarathiNumerals: schedUseMarathi
                       },
                       societyName
-                    )
+                    ),
+                    editingScheduleId
                   )
                 }
                 className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1 shadow-sm"
@@ -1899,7 +1916,8 @@ const PaddyNoticeBoardTab: React.FC<PaddyNoticeBoardTabProps> = ({
                         useMarathiNumerals: schedUseMarathi
                       },
                       societyName
-                    )
+                    ),
+                    editingScheduleId
                   )
                 }
                 className="px-3 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold flex items-center gap-1 shadow-sm"
@@ -2391,6 +2409,22 @@ const PaddyNoticeBoardTab: React.FC<PaddyNoticeBoardTabProps> = ({
                           <span className="text-xs font-mono text-slate-500">
                             दि. {formatNoticeDateDMY(n.noticeDate, true)}
                           </span>
+                          {(n.whatsappSentCount || 0) > 0 ? (
+                            <span
+                              className="px-2 py-0.5 rounded-full bg-teal-100 text-teal-800 dark:bg-teal-900/40 dark:text-teal-300 text-[10px] font-bold"
+                              title="या नोटीससाठी WhatsApp शेअर नोंदवलेली आहे"
+                            >
+                              ✓ WhatsApp ({n.whatsappSentCount}x
+                              {n.lastWhatsappSentAt
+                                ? ` • ${new Date(n.lastWhatsappSentAt).toLocaleDateString('en-GB', { day: '2-digit', month: '2-digit' })}, ${new Date(n.lastWhatsappSentAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}`
+                                : ''}
+                              {n.lastWhatsappFormat ? ` • ${n.lastWhatsappFormat.toUpperCase()}` : ''})
+                            </span>
+                          ) : (
+                            <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-500 dark:bg-slate-700/70 dark:text-slate-300 text-[10px] font-semibold">
+                              WhatsApp बाकी
+                            </span>
+                          )}
                           {compSummary && compSummary.totalFarmers > 0 && (
                             <span
                               className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${

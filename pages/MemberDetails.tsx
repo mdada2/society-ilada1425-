@@ -3,7 +3,8 @@ import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import { useApp } from '../context/AppContext';
 import StickyPageHeader from '../components/StickyPageHeader';
 import { useDialog } from '../context/DialogContext';
-import { ArrowLeft, Edit, Save, X, Info, CreditCard, Plus, User, Camera, ChevronDown, ChevronUp, FileText, Minus, Wallet, TrendingUp, Sparkles, Loader2, Trash2, AlertCircle, Share2, Download, ShoppingBag } from 'lucide-react';
+import { ArrowLeft, Edit, Save, X, Info, CreditCard, Plus, User, Camera, ChevronDown, ChevronUp, FileText, Minus, Wallet, TrendingUp, Sparkles, Loader2, Trash2, AlertCircle, Share2, Download, ShoppingBag, MessageCircle } from 'lucide-react';
+import { buildMemberStatementWhatsappText, formatIndianWhatsappPhone } from '../utils/memberStatementUtils';
 import { format } from 'date-fns';
 import { TransactionType, AccountType, Member, PaddyTokenRecord } from '../types';
 import { calculateLoanInterest } from '../utils/loanCalculator';
@@ -460,6 +461,52 @@ const MemberDetails = () => {
         }
     };
 
+    const handleShareWhatsApp = async () => {
+        if (!member) return;
+        const msg = buildMemberStatementWhatsappText({
+            societyName: settings?.societyName,
+            member,
+            totalInterestDue: totalInterestToShow,
+            todayDateDisplay: format(new Date(), 'dd/MM/yyyy')
+        });
+        const phone = formatIndianWhatsappPhone(member.mobile);
+        const waUrl = phone
+            ? `https://wa.me/${phone}?text=${encodeURIComponent(msg)}`
+            : `https://wa.me/?text=${encodeURIComponent(msg)}`;
+
+        try {
+            if (printRef.current) {
+                const canvas = await html2canvas(printRef.current, {
+                    scale: Capacitor.isNativePlatform() ? 1.5 : 2,
+                    useCORS: true,
+                    backgroundColor: '#ffffff',
+                    logging: false,
+                    allowTaint: false
+                });
+                const imgData = canvas.toDataURL('image/jpeg', 0.72);
+                const pdf = new jsPDF('p', 'mm', 'a4');
+                const pdfWidth = pdf.internal.pageSize.getWidth();
+                const imgHeight = (canvas.height * pdfWidth) / canvas.width;
+                pdf.addImage(imgData, 'JPEG', 0, 0, pdfWidth, imgHeight);
+                const pdfBlob = pdf.output('blob');
+                await downloadBlob(pdfBlob, `${member.name}_Statement.pdf`);
+            }
+            window.open(waUrl, '_blank', 'noopener,noreferrer');
+            showToast(
+                phone
+                    ? 'Statement PDF डाउनलोड झाला व सभासदाचे WhatsApp उघडले — PDF अटॅच करून पाठवा!'
+                    : 'Statement PDF डाउनलोड झाला व WhatsApp उघडले — सभासदाचा नंबर जोडून पाठवा!',
+                'success',
+                'WhatsApp शेअर तयार',
+                5000
+            );
+        } catch (error) {
+            console.error('WhatsApp Statement Share Error:', error);
+            window.open(waUrl, '_blank', 'noopener,noreferrer');
+            showToast('फक्त खाते सारांश मेसेज WhatsApp वर उघडला आहे.', 'info');
+        }
+    };
+
     return (
         <div className="p-4 md:p-6 max-w-6xl mx-auto w-full pb-40"> {/* Increased bottom padding */}
             {/* Sticky Header & Actions */}
@@ -613,6 +660,13 @@ const MemberDetails = () => {
                         <div className="flex gap-2 no-print self-end sm:self-start">
                             {!isEditing && (
                                 <>
+                                    <button
+                                        onClick={handleShareWhatsApp}
+                                        className="px-2.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded flex items-center gap-1.5 text-xs md:text-sm font-bold shadow-sm transition"
+                                        title="सभासदाला पासबुक/कर्ज बाकी सारांश व PDF WhatsApp वर पाठवा"
+                                    >
+                                        <MessageCircle size={18} /> <span className="hidden md:inline">WhatsApp</span>
+                                    </button>
                                     <button onClick={handleSharePDF} className="p-2 bg-purple-100 dark:bg-purple-900/30 text-purple-700 dark:text-purple-300 rounded hover:bg-purple-200 flex items-center gap-2" title="Share Statement PDF">
                                         <Share2 size={20} /> <span className="hidden md:inline">Share</span>
                                     </button>

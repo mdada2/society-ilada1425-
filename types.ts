@@ -533,6 +533,9 @@ export interface PaddyNoticeRecord {
   useMarathiNumerals?: boolean;
   visualStyle?: 'classic' | 'poster';
   fontScale?: 'auto' | 'sm' | 'md' | 'lg';
+  whatsappSentCount?: number;
+  lastWhatsappSentAt?: number;
+  lastWhatsappFormat?: 'jpg' | 'pdf';
   createdAt: number;
   updatedAt: number;
 }
