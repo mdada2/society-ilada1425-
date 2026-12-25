@@ -614,6 +614,9 @@ const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({ isOpen, onClose }
     if (e.key === 'Escape') {
       e.preventDefault();
       onClose();
+      if (document.activeElement instanceof HTMLElement) {
+        document.activeElement.blur();
+      }
       return;
     }
     if (e.key === 'ArrowDown') {

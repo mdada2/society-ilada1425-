@@ -4,6 +4,7 @@ import type { PaddyNoticeRecord, Transaction } from '../types';
 import {
   computeDashboardAlerts,
   computeLast7DaysTrend,
+  getBackupReminderStatus,
   normalizeDashboardStyle
 } from './dashboardUtils.ts';
 
@@ -91,4 +92,12 @@ test('computeDashboardAlerts deduplicates pending notice farmers and counts pend
   assert.equal(alerts.activeLoanMembers, 2);
   assert.equal(alerts.totalLoanPrincipal, 35000);
   assert.equal(alerts.totalInterestDue, 1700);
+});
+
+test('getBackupReminderStatus detects missing, recent, numeric epoch, and overdue backups', () => {
+  const now = Date.parse('2026-12-25T12:00:00Z');
+  assert.deepEqual(getBackupReminderStatus(undefined, now), { daysAgo: null, isOverdue: true });
+  assert.deepEqual(getBackupReminderStatus('2026-12-20T12:00:00Z', now), { daysAgo: 5, isOverdue: false });
+  assert.deepEqual(getBackupReminderStatus(now - 3 * 86400000, now), { daysAgo: 3, isOverdue: false });
+  assert.deepEqual(getBackupReminderStatus('2026-12-05T12:00:00Z', now), { daysAgo: 20, isOverdue: true });
 });

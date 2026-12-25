@@ -1,31 +1,40 @@
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, Suspense, lazy } from 'react';
 import { HashRouter, Routes, Route, Navigate, Link, useNavigate, useLocation } from 'react-router-dom';
 import { AppProvider, useApp } from './context/AppContext';
 import { DialogProvider } from './context/DialogContext';
 import Sidebar from './components/Sidebar';
 import Dashboard from './pages/Dashboard';
-import Members from './pages/Members';
-import MemberDetails from './pages/MemberDetails';
-import Transactions from './pages/Transactions';
-import Reports from './pages/Reports';
-import Settings from './pages/Settings';
-import LoanCalculatorPage from './pages/LoanCalculatorPage';
-import Meetings from './pages/Meetings';
-import Expenses from './pages/Expenses';
-import PaddyPurchase from './pages/PaddyPurchase';
-import PaddyBilling from './pages/PaddyBilling';
-import PaddyFarmers from './pages/PaddyFarmers';
-import PaddyFarmerProfile from './pages/PaddyFarmerProfile';
-import CustomRegisters from './pages/CustomRegisters';
-import Dispatch from './pages/Dispatch';
-import InventoryEntry from './pages/InventoryEntry';
-import BankAudit from './pages/BankAudit';
-import Tools from './pages/Tools';
-import NclManager from './pages/NclManager';
-import MyAccount from './pages/MyAccount';
 import AIChatWidget from './components/AIChatWidget';
 import GlobalSearchModal from './components/GlobalSearchModal';
+
+// Lazy-load secondary pages to slash initial mobile bundle size and speed up startup
+const Members = lazy(() => import('./pages/Members'));
+const MemberDetails = lazy(() => import('./pages/MemberDetails'));
+const Transactions = lazy(() => import('./pages/Transactions'));
+const Reports = lazy(() => import('./pages/Reports'));
+const Settings = lazy(() => import('./pages/Settings'));
+const LoanCalculatorPage = lazy(() => import('./pages/LoanCalculatorPage'));
+const Meetings = lazy(() => import('./pages/Meetings'));
+const Expenses = lazy(() => import('./pages/Expenses'));
+const PaddyPurchase = lazy(() => import('./pages/PaddyPurchase'));
+const PaddyBilling = lazy(() => import('./pages/PaddyBilling'));
+const PaddyFarmers = lazy(() => import('./pages/PaddyFarmers'));
+const PaddyFarmerProfile = lazy(() => import('./pages/PaddyFarmerProfile'));
+const CustomRegisters = lazy(() => import('./pages/CustomRegisters'));
+const Dispatch = lazy(() => import('./pages/Dispatch'));
+const InventoryEntry = lazy(() => import('./pages/InventoryEntry'));
+const BankAudit = lazy(() => import('./pages/BankAudit'));
+const Tools = lazy(() => import('./pages/Tools'));
+const NclManager = lazy(() => import('./pages/NclManager'));
+const MyAccount = lazy(() => import('./pages/MyAccount'));
+
+const RouteFallback = () => (
+  <div className="min-h-[50vh] flex flex-col items-center justify-center gap-2.5 text-slate-500 dark:text-slate-400">
+    <Loader2 className="w-8 h-8 animate-spin text-blue-600 dark:text-blue-400" />
+    <span className="text-xs font-bold">लोड होत आहे...</span>
+  </div>
+);
 import { ShieldCheck, Menu, ArrowUp, Search, LogOut, Ban, Loader2, Unlock, Mail, Lock, Eye, EyeOff, AlertTriangle, ChevronDown, ChevronUp, CheckCircle2 } from 'lucide-react';
 import { StatusBar, Style } from '@capacitor/status-bar';
 import { App as CapacitorApp } from '@capacitor/app';
@@ -564,6 +573,7 @@ const MainLayout = () => {
             <button onClick={() => setIsSidebarOpen(true)} className="p-1.5 text-slate-300 hover:text-white hover:bg-slate-800 rounded-full transition"><Menu size={20} /></button>
           </div>
         </div>
+        <Suspense fallback={<RouteFallback />}>
         <Routes>
           <Route path="/my-account" element={guardElement('/my-account', <MyAccount />)} />
           <Route path="/" element={guardElement('/', <Dashboard />)} />
@@ -590,6 +600,7 @@ const MainLayout = () => {
           <Route path="/settings" element={guardElement('/settings', <Settings />)} />
           <Route path="*" element={<Navigate to={defaultRoute} replace />} />
         </Routes>
+        </Suspense>
       </div>
       {currentAccess.isAdmin && <AIChatWidget />}
       {currentAccess.isAdmin && (

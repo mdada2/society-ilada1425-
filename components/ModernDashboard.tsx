@@ -22,7 +22,8 @@ import {
   ShieldAlert,
   Bell,
   Clock,
-  SlidersHorizontal
+  SlidersHorizontal,
+  HardDrive
 } from 'lucide-react';
 import {
   BarChart,
@@ -81,6 +82,7 @@ export interface SharedDashboardViewProps {
   trend7Days: DailyCashTrendPoint[];
   alerts: DashboardAlertsSummary;
   recentTransactions: Transaction[];
+  backupStatus: { daysAgo: number | null; isOverdue: boolean };
 }
 
 const formatInr = (val: number) => `₹${Math.round(Number(val) || 0).toLocaleString('en-IN')}`;
@@ -102,14 +104,15 @@ const ModernDashboard: React.FC<SharedDashboardViewProps> = ({
   chartData,
   trend7Days,
   alerts,
-  recentTransactions
+  recentTransactions,
+  backupStatus
 }) => {
   const godownStatus = getCapacityStatus(paddyStats.godownBags, godownCapacity);
   const shedStatus = getCapacityStatus(paddyStats.shedBags, shedCapacity);
   const todayNet = stats.todayCollection - stats.todayExpense;
 
   const hasAlerts =
-    showFYWarning || alerts.pendingAuditNotes > 0 || alerts.pendingNoticeFarmers > 0;
+    showFYWarning || alerts.pendingAuditNotes > 0 || alerts.pendingNoticeFarmers > 0 || backupStatus.isOverdue;
 
   return (
     <div className="p-3.5 sm:p-4 md:p-6 pb-28 bg-slate-50 dark:bg-slate-950 min-h-screen space-y-4">
@@ -192,6 +195,20 @@ const ModernDashboard: React.FC<SharedDashboardViewProps> = ({
             >
               <Bell size={15} />
               <span>नोटीस टोकन बाकी: {alerts.pendingNoticeFarmers} शेतकरी</span>
+              <ChevronRight size={13} />
+            </Link>
+          )}
+          {backupStatus.isOverdue && (
+            <Link
+              to="/settings"
+              className="px-3.5 py-2.5 rounded-xl bg-sky-50 dark:bg-sky-950/30 border border-sky-200 dark:border-sky-800 flex items-center gap-2 text-xs font-bold text-sky-700 dark:text-sky-300 hover:bg-sky-100/70 transition"
+            >
+              <HardDrive size={15} />
+              <span>
+                {backupStatus.daysAgo === null
+                  ? 'बॅकअप बाकी (अद्याप JSON बॅकअप घेतला नाही)'
+                  : `बॅकअप रिमाइंडर: ${backupStatus.daysAgo} दिवसांपूर्वी घेतला`}
+              </span>
               <ChevronRight size={13} />
             </Link>
           )}

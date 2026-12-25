@@ -3,6 +3,7 @@ import { calculateLoanInterest } from '../utils/loanCalculator';
 import { format, subMonths } from 'date-fns';
 import { Calculator, IndianRupee, Sprout, Info, Coins, Calendar, Clock, Percent } from 'lucide-react';
 import { useApp } from '../context/AppContext';
+import StickyPageHeader from '../components/StickyPageHeader';
 
 const LoanCalculatorPage = () => {
     const { settings } = useApp();
@@ -146,10 +147,15 @@ const LoanCalculatorPage = () => {
     };
 
     return (
-        <div className="w-full min-w-0 p-3 sm:p-4 md:p-6 md:pt-1 pb-36 md:pb-10 max-w-3xl mx-auto overflow-x-hidden">
-            <h2 className="text-2xl font-bold mb-2 text-slate-800 dark:text-white flex items-center gap-2">
-                <Calculator className="text-blue-600" /> Calculators (कर्ज व्याज गणक)
-            </h2>
+        <div className="w-full min-w-0 p-3 sm:p-4 md:p-6 md:pt-1 pb-36 md:pb-10 max-w-3xl mx-auto overflow-x-clip">
+            <StickyPageHeader
+                className="-mx-3 sm:-mx-4 md:-mx-6 px-3 sm:px-4 md:px-6 pt-3 pb-2.5 mb-2"
+                scrolledClassName="bg-slate-50/75 dark:bg-slate-900/75 backdrop-blur-lg border-b border-slate-200/80 dark:border-slate-700/80 shadow-md"
+            >
+                <h2 className="text-xl sm:text-2xl font-bold text-slate-800 dark:text-white flex items-center gap-2">
+                    <Calculator className="text-blue-600 shrink-0" /> Calculators (कर्ज व्याज गणक)
+                </h2>
+            </StickyPageHeader>
 
             {/* Tabs */}
             <div className="flex flex-wrap sm:flex-nowrap gap-1.5 sm:gap-2 mb-4 bg-slate-100 dark:bg-slate-800 p-1.5 rounded-xl border dark:border-slate-700">

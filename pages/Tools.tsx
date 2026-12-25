@@ -1,5 +1,6 @@
 import React, { useCallback, useMemo, useRef, useState } from 'react';
 import * as XLSX from 'xlsx';
+import StickyPageHeader from '../components/StickyPageHeader';
 import {
   Activity,
   AlertTriangle,
@@ -884,9 +885,13 @@ export const Tools: React.FC = () => {
   const totalMergedDupRows = consRawRows.length - consRows.length;
 
   return (
-    <div className="w-full min-w-0 max-w-5xl mx-auto px-3 py-4 sm:p-5 md:p-6 relative pb-24 space-y-4 overflow-x-hidden">
-      {/* Header Banner */}
-      <div className="bg-white dark:bg-slate-800 rounded-2xl p-4 md:p-5 shadow-sm border border-slate-200/80 dark:border-slate-700 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+    <div className="w-full min-w-0 max-w-5xl mx-auto px-3 py-4 sm:p-5 md:p-6 relative pb-24 space-y-4 overflow-x-clip">
+      {/* Header Banner (Sticky + auto frosted blur on scroll) */}
+      <StickyPageHeader
+        className="-mx-3 sm:-mx-5 md:-mx-6 px-3 sm:px-5 md:px-6 -mt-4 sm:-mt-5 md:-mt-6 pt-3 sm:pt-4 pb-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
+        defaultClassName="bg-white dark:bg-slate-800 border-b border-slate-200/80 dark:border-slate-700 shadow-sm sm:rounded-b-2xl"
+        scrolledClassName="bg-white/75 dark:bg-slate-800/75 backdrop-blur-lg border-b border-slate-200/80 dark:border-slate-700/80 shadow-md sm:rounded-b-2xl"
+      >
         <div className="min-w-0">
           <h2 className="text-xl md:text-2xl font-extrabold text-slate-800 dark:text-white flex items-center gap-2">
             <Wrench className="text-blue-600 dark:text-blue-400 shrink-0" size={22} />
@@ -913,7 +918,7 @@ export const Tools: React.FC = () => {
             </button>
           )}
         </div>
-      </div>
+      </StickyPageHeader>
 
       {/* Mobile Wrapped Pill Tabs (All 5 visible, zero horizontal clipping) */}
       <div className="lg:hidden w-full flex flex-wrap gap-1.5">
@@ -949,7 +954,7 @@ export const Tools: React.FC = () => {
       {/* Main Responsive 2-Column Shell */}
       <div className="w-full min-w-0 grid grid-cols-1 lg:grid-cols-[250px_1fr] gap-5 items-start">
         {/* Desktop Sticky Navigation Rail */}
-        <aside className="hidden lg:flex flex-col gap-1.5 bg-white dark:bg-slate-800 p-2.5 rounded-2xl shadow-sm border border-slate-200/80 dark:border-slate-700 sticky top-4">
+        <aside className="hidden lg:flex flex-col gap-1.5 bg-white dark:bg-slate-800 p-2.5 rounded-2xl shadow-sm border border-slate-200/80 dark:border-slate-700 sticky top-28">
           {navTabs.map((tab) => {
             const isActive = activeTab === tab.id;
             return (

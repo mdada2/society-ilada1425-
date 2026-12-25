@@ -1,6 +1,7 @@
 import React, { useMemo, useState, useEffect, useRef } from 'react';
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import { useApp } from '../context/AppContext';
+import StickyPageHeader from '../components/StickyPageHeader';
 import { useDialog } from '../context/DialogContext';
 import { ArrowLeft, Edit, Save, X, Info, CreditCard, Plus, User, Camera, ChevronDown, ChevronUp, FileText, Minus, Wallet, TrendingUp, Sparkles, Loader2, Trash2, AlertCircle, Share2, Download, ShoppingBag } from 'lucide-react';
 import { format } from 'date-fns';
@@ -461,33 +462,36 @@ const MemberDetails = () => {
 
     return (
         <div className="p-4 md:p-6 max-w-6xl mx-auto w-full pb-40"> {/* Increased bottom padding */}
-            {/* Header & Actions */}
-            <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center mb-2 gap-3 no-print">
-                <button onClick={() => (window.history.length > 1 ? navigate(-1) : navigate('/members'))} className="flex items-center gap-2 text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-white transition-colors">
-                    <ArrowLeft size={20} /> Back to List
+            {/* Sticky Header & Actions */}
+            <StickyPageHeader
+                className="-mx-4 md:-mx-6 px-4 md:px-6 -mt-4 md:-mt-6 pt-3 md:pt-4 pb-2.5 mb-2 flex flex-wrap justify-between items-center gap-2"
+                scrolledClassName="bg-slate-50/75 dark:bg-slate-900/75 backdrop-blur-lg border-b border-slate-200/80 dark:border-slate-700/80 shadow-md"
+            >
+                <button onClick={() => (window.history.length > 1 ? navigate(-1) : navigate('/members'))} className="flex items-center gap-2 text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white font-semibold text-sm transition-colors">
+                    <ArrowLeft size={19} /> Back to List
                 </button>
 
-                <div className="flex gap-2 self-end sm:self-auto">
+                <div className="flex gap-2">
                     {isEditing ? (
                         <>
-                            <button onClick={handleCancel} className="px-3 py-1.5 md:px-4 md:py-2 bg-slate-200 dark:bg-slate-700 text-slate-800 dark:text-slate-200 rounded flex items-center gap-2 transition hover:bg-slate-300 dark:hover:bg-slate-600 text-sm md:text-base">
-                                <X size={18} /> Cancel
+                            <button onClick={handleCancel} className="px-3 py-1.5 md:px-4 md:py-2 bg-slate-200 dark:bg-slate-700 text-slate-800 dark:text-slate-200 rounded flex items-center gap-2 transition hover:bg-slate-300 dark:hover:bg-slate-600 text-xs sm:text-sm md:text-base">
+                                <X size={16} /> Cancel
                             </button>
-                            <button onClick={handleSave} className="px-3 py-1.5 md:px-4 md:py-2 bg-green-600 text-white rounded hover:bg-green-700 flex items-center gap-2 font-bold transition shadow-sm text-sm md:text-base">
-                                <Save size={18} /> Save
+                            <button onClick={handleSave} className="px-3 py-1.5 md:px-4 md:py-2 bg-green-600 text-white rounded hover:bg-green-700 flex items-center gap-2 font-bold transition shadow-sm text-xs sm:text-sm md:text-base">
+                                <Save size={16} /> Save
                             </button>
                         </>
                     ) : isAdminUser ? (
-                        <button onClick={() => setIsEditing(true)} className="px-3 py-1.5 md:px-4 md:py-2 bg-blue-100 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300 rounded hover:bg-blue-200 dark:hover:bg-blue-900/50 flex items-center gap-2 font-medium transition text-sm md:text-base">
-                            <Edit size={18} /> Edit Profile
+                        <button onClick={() => setIsEditing(true)} className="px-3 py-1.5 md:px-4 md:py-2 bg-blue-100 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300 rounded hover:bg-blue-200 dark:hover:bg-blue-900/50 flex items-center gap-1.5 font-medium transition text-xs sm:text-sm md:text-base">
+                            <Edit size={16} /> Edit Profile
                         </button>
                     ) : null}
                 </div>
-            </div>
+            </StickyPageHeader>
 
             <div className="bg-white dark:bg-slate-800 rounded-xl shadow-sm border dark:border-slate-700 p-4 md:p-6 mb-2 print:shadow-none print:border-0 print:bg-white print:text-black">
-                {/* Sticky Header Wrapper */}
-                <div className="sticky top-16 md:top-0 z-20 bg-white dark:bg-slate-800 -mx-4 px-4 md:-mx-6 md:px-6 -mt-4 pt-4 md:-mt-6 md:pt-6 pb-4 border-b dark:border-slate-700 mb-2 shadow-sm print:static print:shadow-none print:border-none print:m-0 print:p-0">
+                {/* Profile Summary Header */}
+                <div className="pb-4 border-b dark:border-slate-700 mb-2 print:border-none print:m-0 print:p-0">
                     {/* Top Section: Name & Basic Info */}
                     <div className="flex flex-col sm:flex-row justify-between items-start gap-4">
                         <div className="flex items-center gap-4 flex-1 w-full">

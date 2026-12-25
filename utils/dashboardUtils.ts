@@ -156,3 +156,18 @@ export const getRecentTransactions = (
     })
     .slice(0, Math.max(1, limit));
 };
+
+/**
+ * Returns how many days have passed since the last JSON backup download and whether a reminder is due.
+ */
+export const getBackupReminderStatus = (
+  lastBackupDate?: number | string,
+  nowMs = Date.now(),
+  thresholdDays = 15
+): { daysAgo: number | null; isOverdue: boolean } => {
+  if (!lastBackupDate) return { daysAgo: null, isOverdue: true };
+  const parsed = typeof lastBackupDate === 'number' ? lastBackupDate : Date.parse(lastBackupDate);
+  if (!Number.isFinite(parsed) || parsed <= 0) return { daysAgo: null, isOverdue: true };
+  const diffDays = Math.max(0, Math.floor((nowMs - parsed) / (1000 * 60 * 60 * 24)));
+  return { daysAgo: diffDays, isOverdue: diffDays >= thresholdDays };
+};

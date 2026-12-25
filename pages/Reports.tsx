@@ -27,6 +27,10 @@ import {
 } from 'lucide-react';
 import ReportTable, { Column } from '../components/ReportTable';
 import StickyPageHeader from '../components/StickyPageHeader';
+import {
+  PADDY_LOCATION_LABELS_MR,
+  applyPaddyStockShifts
+} from '../utils/paddyStockShiftUtils';
 import { useApp } from '../context/AppContext';
 import { useDialog } from '../context/DialogContext';
 import { differenceInDays, parseISO, format } from 'date-fns';
@@ -1906,6 +1910,105 @@ const Reports = () => {
               </table>
             </div>
           </div>
+
+          {/* Stock Shift Reconciliation Card (preserves original purchase figures above) */}
+          {(() => {
+            const shifted = applyPaddyStockShifts(
+              { godown: totalGodownBags, shed: totalShedBags, open: totalOpenBags },
+              settings?.paddySettings?.stockShifts,
+              paddyReportSeasonFilter === 'All' ? 'all' : paddyReportSeasonFilter,
+              settings?.paddySettings?.bagWeightQtl || 0.4
+            );
+            if (shifted.relevantShifts.length === 0) return null;
+            const fmtDelta = (n: number) => (n > 0 ? `+${n.toLocaleString()}` : n.toLocaleString());
+            const deltaCls = (n: number) =>
+              n > 0
+                ? 'text-emerald-600 dark:text-emerald-400'
+                : n < 0
+                ? 'text-rose-600 dark:text-rose-400'
+                : 'text-slate-400';
+            return (
+              <div className="bg-white dark:bg-slate-800 rounded-2xl shadow-lg border border-indigo-200/80 dark:border-indigo-900/60 overflow-hidden">
+                <div className="p-4 bg-indigo-600 text-white flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="font-bold text-sm md:text-base">
+                      साठा स्थलांतर व निव्वळ विभागणी ताळेबंद (Stock Shift Reconciliation)
+                    </h3>
+                    <p className="text-[11px] text-indigo-100 mt-0.5">
+                      वरील मूळ खरेदी नोंदी न बदलता केलेली स्थलांतरे ({shifted.relevantShifts.length} नोंदी • एकूण {shifted.totalShiftBags.toLocaleString()} पोती हलवली)
+                    </p>
+                  </div>
+                </div>
+
+                <div className="overflow-x-auto">
+                  <table className="w-full text-xs border-collapse text-center">
+                    <thead className="bg-slate-50 dark:bg-slate-900 text-slate-600 dark:text-slate-300 font-bold border-b dark:border-slate-700">
+                      <tr>
+                        <th className="p-2.5 text-left pl-4 border-r dark:border-slate-700">तपशील</th>
+                        <th className="p-2.5 border-r dark:border-slate-700">गोदाम (पोती)</th>
+                        <th className="p-2.5 border-r dark:border-slate-700">शेड (पोती)</th>
+                        <th className="p-2.5 border-r dark:border-slate-700">उघड्यावर (पोती)</th>
+                        <th className="p-2.5">एकूण (पोती)</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y dark:divide-slate-700 font-mono">
+                      <tr>
+                        <td className="p-2.5 text-left pl-4 font-sans font-semibold border-r dark:border-slate-700">मूळ खरेदी (Purchase)</td>
+                        <td className="p-2.5 border-r dark:border-slate-700">{totalGodownBags.toLocaleString()}</td>
+                        <td className="p-2.5 border-r dark:border-slate-700">{totalShedBags.toLocaleString()}</td>
+                        <td className="p-2.5 border-r dark:border-slate-700">{totalOpenBags.toLocaleString()}</td>
+                        <td className="p-2.5 font-bold">{grandTotalBags.toLocaleString()}</td>
+                      </tr>
+                      <tr className="bg-indigo-50/40 dark:bg-indigo-950/20">
+                        <td className="p-2.5 text-left pl-4 font-sans font-semibold border-r dark:border-slate-700">स्थलांतर बदल (± Shift)</td>
+                        <td className={`p-2.5 border-r dark:border-slate-700 font-bold ${deltaCls(shifted.shiftDelta.godown)}`}>{fmtDelta(shifted.shiftDelta.godown)}</td>
+                        <td className={`p-2.5 border-r dark:border-slate-700 font-bold ${deltaCls(shifted.shiftDelta.shed)}`}>{fmtDelta(shifted.shiftDelta.shed)}</td>
+                        <td className={`p-2.5 border-r dark:border-slate-700 font-bold ${deltaCls(shifted.shiftDelta.open)}`}>{fmtDelta(shifted.shiftDelta.open)}</td>
+                        <td className="p-2.5 font-bold text-slate-500">0</td>
+                      </tr>
+                      <tr className="bg-emerald-50/60 dark:bg-emerald-950/20 font-black text-slate-900 dark:text-white">
+                        <td className="p-2.5 text-left pl-4 font-sans border-r dark:border-slate-700">स्थलांतरानंतर एकूण (Allocated)</td>
+                        <td className="p-2.5 border-r dark:border-slate-700">{shifted.godown.toLocaleString()}</td>
+                        <td className="p-2.5 border-r dark:border-slate-700">{shifted.shed.toLocaleString()}</td>
+                        <td className="p-2.5 border-r dark:border-slate-700">{shifted.open.toLocaleString()}</td>
+                        <td className="p-2.5 text-emerald-700 dark:text-emerald-400">{(shifted.godown + shifted.shed + shifted.open).toLocaleString()}</td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+
+                <div className="border-t dark:border-slate-700 p-3 bg-slate-50 dark:bg-slate-900/40 overflow-x-auto">
+                  <div className="text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-2">स्थलांतर नोंदींचा तपशील:</div>
+                  <table className="w-full text-[11px] text-left">
+                    <thead>
+                      <tr className="text-slate-500 uppercase border-b dark:border-slate-700">
+                        <th className="p-1.5">दिनांक</th>
+                        <th className="p-1.5 text-center">हंगाम</th>
+                        <th className="p-1.5">कुठून → कुठे</th>
+                        <th className="p-1.5 text-right">पोती</th>
+                        <th className="p-1.5 text-right">वजन (Qtl)</th>
+                        <th className="p-1.5">टीप</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y dark:divide-slate-700">
+                      {shifted.relevantShifts.map(sh => (
+                        <tr key={sh.id}>
+                          <td className="p-1.5 font-semibold whitespace-nowrap">{fmtDateDMY(sh.date)}</td>
+                          <td className="p-1.5 text-center font-bold">{sh.season}</td>
+                          <td className="p-1.5 font-bold whitespace-nowrap">
+                            {PADDY_LOCATION_LABELS_MR[sh.fromLocation]} → {PADDY_LOCATION_LABELS_MR[sh.toLocation]}
+                          </td>
+                          <td className="p-1.5 text-right font-mono font-bold text-indigo-600 dark:text-indigo-400">{sh.bags.toLocaleString()}</td>
+                          <td className="p-1.5 text-right font-mono">{Number(sh.weightQtl || 0).toFixed(2)}</td>
+                          <td className="p-1.5 text-slate-500">{sh.remarks || '-'}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            );
+          })()}
 
           {/* Detailed Transaction Ledger */}
           <div className="bg-white dark:bg-slate-800 rounded-2xl shadow-lg border border-slate-100 dark:border-slate-700 overflow-hidden">

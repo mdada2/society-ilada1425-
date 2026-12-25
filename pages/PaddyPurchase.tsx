@@ -281,6 +281,43 @@ const PaddyPurchase = () => {
     const [shiftRemarks, setShiftRemarks] = useState('');
     const shiftDateRef = useRef<HTMLInputElement>(null);
 
+    // Close the topmost open Paddy modal when the user presses Escape
+    useEffect(() => {
+        if (
+            !showDeleteModal &&
+            !showShiftModal &&
+            !showNoPurchaseModal &&
+            !showMspModal &&
+            !showCalculator &&
+            !showSettings
+        ) {
+            return;
+        }
+        const onKeyDown = (e: KeyboardEvent) => {
+            if (e.key !== 'Escape') return;
+            if (showDeleteModal) {
+                setShowDeleteModal(false);
+                setShiftToDelete(null);
+                setRecordToDelete(null);
+            } else if (showShiftModal) {
+                setShowShiftModal(false);
+            } else if (showNoPurchaseModal) {
+                setShowNoPurchaseModal(false);
+            } else if (showMspModal) {
+                setShowMspModal(false);
+            } else if (showCalculator) {
+                setShowCalculator(false);
+            } else if (showSettings) {
+                setShowSettings(false);
+            }
+            if (document.activeElement instanceof HTMLElement) {
+                document.activeElement.blur();
+            }
+        };
+        window.addEventListener('keydown', onKeyDown);
+        return () => window.removeEventListener('keydown', onKeyDown);
+    }, [showDeleteModal, showShiftModal, showNoPurchaseModal, showMspModal, showCalculator, showSettings]);
+
     const toggleBagRowLock = (rowKey: 'newBags' | 'oldBags' | 'usedOnceBags') => {
         const currentLocks = {
             newBags: isNewLocked,

@@ -15,7 +15,8 @@ import {
   AlertTriangle,
   ShieldAlert,
   Bell,
-  SlidersHorizontal
+  SlidersHorizontal,
+  HardDrive
 } from 'lucide-react';
 import StickyPageHeader from './StickyPageHeader';
 import type { SharedDashboardViewProps } from './ModernDashboard';
@@ -30,7 +31,8 @@ const CompactDashboard: React.FC<SharedDashboardViewProps> = ({
   activeSeasonCode,
   paddyStats,
   alerts,
-  recentTransactions
+  recentTransactions,
+  backupStatus
 }) => {
   return (
     <div className="w-full px-2.5 sm:px-4 md:px-6 pt-3 pb-28 bg-slate-50 dark:bg-slate-950 min-h-screen space-y-3.5">
@@ -67,7 +69,7 @@ const CompactDashboard: React.FC<SharedDashboardViewProps> = ({
       </StickyPageHeader>
 
       {/* Alert Pills */}
-      {(showFYWarning || alerts.pendingAuditNotes > 0 || alerts.pendingNoticeFarmers > 0) && (
+      {(showFYWarning || alerts.pendingAuditNotes > 0 || alerts.pendingNoticeFarmers > 0 || backupStatus.isOverdue) && (
         <div className="flex flex-wrap gap-1.5 print:hidden">
           {showFYWarning && (
             <Link to="/settings" className="px-2.5 py-1 rounded-full bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300 text-[11px] font-bold inline-flex items-center gap-1">
@@ -82,6 +84,11 @@ const CompactDashboard: React.FC<SharedDashboardViewProps> = ({
           {alerts.pendingNoticeFarmers > 0 && (
             <Link to="/paddy-farmers?view=notices" className="px-2.5 py-1 rounded-full bg-orange-100 text-orange-700 dark:bg-orange-900/40 dark:text-orange-300 text-[11px] font-bold inline-flex items-center gap-1">
               <Bell size={12} /> टोकन बाकी: {alerts.pendingNoticeFarmers}
+            </Link>
+          )}
+          {backupStatus.isOverdue && (
+            <Link to="/settings" className="px-2.5 py-1 rounded-full bg-sky-100 text-sky-700 dark:bg-sky-900/40 dark:text-sky-300 text-[11px] font-bold inline-flex items-center gap-1">
+              <HardDrive size={12} /> {backupStatus.daysAgo === null ? 'बॅकअप घ्या' : `बॅकअप: ${backupStatus.daysAgo} दि. जुना`}
             </Link>
           )}
         </div>

@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import XLSXStyle from 'xlsx-js-style';
+import StickyPageHeader from '../components/StickyPageHeader';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { format } from 'date-fns';
 import {
@@ -667,8 +668,12 @@ const CustomRegisters: React.FC = () => {
 
   return (
     <div className="p-4 md:p-6 pb-24 space-y-5">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white dark:bg-slate-800 p-4 rounded-2xl shadow-sm border border-slate-200 dark:border-slate-700">
+      {/* Header (Sticky + auto frosted blur on scroll) */}
+      <StickyPageHeader
+        className="-mx-4 md:-mx-6 px-4 md:px-6 -mt-4 md:-mt-6 pt-3 md:pt-4 pb-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
+        defaultClassName="bg-white dark:bg-slate-800 border-b border-slate-200 dark:border-slate-700 shadow-sm"
+        scrolledClassName="bg-white/75 dark:bg-slate-800/75 backdrop-blur-lg border-b border-slate-200/80 dark:border-slate-700/80 shadow-md"
+      >
         <div className="flex items-center gap-3">
           <button
             type="button"
@@ -696,7 +701,7 @@ const CustomRegisters: React.FC = () => {
         >
           <Plus size={16} /> नवीन कस्टम टेबल तयार करा
         </button>
-      </div>
+      </StickyPageHeader>
 
       {customRegisters.length === 0 ? (
         <div className="bg-white dark:bg-slate-800 rounded-2xl border border-slate-200 dark:border-slate-700 p-8 text-center space-y-4">

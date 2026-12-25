@@ -16,6 +16,7 @@ import { isExpenseTransaction } from '../utils/expenseStatementUtils';
 import {
     computeDashboardAlerts,
     computeLast7DaysTrend,
+    getBackupReminderStatus,
     getRecentTransactions,
     normalizeDashboardStyle
 } from '../utils/dashboardUtils';
@@ -175,6 +176,11 @@ const Dashboard = () => {
         [transactions]
     );
 
+    const backupStatus = useMemo(
+        () => getBackupReminderStatus(settings?.lastBackupDate),
+        [settings?.lastBackupDate]
+    );
+
     const dashboardStyle = normalizeDashboardStyle(settings?.dashboardStyle);
     const fyStartYear = settings?.financialYearStart ? settings.financialYearStart.slice(0, 4) : '';
     const fyEndYear = settings?.financialYearEnd ? settings.financialYearEnd.slice(2, 4) : '';
@@ -284,7 +290,8 @@ const Dashboard = () => {
         chartData,
         trend7Days,
         alerts,
-        recentTransactions
+        recentTransactions,
+        backupStatus
     };
 
     if (dashboardStyle === 'modern') {

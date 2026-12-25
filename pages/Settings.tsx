@@ -14,6 +14,7 @@ import { downloadBlob } from '../utils/downloadUtils';
 import { validateAndNormalizeBackup } from '../utils/backupUtils';
 import { suggestNextFinancialYear } from '../utils/firestoreStorageUtils';
 import UserAccessManager from '../components/UserAccessManager';
+import StickyPageHeader from '../components/StickyPageHeader';
 
 type SettingsTabId = 'appearance' | 'financial' | 'backup' | 'security' | 'ai_about';
 type AiProviderId = 'gemini' | 'openai' | 'claude';
@@ -531,7 +532,7 @@ const Settings = () => {
         : '2026-27';
 
     return (
-        <div className="w-full min-w-0 max-w-5xl mx-auto px-3 py-4 sm:p-5 md:p-6 relative pb-24 space-y-4 overflow-x-hidden">
+        <div className="w-full min-w-0 max-w-5xl mx-auto px-3 py-4 sm:p-5 md:p-6 relative pb-24 space-y-4 overflow-x-clip">
             {isLoading && !isRestoringCloud && (
                 <div className="fixed inset-0 bg-black/60 z-[100] flex items-center justify-center backdrop-blur-sm">
                     <div className="bg-white dark:bg-slate-800 p-8 rounded-2xl shadow-2xl flex flex-col items-center animate-fade-in border border-slate-200 dark:border-slate-700">
@@ -541,8 +542,12 @@ const Settings = () => {
                 </div>
             )}
 
-            {/* Header Bar */}
-            <div className="bg-white dark:bg-slate-800 rounded-2xl p-4 md:p-5 shadow-sm border border-slate-200/80 dark:border-slate-700 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            {/* Header Bar (Sticky + auto frosted blur on scroll) */}
+            <StickyPageHeader
+                className="-mx-3 sm:-mx-5 md:-mx-6 px-3 sm:px-5 md:px-6 -mt-4 sm:-mt-5 md:-mt-6 pt-3 sm:pt-4 pb-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
+                defaultClassName="bg-white dark:bg-slate-800 border-b border-slate-200/80 dark:border-slate-700 shadow-sm sm:rounded-b-2xl"
+                scrolledClassName="bg-white/75 dark:bg-slate-800/75 backdrop-blur-lg border-b border-slate-200/80 dark:border-slate-700/80 shadow-md sm:rounded-b-2xl"
+            >
                 <div>
                     <h2 className="text-xl md:text-2xl font-extrabold text-slate-800 dark:text-white flex items-center gap-2">
                         <Sliders className="text-blue-600 dark:text-blue-400" size={22} />
@@ -569,7 +574,7 @@ const Settings = () => {
                         </button>
                     )}
                 </div>
-            </div>
+            </StickyPageHeader>
 
             {/* Global Critical Firestore Error Banner (always visible) */}
             {cloudPermissionError && (
@@ -630,7 +635,7 @@ const Settings = () => {
             {/* Main Desktop 2-Column / Mobile 1-Column Shell */}
             <div className="w-full min-w-0 grid grid-cols-1 lg:grid-cols-[250px_1fr] gap-5 items-start">
                 {/* Desktop Left Tab Navigation */}
-                <aside className="hidden lg:flex flex-col gap-1.5 bg-white dark:bg-slate-800 p-2.5 rounded-2xl shadow-sm border border-slate-200/80 dark:border-slate-700 sticky top-4">
+                <aside className="hidden lg:flex flex-col gap-1.5 bg-white dark:bg-slate-800 p-2.5 rounded-2xl shadow-sm border border-slate-200/80 dark:border-slate-700 sticky top-28">
                     {navTabs.map(tab => {
                         const isActive = activeTab === tab.id;
                         return (
