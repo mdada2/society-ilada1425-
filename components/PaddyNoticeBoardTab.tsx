@@ -213,6 +213,7 @@ const PaddyNoticeBoardTab: React.FC<PaddyNoticeBoardTabProps> = ({
   const [dailyMarathiDate, setDailyMarathiDate] = useState<boolean>(true);
   const [dailyStyle, setDailyStyle] = useState<'classic' | 'poster'>('classic');
   const [dailyEntries, setDailyEntries] = useState<PaddyDailyNoticeEntry[]>([]);
+  const [draftNumericValues, setDraftNumericValues] = useState<Record<string, string>>({});
 
   React.useEffect(() => {
     if (!editingDailyId) {
@@ -1082,8 +1083,30 @@ const PaddyNoticeBoardTab: React.FC<PaddyNoticeBoardTabProps> = ({
                             <input
                               type="number"
                               step="0.01"
-                              value={entry.hector}
-                              onChange={e => handleUpdateDailyEntry(entry.id, { hector: parseFloat(e.target.value) || 0 })}
+                              min="0"
+                              placeholder="0"
+                              value={
+                                `${entry.id}_hector` in draftNumericValues
+                                  ? draftNumericValues[`${entry.id}_hector`]
+                                  : entry.hector === 0
+                                  ? ''
+                                  : String(entry.hector)
+                              }
+                              onFocus={e => e.target.select()}
+                              onChange={e => {
+                                const raw = e.target.value;
+                                setDraftNumericValues(prev => ({ ...prev, [`${entry.id}_hector`]: raw }));
+                                handleUpdateDailyEntry(entry.id, {
+                                  hector: raw === '' ? 0 : parseFloat(raw) || 0
+                                });
+                              }}
+                              onBlur={() => {
+                                setDraftNumericValues(prev => {
+                                  const next = { ...prev };
+                                  delete next[`${entry.id}_hector`];
+                                  return next;
+                                });
+                              }}
                               className="w-20 p-1 text-[11px] text-right font-mono border dark:border-slate-600 rounded bg-white dark:bg-slate-900 dark:text-white"
                             />
                           </td>
@@ -1091,8 +1114,30 @@ const PaddyNoticeBoardTab: React.FC<PaddyNoticeBoardTabProps> = ({
                             <input
                               type="number"
                               step="1"
-                              value={entry.bags}
-                              onChange={e => handleUpdateDailyEntry(entry.id, { bags: parseInt(e.target.value, 10) || 0 })}
+                              min="0"
+                              placeholder="0"
+                              value={
+                                `${entry.id}_bags` in draftNumericValues
+                                  ? draftNumericValues[`${entry.id}_bags`]
+                                  : entry.bags === 0
+                                  ? ''
+                                  : String(entry.bags)
+                              }
+                              onFocus={e => e.target.select()}
+                              onChange={e => {
+                                const raw = e.target.value;
+                                setDraftNumericValues(prev => ({ ...prev, [`${entry.id}_bags`]: raw }));
+                                handleUpdateDailyEntry(entry.id, {
+                                  bags: raw === '' ? 0 : parseInt(raw, 10) || 0
+                                });
+                              }}
+                              onBlur={() => {
+                                setDraftNumericValues(prev => {
+                                  const next = { ...prev };
+                                  delete next[`${entry.id}_bags`];
+                                  return next;
+                                });
+                              }}
                               className="w-20 p-1 text-[11px] text-right font-mono font-bold border dark:border-slate-600 rounded bg-white dark:bg-slate-900 dark:text-white"
                             />
                           </td>
