@@ -1157,13 +1157,13 @@ const Meetings = () => {
       <div style="text-align: justify; margin-bottom: ${sp.sectionGapPx}px; text-indent: 40px; font-size: 14px; font-weight: bold; line-height: ${sp.bodyLineHeight}; color: #000000;">
         ${getProcessedNoticeBody()}
       </div>
-      <div style="margin-bottom: ${sp.sectionGapPx + 2}px; color: #000000;">
+      <div style="margin-bottom: 0; color: #000000;">
         <h3 style="text-align: center; font-weight: bold; text-decoration: underline; text-decoration-thickness: 1.5px; margin: 0 0 ${sp.agendaHeadingGapPx}px 0; font-size: 14.5px; color: #000000;">-: सभेचे विषय :-</h3>
         <div style="margin-left: 4px; font-size: 13.5px; font-weight: bold; color: #000000;">
           ${agendaItems.map((item, idx) => `<div style="display: flex; gap: 8px; ${agendaGapStyle}"><span style="font-weight: bold; flex-shrink: 0;">${idx + 1})</span> <span style="font-weight: bold; font-size: 14px;">${renderDvotHtmlPreservingEmailsAndCodes(item)}</span></div>`).join('')}
         </div>
       </div>
-      <div style="margin-top: auto; padding-top: ${sp.footerTopPadPx}px; color: #000000;">
+      <div style="margin-top: 0.5in; padding-top: 0; color: #000000;">
         <div style="display: flex; justify-content: space-between; text-align: center; margin-bottom: 6px; font-weight: bold;">
           <div style="width: 45%;">
             <p style="font-size: 13.5px; font-weight: bold; margin: 0; color: #000000;">सचिव</p>
@@ -1888,7 +1888,7 @@ const Meetings = () => {
                     >
                       <p dangerouslySetInnerHTML={{ __html: getProcessedNoticeBody() }} />
                     </div>
-                    <div className="text-black" style={{ marginBottom: `${sp.sectionGapPx + 2}px` }}>
+                    <div className="text-black" style={{ marginBottom: 0 }}>
                       <h3
                         className="text-center font-bold text-[14.5px]"
                         style={{ textDecoration: 'underline', marginBottom: `${sp.agendaHeadingGapPx}px` }}
@@ -1911,7 +1911,7 @@ const Meetings = () => {
                         ))}
                       </div>
                     </div>
-                    <div className="mt-auto text-black" style={{ paddingTop: `${sp.footerTopPadPx}px` }}>
+                    <div className="text-black" style={{ marginTop: '0.5in', paddingTop: 0 }}>
                       <div className="flex justify-between text-center mb-1.5 font-bold">
                         <div className="w-[45%]">
                           <p className="text-[13.5px] font-bold">सचिव</p>
