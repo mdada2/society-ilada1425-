@@ -10,6 +10,7 @@ import {
   sortNclRecords
 } from '../utils/nclSortUtils';
 import SearchInput from '../components/SearchInput';
+import StickyPageHeader from '../components/StickyPageHeader';
 import { useApp } from '../context/AppContext';
 import { useDialog } from '../context/DialogContext';
 import { NclRecord } from '../types';
@@ -631,9 +632,12 @@ export default function NclManager() {
 
   return (
     <>
-      <div className="w-full min-w-0 max-w-7xl mx-auto p-3 sm:p-4 md:p-6 pb-28 sm:pb-32 animate-fade-in no-print overflow-x-hidden">
+      <div className="w-full min-w-0 max-w-7xl mx-auto p-3 sm:p-4 md:p-6 pb-28 sm:pb-32 animate-fade-in no-print overflow-x-clip">
       {/* Page Title & Actions */}
-      <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-3 sm:gap-4 mb-4 sm:mb-6">
+      <StickyPageHeader
+        className="-mx-3 sm:-mx-4 md:-mx-6 px-3 sm:px-4 md:px-6 -mt-3 sm:-mt-4 md:-mt-6 pt-3 sm:pt-4 pb-3 mb-4 sm:mb-5 flex flex-col lg:flex-row justify-between items-start lg:items-center gap-2.5 sm:gap-4"
+        scrolledClassName="bg-slate-50/75 dark:bg-slate-900/75 backdrop-blur-lg border-b border-slate-200/80 dark:border-slate-700/80 shadow-md"
+      >
         <div className="min-w-0 w-full lg:w-auto">
           <h1 className="text-lg sm:text-2xl font-bold text-slate-800 dark:text-white flex items-center gap-2 leading-snug">
             <FileText className="text-blue-600 shrink-0" size={22} />
@@ -702,7 +706,7 @@ export default function NclManager() {
             />
           </label>
         </div>
-      </div>
+      </StickyPageHeader>
 
       {activeTab === 'manage' ? (
         <div className="space-y-4 sm:space-y-6 min-w-0">

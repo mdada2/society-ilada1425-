@@ -55,6 +55,7 @@ import PaddyFarmerProfileModal, {
   PaddyFarmerEditTarget
 } from '../components/PaddyFarmerProfileModal';
 import PaddyNoticeBoardTab from '../components/PaddyNoticeBoardTab';
+import StickyPageHeader from '../components/StickyPageHeader';
 
 type TokenSubView = 'farmers' | 'tokens' | 'notices';
 
@@ -909,7 +910,11 @@ const PaddyFarmers: React.FC = () => {
     <>
       <div className="p-4 md:p-6 pb-28 md:pb-24 space-y-5">
         {/* Page Header */}
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-white dark:bg-slate-800 p-4 rounded-2xl shadow-sm border border-slate-200 dark:border-slate-700">
+        <StickyPageHeader
+          className="-mx-4 md:-mx-6 px-4 md:px-6 -mt-4 md:-mt-6 pt-3 md:pt-4 pb-3 flex flex-col md:flex-row md:items-center justify-between gap-3"
+          defaultClassName="bg-white dark:bg-slate-800 border-b border-slate-200 dark:border-slate-700 shadow-sm"
+          scrolledClassName="bg-white/75 dark:bg-slate-800/75 backdrop-blur-lg border-b border-slate-200/80 dark:border-slate-700/80 shadow-md"
+        >
           <div className="flex items-center gap-3">
             <button
               onClick={() => navigate('/paddy-purchase')}
@@ -959,7 +964,7 @@ const PaddyFarmers: React.FC = () => {
               <Receipt size={14} /> कमिशन व बिले
             </Link>
           </div>
-        </div>
+        </StickyPageHeader>
 
         {/* Info Banner & Quick Actions */}
         <div className="bg-blue-50 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-800 rounded-xl p-3.5 text-xs text-blue-900 dark:text-blue-200 flex flex-wrap items-center justify-between gap-3">

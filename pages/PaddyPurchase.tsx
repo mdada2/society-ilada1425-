@@ -12,6 +12,7 @@ import {
     ArrowUp, ArrowDown, Send, ArrowLeftRight
 } from 'lucide-react';
 import SearchInput from '../components/SearchInput';
+import StickyPageHeader from '../components/StickyPageHeader';
 import { PaddyPurchaseRecord, PaddySeason, PaddyShareSectionKey, PaddyStockShift, PaddyStorageLocation } from '../types';
 import { computePaddyStockSummary } from '../utils/paddyStockUtils';
 import {
@@ -1218,10 +1219,14 @@ ${sectionBlock}${remarksLine}`;
 
     return (
         <div className="p-4 md:p-6 pb-24 relative">
-            {/* Header */}
-            <div className="flex flex-wrap justify-between items-center gap-2 mb-3">
-                <h2 className="text-2xl font-bold text-slate-800 dark:text-white flex items-center gap-2">
-                    <ShoppingBag className="text-amber-600" /> Paddy Purchase (धान खरेदी)
+            {/* Sticky Header (activates frosted blur automatically on scroll) */}
+            <StickyPageHeader
+                className="-mx-4 md:-mx-6 px-4 md:px-6 -mt-4 md:-mt-6 pt-3 md:pt-4 pb-2.5 mb-3 flex flex-wrap justify-between items-center gap-2"
+                scrolledClassName="bg-slate-50/70 dark:bg-slate-900/70 backdrop-blur-lg border-b border-slate-200/80 dark:border-slate-700/80 shadow-md"
+            >
+                <h2 className="text-lg sm:text-2xl font-bold text-slate-800 dark:text-white flex items-center gap-2 min-w-0">
+                    <ShoppingBag className="text-amber-600 shrink-0" size={20} />
+                    <span className="truncate">Paddy Purchase (धान खरेदी)</span>
                 </h2>
                 <div className="flex flex-wrap items-center gap-2">
                     <button
@@ -1268,6 +1273,7 @@ ${sectionBlock}${remarksLine}`;
                                 setTempShareSectionOrder([...shareSectionOrder]);
                                 setTempMspCommon(currentMspCommon);
                                 setTempMspGradeA(currentMspGradeA);
+                                setTempLimitPerHa(currentLimitPerHa);
                             }
                             setShowSettings(!showSettings);
                             setShowCalculator(false);
@@ -1278,7 +1284,7 @@ ${sectionBlock}${remarksLine}`;
                         <Settings size={20} />
                     </button>
                 </div>
-            </div>
+            </StickyPageHeader>
 
             {/* SEASON SELECTOR & MANAGEMENT */}
             <div className="mb-4 p-4 bg-gradient-to-r from-emerald-50 to-teal-50 dark:from-emerald-900/20 dark:to-teal-900/20 rounded-xl border border-emerald-200 dark:border-emerald-800 shadow-sm">
@@ -1653,26 +1659,28 @@ ${sectionBlock}${remarksLine}`;
             {/* QUICK CALCULATOR MODAL */}
             {showCalculator && createPortal(
                 <div
-                    className="fixed inset-0 z-[100] bg-black/50 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4"
+                    className="fixed inset-0 z-[100] bg-black/50 backdrop-blur-sm flex items-center justify-center p-2.5 sm:p-4"
                     onClick={() => setShowCalculator(false)}
                 >
                     <div
-                        className="w-full max-w-2xl max-h-[90vh] overflow-y-auto p-4 sm:p-5 bg-white dark:bg-slate-800 rounded-2xl shadow-2xl border border-blue-200 dark:border-blue-900 animate-fade-in"
+                        className="w-full max-w-2xl max-h-[85dvh] flex flex-col bg-white dark:bg-slate-800 rounded-2xl shadow-2xl border border-blue-200 dark:border-blue-900 overflow-hidden animate-fade-in"
                         onClick={(e) => e.stopPropagation()}
                     >
-                        <div className="flex justify-between items-center mb-4 pb-2.5 border-b dark:border-slate-700 sticky top-0 bg-white dark:bg-slate-800 z-10">
-                            <h3 className="font-bold text-blue-700 dark:text-blue-400 flex items-center gap-2">
-                                <Calculator size={20} /> खरेदी गणकयंत्र (Smart Calculator)
+                        <div className="shrink-0 flex items-center justify-between gap-2 px-4 py-3 border-b dark:border-slate-700 bg-white dark:bg-slate-800">
+                            <h3 className="font-bold text-sm sm:text-base text-blue-700 dark:text-blue-400 flex items-center gap-2 min-w-0">
+                                <Calculator size={18} className="shrink-0" />
+                                <span className="truncate">खरेदी गणकयंत्र (Smart Calculator)</span>
                             </h3>
                             <button
                                 onClick={() => setShowCalculator(false)}
-                                className="p-1.5 text-slate-400 hover:text-red-500 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-700 transition"
+                                className="shrink-0 p-1.5 text-slate-400 hover:text-red-500 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-700 transition"
                                 aria-label="बंद करा"
                             >
                                 <X size={20} />
                             </button>
                         </div>
 
+                        <div className="flex-1 overflow-y-auto overscroll-contain p-3.5 sm:p-5">
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                         <div className="space-y-4">
                             <div>
@@ -1761,6 +1769,7 @@ ${sectionBlock}${remarksLine}`;
                             </div>
                         </div>
                     </div>
+                        </div>
                     </div>
                 </div>,
                 document.body
@@ -1769,27 +1778,29 @@ ${sectionBlock}${remarksLine}`;
             {/* Settings Modal */}
             {showSettings && createPortal(
                 <div
-                    className="fixed inset-0 z-[100] bg-black/50 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4"
+                    className="fixed inset-0 z-[100] bg-black/50 backdrop-blur-sm flex items-center justify-center p-2.5 sm:p-4"
                     onClick={() => setShowSettings(false)}
                 >
                     <div
-                        className="w-full max-w-3xl max-h-[90vh] overflow-y-auto p-4 sm:p-5 bg-white dark:bg-slate-800 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-700 animate-fade-in"
+                        className="w-full max-w-3xl max-h-[85dvh] flex flex-col bg-white dark:bg-slate-800 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-700 overflow-hidden animate-fade-in"
                         onClick={(e) => e.stopPropagation()}
                     >
-                        <div className="flex justify-between items-center mb-4 pb-2.5 border-b dark:border-slate-700 sticky top-0 bg-white dark:bg-slate-800 z-10">
-                            <h3 className="font-bold text-slate-800 dark:text-white flex items-center gap-2">
-                                <Archive size={18} className="text-amber-600" /> धान खरेदी आणि साठवणूक सेटिंग्ज (Paddy Settings)
+                        <div className="shrink-0 flex items-center justify-between gap-2 px-4 py-3 border-b dark:border-slate-700 bg-white dark:bg-slate-800">
+                            <h3 className="font-bold text-sm sm:text-base text-slate-800 dark:text-white flex items-center gap-2 min-w-0">
+                                <Archive size={18} className="text-amber-600 shrink-0" />
+                                <span className="truncate">धान खरेदी व साठवणूक सेटिंग्ज</span>
                             </h3>
                             <button
                                 onClick={() => setShowSettings(false)}
-                                className="p-1.5 text-slate-400 hover:text-red-500 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-700 transition"
+                                className="shrink-0 p-1.5 text-slate-400 hover:text-red-500 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-700 transition"
                                 aria-label="बंद करा"
                             >
                                 <X size={20} />
                             </button>
                         </div>
 
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3 mb-4">
+                        <div className="flex-1 overflow-y-auto overscroll-contain p-3.5 sm:p-5">
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                         {/* Godown Setting */}
                         <div className="p-4 bg-blue-50 dark:bg-blue-900/10 rounded-xl border border-blue-100 dark:border-blue-900">
                             <label className="block text-sm font-bold text-blue-800 dark:text-blue-300 mb-2 flex items-center gap-2">
@@ -2045,19 +2056,20 @@ ${sectionBlock}${remarksLine}`;
                             )}
                         </div>
                     </div>
+                        </div>
 
-                    <div className="flex justify-end gap-3">
-                        {isEditingCapacities ? (
-                            <>
-                                <button onClick={() => setIsEditingCapacities(false)} className="px-4 py-2 text-sm text-slate-500 font-bold hover:bg-slate-100 dark:hover:bg-slate-700 rounded-lg transition">Cancel</button>
-                                <button onClick={handleSaveCapacities} className="px-6 py-2 bg-blue-600 text-white font-bold rounded-lg hover:bg-blue-700 shadow-md transition">Save Settings</button>
-                            </>
-                        ) : (
-                            <button onClick={openEditSettings} className="px-6 py-2 bg-slate-800 dark:bg-blue-600 text-white font-bold rounded-lg hover:bg-slate-700 dark:hover:bg-blue-700 transition flex items-center gap-2">
-                                <Edit size={16} /> Edit Settings
-                            </button>
-                        )}
-                    </div>
+                        <div className="shrink-0 flex justify-end gap-2.5 px-4 py-3 border-t dark:border-slate-700 bg-slate-50 dark:bg-slate-900/60">
+                            {isEditingCapacities ? (
+                                <>
+                                    <button onClick={() => setIsEditingCapacities(false)} className="px-4 py-2 text-sm text-slate-600 dark:text-slate-300 font-bold hover:bg-slate-200 dark:hover:bg-slate-700 rounded-lg transition">Cancel</button>
+                                    <button onClick={handleSaveCapacities} className="px-5 py-2 text-sm bg-blue-600 text-white font-bold rounded-lg hover:bg-blue-700 shadow-md transition">Save Settings</button>
+                                </>
+                            ) : (
+                                <button onClick={openEditSettings} className="px-5 py-2 text-sm bg-slate-800 dark:bg-blue-600 text-white font-bold rounded-lg hover:bg-slate-700 dark:hover:bg-blue-700 transition flex items-center gap-2">
+                                    <Edit size={16} /> Edit Settings
+                                </button>
+                            )}
+                        </div>
                     </div>
                 </div>,
                 document.body
