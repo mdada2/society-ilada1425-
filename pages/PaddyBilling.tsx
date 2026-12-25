@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import XLSXStyle from 'xlsx-js-style';
+import StickyPageHeader from '../components/StickyPageHeader';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { format } from 'date-fns';
 import {
@@ -414,7 +415,11 @@ const PaddyBilling: React.FC = () => {
     <>
       <div className="p-4 md:p-6 pb-24 space-y-5">
         {/* Page Header */}
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-white dark:bg-slate-800 p-4 rounded-2xl shadow-sm border border-slate-200 dark:border-slate-700">
+        <StickyPageHeader
+          className="-mx-4 md:-mx-6 px-4 md:px-6 -mt-4 md:-mt-6 pt-3 md:pt-4 pb-3 flex flex-col md:flex-row md:items-center justify-between gap-3"
+          defaultClassName="bg-white dark:bg-slate-800 border-b border-slate-200 dark:border-slate-700 shadow-sm"
+          scrolledClassName="bg-white/75 dark:bg-slate-800/75 backdrop-blur-lg border-b border-slate-200/80 dark:border-slate-700/80 shadow-md"
+        >
           <div className="flex items-center gap-3">
             <button
               onClick={() => navigate('/paddy-purchase')}
@@ -464,7 +469,7 @@ const PaddyBilling: React.FC = () => {
               <Users size={14} /> शेतकरी व टोकन
             </Link>
           </div>
-        </div>
+        </StickyPageHeader>
 
         {/* KPI Cards */}
         <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">

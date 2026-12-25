@@ -1,5 +1,6 @@
 import React, { useState, useMemo } from 'react';
 import { useApp } from '../context/AppContext';
+import StickyPageHeader from '../components/StickyPageHeader';
 import { useDialog } from '../context/DialogContext';
 import { format } from 'date-fns';
 import { Truck, Save, Trash2, Edit, X, Archive, AlertCircle, MapPin, ClipboardList, Package, Share2, Download, Send, ShieldCheck, Calendar, Filter, Plus, FileSpreadsheet } from 'lucide-react';
@@ -509,9 +510,14 @@ const Dispatch = () => {
 
     return (
         <div className="p-4 md:p-6 pb-24">
-            <h2 className="text-2xl font-bold text-slate-800 dark:text-white mb-2 flex items-center gap-2">
-                <Truck className="text-blue-600" /> Dispatch (मिलला माल पाठवणे)
-            </h2>
+            <StickyPageHeader
+                className="-mx-4 md:-mx-6 px-4 md:px-6 -mt-4 md:-mt-6 pt-3 md:pt-4 pb-2.5 mb-2"
+                scrolledClassName="bg-slate-50/75 dark:bg-slate-900/75 backdrop-blur-lg border-b border-slate-200/80 dark:border-slate-700/80 shadow-md"
+            >
+                <h2 className="text-xl sm:text-2xl font-bold text-slate-800 dark:text-white flex items-center gap-2">
+                    <Truck className="text-blue-600 shrink-0" /> Dispatch (मिलला माल पाठवणे)
+                </h2>
+            </StickyPageHeader>
 
             {/* SEASON INDICATOR */}
             {activeSeason && (

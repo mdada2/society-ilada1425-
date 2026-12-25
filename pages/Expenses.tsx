@@ -5,6 +5,7 @@ import { useDialog } from '../context/DialogContext';
 import { format } from 'date-fns';
 import { Receipt, Plus, PieChart as PieIcon, Trash2, X, TrendingDown, Eye, AlertCircle, Sparkles, CheckCircle, Users, Calendar, CreditCard, FileText, Download, Share2, Printer, Settings2, FileSpreadsheet, Edit, CheckSquare, Square, Save, Upload } from 'lucide-react';
 import SearchInput from '../components/SearchInput';
+import StickyPageHeader from '../components/StickyPageHeader';
 import { Transaction, TransactionType, StaffSalary, StaffMemberProfile, SalaryStatementSettings } from '../types';
 import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip, Legend } from 'recharts';
 import { Capacitor } from '@capacitor/core';
@@ -933,7 +934,10 @@ const Expenses = () => {
     return (
         <>
         <div className="p-4 md:p-6 pb-24 max-w-6xl mx-auto print:hidden">
-            <div className="flex flex-col md:flex-row justify-between items-start md:items-center mb-3 gap-3">
+            <StickyPageHeader
+                className="-mx-4 md:-mx-6 px-4 md:px-6 -mt-4 md:-mt-6 pt-3 md:pt-4 pb-2.5 mb-3 flex flex-col md:flex-row justify-between items-start md:items-center gap-2.5"
+                scrolledClassName="bg-slate-50/75 dark:bg-slate-900/75 backdrop-blur-lg border-b border-slate-200/80 dark:border-slate-700/80 shadow-md"
+            >
                 <div>
                     <h2 className="text-xl md:text-2xl font-black text-slate-800 dark:text-white flex items-center gap-2">
                         <Receipt className="text-red-600" /> Expense Manager
@@ -976,7 +980,7 @@ const Expenses = () => {
                         <Plus size={18} /> {activeTab === 'salary' ? 'पगार जोडा (ADD)' : 'नवीन खर्च (ADD)'}
                     </button>
                 </div>
-            </div>
+            </StickyPageHeader>
 
             {/* Tab Navigation */}
             <div className="flex gap-2 mb-2 overflow-x-auto">

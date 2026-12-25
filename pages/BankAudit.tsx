@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { format } from 'date-fns';
+import StickyPageHeader from '../components/StickyPageHeader';
 import {
   AlertTriangle,
   ArrowLeftRight,
@@ -421,7 +422,10 @@ const BankAudit: React.FC = () => {
     <>
       <div className="p-4 md:p-6 pb-24 print:hidden space-y-5">
         {/* Top Header */}
-        <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-3">
+        <StickyPageHeader
+          className="-mx-4 md:-mx-6 px-4 md:px-6 -mt-4 md:-mt-6 pt-3 md:pt-4 pb-2.5 flex flex-col md:flex-row justify-between items-start md:items-center gap-2.5"
+          scrolledClassName="bg-slate-50/75 dark:bg-slate-900/75 backdrop-blur-lg border-b border-slate-200/80 dark:border-slate-700/80 shadow-md"
+        >
           <div>
             <h2 className="text-2xl font-bold text-slate-800 dark:text-white flex items-center gap-2">
               <Landmark className="text-blue-600" /> Bank & Audit Manager
@@ -465,7 +469,7 @@ const BankAudit: React.FC = () => {
               <ShieldCheck size={15} /> Audit Notes ({auditNotes.filter((n) => n.status === 'Pending').length})
             </button>
           </div>
-        </div>
+        </StickyPageHeader>
 
         {/* Summary KPI Strip */}
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">

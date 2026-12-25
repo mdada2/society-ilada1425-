@@ -2,6 +2,7 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useApp } from '../context/AppContext';
+import StickyPageHeader from '../components/StickyPageHeader';
 import { useDialog } from '../context/DialogContext';
 import { Transaction, TransactionType, AccountType, Member } from '../types';
 import { SOCIETY_EXPENSE_CATEGORIES } from '../utils/expenseStatementUtils';
@@ -619,7 +620,7 @@ const Transactions = () => {
     };
 
     return (
-        <div className="w-full min-w-0 p-3 sm:p-4 md:p-6 max-w-5xl mx-auto pb-40 overflow-x-hidden">
+        <div className="w-full min-w-0 p-3 sm:p-4 md:p-6 max-w-5xl mx-auto pb-40 overflow-x-clip">
             <style>{`
                 @media print {
                     .no-print {
@@ -645,7 +646,12 @@ const Transactions = () => {
                 }
             `}</style>
             <div className="no-print print:hidden">
-            <h2 className="text-lg md:text-2xl font-bold mb-3 md:mb-6 text-slate-800 dark:text-white px-1 text-left">Daily Transaction Entry</h2>
+            <StickyPageHeader
+                className="-mx-3 sm:-mx-4 md:-mx-6 px-3 sm:px-4 md:px-6 -mt-3 sm:-mt-4 md:-mt-6 pt-3 sm:pt-4 pb-2.5 mb-3 md:mb-5"
+                scrolledClassName="bg-slate-50/75 dark:bg-slate-900/75 backdrop-blur-lg border-b border-slate-200/80 dark:border-slate-700/80 shadow-md"
+            >
+                <h2 className="text-lg md:text-2xl font-bold text-slate-800 dark:text-white text-left">Daily Transaction Entry</h2>
+            </StickyPageHeader>
 
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3 mb-2 px-0 sm:px-2">
                 <div className="md:col-span-2 space-y-3 flex flex-col items-start md:block min-w-0">

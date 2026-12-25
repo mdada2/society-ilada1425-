@@ -8,6 +8,7 @@ import { format, getDay } from 'date-fns';
 import { Handshake, Calendar, Users, FileText, Plus, Trash2, Save, X, Briefcase, UserPlus, UserMinus, CheckSquare, Square, Edit, AlertTriangle, ShieldCheck, Printer, Download, Banknote, MapPin, Crown, Award, Share2, FileSpreadsheet, Settings2, Check, BellRing, ClipboardList, Mail, Eye, Loader2, Clock, Copy, Sparkles, Image as ImageIcon } from 'lucide-react';
 import SearchInput from '../components/SearchInput';
 import FitPreviewBox from '../components/FitPreviewBox';
+import StickyPageHeader from '../components/StickyPageHeader';
 import InvitationCardSheet, {
   buildInvitationWhatsappText,
   INVITATION_CONTENT_PRESETS,
@@ -1706,8 +1707,11 @@ const Meetings = () => {
 
   return (
     <>
-    <div className="w-full min-w-0 p-3 sm:p-4 md:p-6 pb-32 overflow-x-hidden print:hidden no-print">
-      <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center mb-4 gap-3">
+    <div className="w-full min-w-0 p-3 sm:p-4 md:p-6 pb-32 overflow-x-clip print:hidden no-print">
+      <StickyPageHeader
+        className="-mx-3 sm:-mx-4 md:-mx-6 px-3 sm:px-4 md:px-6 -mt-3 sm:-mt-4 md:-mt-6 pt-3 sm:pt-4 pb-2.5 mb-4 flex flex-col lg:flex-row justify-between items-start lg:items-center gap-2.5"
+        scrolledClassName="bg-slate-50/75 dark:bg-slate-900/75 backdrop-blur-lg border-b border-slate-200/80 dark:border-slate-700/80 shadow-md"
+      >
         <h2 className="text-xl sm:text-2xl font-bold text-slate-800 dark:text-white flex items-center gap-2 shrink-0">
           <Handshake className="text-blue-600 shrink-0" /> Meetings & Resolutions
         </h2>
@@ -1721,7 +1725,7 @@ const Meetings = () => {
           <button onClick={() => setActiveTab('board')} className={`px-2.5 sm:px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-bold flex items-center gap-1.5 transition whitespace-nowrap ${activeTab === 'board' ? 'bg-white dark:bg-slate-600 text-amber-600 dark:text-amber-300 shadow-sm' : 'text-slate-600 dark:text-slate-300 hover:bg-white/40'}`}><Briefcase size={15} /> Directors</button>
           <button onClick={() => setActiveTab('allowance')} className={`px-2.5 sm:px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-bold flex items-center gap-1.5 transition whitespace-nowrap ${activeTab === 'allowance' ? 'bg-white dark:bg-slate-600 text-green-600 dark:text-green-300 shadow-sm' : 'text-slate-600 dark:text-slate-300 hover:bg-white/40'}`}><Banknote size={15} /> Allowance</button>
         </div>
-      </div>
+      </StickyPageHeader>
 
       {activeTab === 'notice' && (
         <div className="animate-fade-in space-y-6">
