@@ -14,6 +14,7 @@ import {
   Clock,
   AlertCircle,
   X,
+  User,
   UserCheck,
   UserX,
   FileSpreadsheet,
@@ -547,6 +548,44 @@ const PaddyFarmers: React.FC = () => {
     deletePaddyFarmerProfile(targetToDelete.profileId);
     setFarmerEditTarget(null);
     showToast('शेतकरी प्रोफाईल नोंद काढून टाकली!', 'success', 'डिलीट पूर्ण');
+  };
+
+  const handleDeleteToken = async (t: PaddyTokenRecord) => {
+    const confirmed = await showConfirm({
+      title: 'Delete Token Entry',
+      titleMr: 'टोकन नोंद काढून टाका',
+      message: 'Remove this farmer token record permanently?',
+      messageMr: `टोकन क्र. ${t.tokenNumber} (${t.farmerName}) ही नोंद काढायची का?`,
+      icon: '🗑️',
+      confirmText: 'Delete',
+      confirmTextMr: 'होय, काढा',
+      cancelText: 'Cancel',
+      cancelTextMr: 'रद्द करा',
+      confirmColor: 'red',
+      requirePin: settings.securityPin || '1234',
+      pinLabelMr: 'टोकन नोंद काढण्यासाठी Security PIN टाका',
+    });
+    if (!confirmed) return;
+    deletePaddyToken(t.id);
+    showToast('टोकन नोंद काढून टाकली!', 'success', 'डिलीट पूर्ण');
+  };
+
+  const renderFarmerAvatar = (photoUrl: string | undefined, name: string, size: 'sm' | 'md') => {
+    const initial = (name || '').trim().charAt(0);
+    const sizeCls = size === 'md' ? 'w-10 h-10 text-base' : 'w-8 h-8 text-xs';
+    return (
+      <div
+        className={`${sizeCls} rounded-full bg-slate-200 dark:bg-slate-700 flex items-center justify-center font-bold text-slate-600 dark:text-slate-200 shrink-0 overflow-hidden group-hover:bg-blue-600 group-hover:text-white transition-colors`}
+      >
+        {photoUrl ? (
+          <img src={photoUrl} alt="" loading="lazy" className="w-full h-full object-cover" />
+        ) : initial ? (
+          <span>{initial}</span>
+        ) : (
+          <User size={size === 'md' ? 18 : 14} />
+        )}
+      </div>
+    );
   };
 
   const openNewTokenForFarmer = (f: (typeof farmerAggregates)[number]) => {
@@ -1189,315 +1228,626 @@ const PaddyFarmers: React.FC = () => {
               />
             </div>
           ) : tokenView === 'tokens' ? (
-            <div ref={tableScrollRef} className="overflow-x-auto max-h-[65vh]">
-              <table className="w-full text-sm text-left border-collapse">
-                <thead className="bg-slate-50 dark:bg-slate-900 sticky top-0 text-xs text-slate-500 uppercase">
-                  <tr>
-                    <th className="px-3 py-2.5">{colLabel('दिनांक / टोकन क्र.')}</th>
-                    <th className="px-3 py-2.5">{colLabel('महामंडळ Farmer ID')}</th>
-                    <th className="px-3 py-2.5">{colLabel('शेतकऱ्याचे नाव / गाव')}</th>
-                    <th className="px-3 py-2.5">{colLabel('सभासद लिंक')}</th>
-                    <th className="px-3 py-2.5 text-right">{colLabel('पोती / वजन (Qtl)')}</th>
-                    <th className="px-3 py-2.5 text-right">{colLabel('एकूण देय (₹)')}</th>
-                    <th className="px-3 py-2.5 text-right">{colLabel('जमा (₹)')}</th>
-                    <th className="px-3 py-2.5 text-right">{colLabel('बाकी (₹)')}</th>
-                    <th className="px-3 py-2.5 text-center">{colLabel('स्थिती')}</th>
-                    <th className="px-3 py-2.5 text-right">{colLabel('कृती')}</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 dark:divide-slate-700">
-                  {paginatedTokens.map(t => {
-                    const pending = Math.max(0, t.grossAmount - t.paidAmount);
-                    const tokMember = t.memberId ? memberById.get(t.memberId) : undefined;
-                    const tokDisplayName = getLocalizedText(
-                      farmerNameLang,
-                      t.farmerName,
-                      t.farmerNameEn || tokMember?.nameEn || (farmerNameLang === 'en' ? tokMember?.name : '')
-                    );
-                    const tokDisplayVillage = getLocalizedText(
-                      farmerNameLang,
-                      t.village,
-                      tokMember?.villageEn || (farmerNameLang === 'en' ? tokMember?.village : '')
-                    );
-                    return (
-                      <tr key={t.id} className="hover:bg-slate-50 dark:hover:bg-slate-700/40">
-                        <td className="px-3 py-2.5 whitespace-nowrap">
-                          <div className="font-bold text-slate-800 dark:text-white font-mono text-xs">{t.tokenNumber}</div>
-                          <div className="text-[11px] text-slate-500">{fmtDate(t.purchaseDate)}</div>
-                        </td>
-                        <td className="px-3 py-2.5 font-mono text-xs font-semibold text-indigo-700 dark:text-indigo-300">
-                          {t.paddyFarmerId}
-                          {t.govtFarmerId && (
-                            <div className="text-[10px] text-slate-400 font-normal">AgriStack: {t.govtFarmerId}</div>
-                          )}
-                        </td>
-                        <td className="px-3 py-2.5">
-                          <div className="flex flex-wrap items-center gap-1.5">
+            <>
+              {/* Mobile Compact List (Members-page style with Farmer ID below name) */}
+              <div className="sm:hidden divide-y divide-slate-100 dark:divide-slate-700/70">
+                {paginatedTokens.map(t => {
+                  const pending = Math.max(0, t.grossAmount - t.paidAmount);
+                  const tokMember = t.memberId ? memberById.get(t.memberId) : undefined;
+                  const tokDisplayName = getLocalizedText(
+                    farmerNameLang,
+                    t.farmerName,
+                    t.farmerNameEn || tokMember?.nameEn || (farmerNameLang === 'en' ? tokMember?.name : '')
+                  );
+                  const tokDisplayVillage = getLocalizedText(
+                    farmerNameLang,
+                    t.village,
+                    tokMember?.villageEn || (farmerNameLang === 'en' ? tokMember?.village : '')
+                  );
+                  return (
+                    <div key={t.id} className="px-3 py-2.5 hover:bg-slate-50 dark:hover:bg-slate-700/40 transition-colors">
+                      <div className="flex items-start gap-3">
+                        <button
+                          type="button"
+                          onClick={() => openFarmerProfilePage(t.season, t.paddyFarmerId || t.farmerName, t.memberId)}
+                          className="shrink-0 group mt-0.5"
+                          aria-label={`${tokDisplayName} प्रोफाईल उघडा`}
+                        >
+                          {renderFarmerAvatar(tokMember?.photoUrl, tokDisplayName, 'md')}
+                        </button>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-start justify-between gap-2">
                             <button
                               type="button"
                               onClick={() => openFarmerProfilePage(t.season, t.paddyFarmerId || t.farmerName, t.memberId)}
-                              className="font-bold text-slate-800 dark:text-white hover:text-indigo-600 dark:hover:text-indigo-400 hover:underline text-left"
-                              title={t.memberId ? 'सभासद प्रोफाईल उघडा' : 'बिगर-सभासद शेतकरी प्रोफाईल उघडा'}
+                              className="font-bold text-[15px] text-slate-800 dark:text-white hover:text-blue-600 dark:hover:text-blue-400 leading-snug break-words text-left min-w-0"
                             >
                               {tokDisplayName}
                             </button>
+                            <span
+                              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${
+                                t.paymentStatus === 'Paid'
+                                  ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300'
+                                  : t.paymentStatus === 'Partial'
+                                  ? 'bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300'
+                                  : 'bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300'
+                              }`}
+                            >
+                              {t.paymentStatus === 'Paid' ? <CheckCircle2 size={10} /> : t.paymentStatus === 'Partial' ? <AlertCircle size={10} /> : <Clock size={10} />}
+                              {t.paymentStatus === 'Paid' ? 'Paid' : t.paymentStatus === 'Partial' ? 'Partial' : 'Pending'}
+                            </span>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 mt-0.5 text-[11px] leading-tight">
+                            {t.paddyFarmerId && (
+                              <span className="font-mono font-semibold text-indigo-700 dark:text-indigo-300">
+                                {t.paddyFarmerId}
+                              </span>
+                            )}
+                            {tokDisplayVillage && (
+                              <span className="text-slate-500 dark:text-slate-400">
+                                {t.paddyFarmerId ? `| ${tokDisplayVillage}` : tokDisplayVillage}
+                              </span>
+                            )}
                             {t.isTribal === true && (
-                              <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-purple-100 text-purple-800 dark:bg-purple-900/40 dark:text-purple-300">आदिवासी</span>
+                              <span className="px-1.5 py-0.2 rounded text-[9px] font-bold bg-purple-100 text-purple-800 dark:bg-purple-900/40 dark:text-purple-300">आदिवासी</span>
                             )}
                             {t.isTribal === false && (
-                              <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-sky-100 text-sky-800 dark:bg-sky-900/40 dark:text-sky-300">गैर-आदि</span>
+                              <span className="px-1.5 py-0.2 rounded text-[9px] font-bold bg-sky-100 text-sky-800 dark:bg-sky-900/40 dark:text-sky-300">गैर-आदि</span>
                             )}
                           </div>
-                          <div className="text-[11px] text-slate-500">
-                            {tokDisplayVillage}
-                            {(t.gender || tokMember?.gender) ? ` • ${formatFarmerGender(t.gender || tokMember?.gender)}` : ''}
-                            {(t.dob || tokMember?.dob) ? ` • जन्म: ${fmtDate(t.dob || tokMember?.dob)}` : ''}
-                            {t.mobile ? ` • ${t.mobile}` : ''}
-                            {t.ifscCode ? ` • IFSC: ${t.ifscCode}` : ''}
-                          </div>
-                        </td>
-                        <td className="px-3 py-2.5 whitespace-nowrap">
-                          {t.memberId ? (
-                            <button
-                              onClick={() => navigate(`/members/${t.memberId}?sub=paddy`)}
-                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300 hover:underline"
-                              title="सभासद प्रोफाईल उघडा"
-                            >
-                              <UserCheck size={12} /> सभासद #{t.memberNo}
-                            </button>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => openFarmerProfilePage(t.season, t.paddyFarmerId || t.farmerName)}
-                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-amber-50 text-amber-800 border border-amber-200 dark:bg-amber-900/30 dark:text-amber-300 dark:border-amber-800 hover:bg-amber-100 transition"
-                              title="बिगर-सभासद शेतकरी प्रोफाईल उघडा"
-                            >
-                              <UserX size={12} /> बिगर-सभासद
-                            </button>
+
+                          {t.govtFarmerId && (
+                            <div className="text-[10px] font-mono text-slate-400 dark:text-slate-500 mt-0.5">
+                              AgriStack: {t.govtFarmerId}
+                            </div>
                           )}
-                        </td>
-                        <td className="px-3 py-2.5 text-right whitespace-nowrap">
-                          <div className="font-bold">{t.weightQtl.toFixed(2)} Qtl</div>
-                          <div className="text-[11px] text-slate-500">{t.bags} पोती</div>
-                        </td>
-                        <td className="px-3 py-2.5 text-right font-mono font-bold">₹{t.grossAmount.toLocaleString()}</td>
-                        <td className="px-3 py-2.5 text-right font-mono text-emerald-600 font-bold">₹{t.paidAmount.toLocaleString()}</td>
-                        <td className="px-3 py-2.5 text-right font-mono text-amber-600 font-bold">₹{pending.toLocaleString()}</td>
-                        <td className="px-3 py-2.5 text-center">
-                          <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold ${
-                            t.paymentStatus === 'Paid'
-                              ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300'
-                              : t.paymentStatus === 'Partial'
-                              ? 'bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300'
-                              : 'bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300'
-                          }`}>
-                            {t.paymentStatus === 'Paid' ? <CheckCircle2 size={11} /> : t.paymentStatus === 'Partial' ? <AlertCircle size={11} /> : <Clock size={11} />}
-                            {t.paymentStatus === 'Paid' ? 'Paid' : t.paymentStatus === 'Partial' ? 'Partial' : 'Pending'}
-                          </span>
-                        </td>
-                        <td className="px-3 py-2.5 text-right whitespace-nowrap">
-                          <div className="flex items-center justify-end gap-1.5">
-                            {isAdminUser && t.paymentStatus !== 'Paid' && (
-                              <button
-                                onClick={() => handleMarkTokenPaid(t)}
-                                className="px-2 py-1 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300 rounded text-[11px] font-bold"
-                              >
-                                जमा करा
-                              </button>
-                            )}
-                            {isAdminUser && (
-                              <>
-                                <button
-                                  onClick={() => openEditTokenModal(t)}
-                                  className="p-1.5 text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-900/30 rounded"
-                                >
-                                  <Edit size={15} />
-                                </button>
-                                <button
-                                  onClick={async () => {
-                                    const confirmed = await showConfirm({
-                                      title: 'Delete Token Entry',
-                                      titleMr: 'टोकन नोंद काढून टाका',
-                                      message: 'Remove this farmer token record permanently?',
-                                      messageMr: `टोकन क्र. ${t.tokenNumber} (${t.farmerName}) ही नोंद काढायची का?`,
-                                      icon: '🗑️',
-                                      confirmText: 'Delete',
-                                      confirmTextMr: 'होय, काढा',
-                                      cancelText: 'Cancel',
-                                      cancelTextMr: 'रद्द करा',
-                                      confirmColor: 'red',
-                                      requirePin: settings.securityPin || '1234',
-                                      pinLabelMr: 'टोकन नोंद काढण्यासाठी Security PIN टाका',
-                                    });
-                                    if (!confirmed) return;
-                                    deletePaddyToken(t.id);
-                                    showToast('टोकन नोंद काढून टाकली!', 'success', 'डिलीट पूर्ण');
-                                  }}
-                                  className="p-1.5 text-red-500 hover:bg-red-50 dark:hover:bg-red-900/30 rounded"
-                                >
-                                  <Trash2 size={15} />
-                                </button>
-                              </>
-                            )}
+
+                          <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
+                            <span className="font-mono font-semibold text-slate-700 dark:text-slate-300">{t.tokenNumber}</span>
+                            {' • '}
+                            {fmtDate(t.purchaseDate)}
+                            {' • '}
+                            {t.bags} पोती ({t.weightQtl.toFixed(2)} Qtl)
                           </div>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                  {seasonTokens.length === 0 && (
-                    <tr>
-                      <td colSpan={10} className="p-8 text-center text-slate-400">
-                        अद्याप टोकन नोंदी नाहीत. वरील &quot;+ नवीन टोकन नोंद&quot; किंवा &quot;महामंडळ यादी Import&quot; वापरा.
-                      </td>
-                    </tr>
-                  )}
-                </tbody>
-              </table>
-            </div>
-          ) : (
-            <div ref={tableScrollRef} className="overflow-x-auto max-h-[65vh]">
-              <table className="w-full text-sm text-left border-collapse">
-                <thead className="bg-slate-50 dark:bg-slate-900 sticky top-0 text-xs text-slate-500 uppercase">
-                  <tr>
-                    <th className="px-3 py-2.5 whitespace-nowrap">{colLabel('महामंडळ Farmer ID')}</th>
-                    <th className="px-3 py-2.5 whitespace-nowrap">{colLabel('शेतकऱ्याचे नाव')}</th>
-                    <th className="px-3 py-2.5 whitespace-nowrap">{colLabel('गांव')}</th>
-                    <th className="px-3 py-2.5 whitespace-nowrap">{colLabel('मोबाईल क्र.')}</th>
-                    <th className="px-3 py-2.5 whitespace-nowrap">{colLabel('सभासद प्रोफाईल')}</th>
-                    <th className="px-3 py-2.5 text-center whitespace-nowrap">{colLabel('टोकन')}</th>
-                    <th className="px-3 py-2.5 text-right whitespace-nowrap">{colLabel('एकूण पोती')}</th>
-                    <th className="px-3 py-2.5 text-right whitespace-nowrap">{colLabel('एकूण वजन (Qtl)')}</th>
-                    <th className="px-3 py-2.5 text-right whitespace-nowrap">{colLabel('एकूण देय (₹)')}</th>
-                    <th className="px-3 py-2.5 text-right whitespace-nowrap">{colLabel('जमा (₹)')}</th>
-                    <th className="px-3 py-2.5 text-right whitespace-nowrap">{colLabel('बाकी (₹)')}</th>
-                    <th className="px-3 py-2.5 text-right whitespace-nowrap">{colLabel('कृती')}</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 dark:divide-slate-700">
-                  {paginatedFarmers.map(f => {
-                    const pending = Math.max(0, f.totalGross - f.totalPaid);
-                    const maxQtl = seasonLimitPerHa > 0 && f.totalPaddyAreaHa > 0 ? Number((f.totalPaddyAreaHa * seasonLimitPerHa).toFixed(2)) : 0;
-                    const isOverLimit = maxQtl > 0 && f.totalWeightQtl > maxQtl;
-                    const linkedM = f.memberId ? memberById.get(f.memberId) : undefined;
-                    const farmerDisplayName = getLocalizedText(
-                      farmerNameLang,
-                      f.name,
-                      f.nameEn || (farmerNameLang === 'en' ? linkedM?.name : '')
-                    );
-                    const farmerDisplayVillage = getLocalizedText(
-                      farmerNameLang,
-                      f.village,
-                      f.villageEn || (farmerNameLang === 'en' ? linkedM?.village : '')
-                    );
-                    return (
-                      <tr key={f.key} className="hover:bg-slate-50 dark:hover:bg-slate-700/40">
-                        <td className="px-3 py-2.5 font-mono text-xs font-bold text-indigo-700 dark:text-indigo-300 whitespace-nowrap">
-                          {f.paddyFarmerId}
-                        </td>
-                        <td className="px-3 py-2.5 whitespace-nowrap">
-                          <button
-                            type="button"
-                            onClick={() => openFarmerProfilePage(f.season, f.paddyFarmerId, f.memberId)}
-                            className="font-bold text-slate-800 dark:text-white hover:text-indigo-600 dark:hover:text-indigo-400 hover:underline text-left"
-                            title={f.memberId ? 'सभासद प्रोफाईल उघडा' : 'बिगर-सभासद शेतकरी प्रोफाईल उघडा'}
-                          >
-                            {farmerDisplayName}
-                          </button>
-                        </td>
-                        <td className="px-3 py-2.5 text-slate-600 dark:text-slate-300 whitespace-nowrap">
-                          {farmerDisplayVillage || '-'}
-                        </td>
-                        <td className="px-3 py-2.5 font-mono text-xs text-slate-600 dark:text-slate-300 whitespace-nowrap">
-                          {f.mobile || '-'}
-                        </td>
-                        <td className="px-3 py-2.5 whitespace-nowrap">
-                          {f.memberId ? (
-                            <button
-                              onClick={() => navigate(`/members/${f.memberId}?sub=paddy`)}
-                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300 hover:underline"
-                              title="सभासद प्रोफाईल उघडा"
-                            >
-                              <BadgeCheck size={12} /> सभासद #{f.memberNo}
-                            </button>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => openFarmerProfilePage(f.season, f.paddyFarmerId)}
-                              className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold border border-amber-300 dark:border-amber-700 text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/30 hover:bg-amber-100 dark:hover:bg-amber-900/40 transition"
-                              title="बिगर-सभासद शेतकरी प्रोफाईल उघडा"
-                            >
-                              <UserX size={11} /> बिगर-सभासद
-                            </button>
-                          )}
-                        </td>
-                        <td className="px-3 py-2.5 text-center font-bold">{f.tokenCount}</td>
-                        <td className="px-3 py-2.5 text-right font-mono">{f.totalBags.toLocaleString()}</td>
-                        <td
-                          className={`px-3 py-2.5 text-right font-mono font-bold whitespace-nowrap ${
-                            isOverLimit ? 'text-red-600 dark:text-red-400' : ''
-                          }`}
-                          title={isOverLimit ? `७/१२ मर्यादा (${maxQtl.toFixed(1)} Qtl) पेक्षा जास्त` : undefined}
-                        >
-                          {f.totalWeightQtl.toFixed(2)}
-                        </td>
-                        <td className="px-3 py-2.5 text-right font-mono font-bold whitespace-nowrap">₹{f.totalGross.toLocaleString()}</td>
-                        <td className="px-3 py-2.5 text-right font-mono text-emerald-600 font-bold whitespace-nowrap">₹{f.totalPaid.toLocaleString()}</td>
-                        <td className="px-3 py-2.5 text-right font-mono text-amber-600 font-bold whitespace-nowrap">₹{pending.toLocaleString()}</td>
-                        <td className="px-3 py-2.5 text-right whitespace-nowrap">
-                          <div className="flex items-center justify-end gap-1">
-                            <button
-                              type="button"
-                              onClick={() => openNewTokenForFarmer(f)}
-                              className="px-2 py-1 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300 rounded text-[11px] font-bold flex items-center gap-0.5"
-                              title="या शेतकऱ्याची नवीन टोकन नोंद करा"
-                            >
-                              <Plus size={12} /> टोकन
-                            </button>
-                            {isAdminUser && (
-                              <>
+
+                          <div className="flex flex-wrap items-center justify-between gap-2 mt-1.5">
+                            <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                              <span className="font-mono font-bold text-slate-800 dark:text-white">₹{t.grossAmount.toLocaleString()}</span>
+                              <span className="font-mono text-emerald-600 dark:text-emerald-400 font-semibold">जमा ₹{t.paidAmount.toLocaleString()}</span>
+                              {pending > 0 && (
+                                <span className="font-mono text-amber-600 dark:text-amber-400 font-semibold">बाकी ₹{pending.toLocaleString()}</span>
+                              )}
+                            </div>
+
+                            <div className="flex items-center gap-1 shrink-0">
+                              {t.memberId ? (
                                 <button
                                   type="button"
-                                  onClick={() => openFarmerEditModal(f)}
-                                  className="p-1.5 text-indigo-600 hover:bg-indigo-50 dark:text-indigo-400 dark:hover:bg-indigo-900/30 rounded"
-                                  title="शेतकरी माहिती Edit / सभासद लिंक करा"
+                                  onClick={() => navigate(`/members/${t.memberId}?sub=paddy`)}
+                                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300"
                                 >
-                                  <Edit size={15} />
+                                  <UserCheck size={10} /> #{t.memberNo}
                                 </button>
-                                {f.tokenCount === 0 && f.profileId && (
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => openFarmerProfilePage(t.season, t.paddyFarmerId || t.farmerName)}
+                                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200 dark:bg-amber-900/30 dark:text-amber-300 dark:border-amber-800"
+                                >
+                                  <UserX size={10} /> बिगर
+                                </button>
+                              )}
+                              {isAdminUser && t.paymentStatus !== 'Paid' && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleMarkTokenPaid(t)}
+                                  className="px-2 py-0.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300 rounded text-[10px] font-bold"
+                                >
+                                  जमा करा
+                                </button>
+                              )}
+                              {isAdminUser && (
+                                <>
                                   <button
                                     type="button"
-                                    onClick={() => handleDeleteFarmerProfile({
-                                      profileId: f.profileId,
-                                      season: f.season,
-                                      paddyFarmerId: f.paddyFarmerId,
-                                      name: f.name,
-                                      village: f.village,
-                                      satbaraList: f.satbaraList,
-                                      tokenCount: f.tokenCount
-                                    })}
+                                    onClick={() => openEditTokenModal(t)}
+                                    className="p-1.5 text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-900/30 rounded"
+                                    aria-label="टोकन Edit करा"
+                                  >
+                                    <Edit size={14} />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDeleteToken(t)}
                                     className="p-1.5 text-red-500 hover:bg-red-50 dark:hover:bg-red-900/30 rounded"
-                                    title="ही ०-टोकन शेतकरी नोंद काढून टाका"
+                                    aria-label="टोकन Delete करा"
+                                  >
+                                    <Trash2 size={14} />
+                                  </button>
+                                </>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+                {seasonTokens.length === 0 && (
+                  <div className="p-8 text-center text-slate-400 text-sm">
+                    अद्याप टोकन नोंदी नाहीत. वरील &quot;+ नवीन टोकन नोंद&quot; किंवा &quot;महामंडळ यादी Import&quot; वापरा.
+                  </div>
+                )}
+              </div>
+
+              {/* Desktop / Tablet Table (Farmer ID merged below name -> 9 columns) */}
+              <div ref={tableScrollRef} className="hidden sm:block overflow-x-auto max-h-[65vh]">
+                <table className="w-full text-sm text-left border-collapse">
+                  <thead className="bg-slate-50 dark:bg-slate-900 sticky top-0 text-xs text-slate-500 uppercase">
+                    <tr>
+                      <th className="px-3 py-2.5">{colLabel('दिनांक / टोकन क्र.')}</th>
+                      <th className="px-3 py-2.5">{colLabel('शेतकऱ्याचे नाव / गाव')}</th>
+                      <th className="px-3 py-2.5">{colLabel('सभासद लिंक')}</th>
+                      <th className="px-3 py-2.5 text-right">{colLabel('पोती / वजन (Qtl)')}</th>
+                      <th className="px-3 py-2.5 text-right">{colLabel('एकूण देय (₹)')}</th>
+                      <th className="px-3 py-2.5 text-right">{colLabel('जमा (₹)')}</th>
+                      <th className="px-3 py-2.5 text-right">{colLabel('बाकी (₹)')}</th>
+                      <th className="px-3 py-2.5 text-center">{colLabel('स्थिती')}</th>
+                      <th className="px-3 py-2.5 text-right">{colLabel('कृती')}</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-700">
+                    {paginatedTokens.map(t => {
+                      const pending = Math.max(0, t.grossAmount - t.paidAmount);
+                      const tokMember = t.memberId ? memberById.get(t.memberId) : undefined;
+                      const tokDisplayName = getLocalizedText(
+                        farmerNameLang,
+                        t.farmerName,
+                        t.farmerNameEn || tokMember?.nameEn || (farmerNameLang === 'en' ? tokMember?.name : '')
+                      );
+                      const tokDisplayVillage = getLocalizedText(
+                        farmerNameLang,
+                        t.village,
+                        tokMember?.villageEn || (farmerNameLang === 'en' ? tokMember?.village : '')
+                      );
+                      return (
+                        <tr key={t.id} className="hover:bg-slate-50 dark:hover:bg-slate-700/40">
+                          <td className="px-3 py-2.5 whitespace-nowrap">
+                            <div className="font-bold text-slate-800 dark:text-white font-mono text-xs">{t.tokenNumber}</div>
+                            <div className="text-[11px] text-slate-500">{fmtDate(t.purchaseDate)}</div>
+                          </td>
+                          <td className="px-3 py-2.5">
+                            <div className="flex items-start gap-2.5">
+                              <button
+                                type="button"
+                                onClick={() => openFarmerProfilePage(t.season, t.paddyFarmerId || t.farmerName, t.memberId)}
+                                className="shrink-0 group mt-0.5"
+                                title={t.memberId ? 'सभासद प्रोफाईल उघडा' : 'बिगर-सभासद शेतकरी प्रोफाईल उघडा'}
+                              >
+                                {renderFarmerAvatar(tokMember?.photoUrl, tokDisplayName, 'sm')}
+                              </button>
+                              <div className="min-w-0">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => openFarmerProfilePage(t.season, t.paddyFarmerId || t.farmerName, t.memberId)}
+                                    className="font-semibold text-blue-600 dark:text-blue-400 hover:underline text-left leading-snug"
+                                    title={t.memberId ? 'सभासद प्रोफाईल उघडा' : 'बिगर-सभासद शेतकरी प्रोफाईल उघडा'}
+                                  >
+                                    {tokDisplayName}
+                                  </button>
+                                  {t.isTribal === true && (
+                                    <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-purple-100 text-purple-800 dark:bg-purple-900/40 dark:text-purple-300">आदिवासी</span>
+                                  )}
+                                  {t.isTribal === false && (
+                                    <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-sky-100 text-sky-800 dark:bg-sky-900/40 dark:text-sky-300">गैर-आदि</span>
+                                  )}
+                                </div>
+                                {(t.paddyFarmerId || t.govtFarmerId) && (
+                                  <div className="flex flex-wrap items-center gap-x-2 text-[11px] font-mono leading-tight mt-0.5">
+                                    {t.paddyFarmerId && (
+                                      <span className="font-semibold text-indigo-700 dark:text-indigo-300">{t.paddyFarmerId}</span>
+                                    )}
+                                    {t.govtFarmerId && (
+                                      <span className="text-[10px] text-slate-400 font-normal">AgriStack: {t.govtFarmerId}</span>
+                                    )}
+                                  </div>
+                                )}
+                                <div className="text-[11px] text-slate-500 mt-0.5">
+                                  {tokDisplayVillage}
+                                  {(t.gender || tokMember?.gender) ? ` • ${formatFarmerGender(t.gender || tokMember?.gender)}` : ''}
+                                  {(t.dob || tokMember?.dob) ? ` • जन्म: ${fmtDate(t.dob || tokMember?.dob)}` : ''}
+                                  {t.mobile ? ` • ${t.mobile}` : ''}
+                                  {t.ifscCode ? ` • IFSC: ${t.ifscCode}` : ''}
+                                </div>
+                              </div>
+                            </div>
+                          </td>
+                          <td className="px-3 py-2.5 whitespace-nowrap">
+                            {t.memberId ? (
+                              <button
+                                onClick={() => navigate(`/members/${t.memberId}?sub=paddy`)}
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300 hover:underline"
+                                title="सभासद प्रोफाईल उघडा"
+                              >
+                                <UserCheck size={12} /> सभासद #{t.memberNo}
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => openFarmerProfilePage(t.season, t.paddyFarmerId || t.farmerName)}
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-amber-50 text-amber-800 border border-amber-200 dark:bg-amber-900/30 dark:text-amber-300 dark:border-amber-800 hover:bg-amber-100 transition"
+                                title="बिगर-सभासद शेतकरी प्रोफाईल उघडा"
+                              >
+                                <UserX size={12} /> बिगर-सभासद
+                              </button>
+                            )}
+                          </td>
+                          <td className="px-3 py-2.5 text-right whitespace-nowrap">
+                            <div className="font-bold">{t.weightQtl.toFixed(2)} Qtl</div>
+                            <div className="text-[11px] text-slate-500">{t.bags} पोती</div>
+                          </td>
+                          <td className="px-3 py-2.5 text-right font-mono font-bold">₹{t.grossAmount.toLocaleString()}</td>
+                          <td className="px-3 py-2.5 text-right font-mono text-emerald-600 font-bold">₹{t.paidAmount.toLocaleString()}</td>
+                          <td className="px-3 py-2.5 text-right font-mono text-amber-600 font-bold">₹{pending.toLocaleString()}</td>
+                          <td className="px-3 py-2.5 text-center">
+                            <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold ${
+                              t.paymentStatus === 'Paid'
+                                ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300'
+                                : t.paymentStatus === 'Partial'
+                                ? 'bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300'
+                                : 'bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300'
+                            }`}>
+                              {t.paymentStatus === 'Paid' ? <CheckCircle2 size={11} /> : t.paymentStatus === 'Partial' ? <AlertCircle size={11} /> : <Clock size={11} />}
+                              {t.paymentStatus === 'Paid' ? 'Paid' : t.paymentStatus === 'Partial' ? 'Partial' : 'Pending'}
+                            </span>
+                          </td>
+                          <td className="px-3 py-2.5 text-right whitespace-nowrap">
+                            <div className="flex items-center justify-end gap-1.5">
+                              {isAdminUser && t.paymentStatus !== 'Paid' && (
+                                <button
+                                  onClick={() => handleMarkTokenPaid(t)}
+                                  className="px-2 py-1 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300 rounded text-[11px] font-bold"
+                                >
+                                  जमा करा
+                                </button>
+                              )}
+                              {isAdminUser && (
+                                <>
+                                  <button
+                                    onClick={() => openEditTokenModal(t)}
+                                    className="p-1.5 text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-900/30 rounded"
+                                  >
+                                    <Edit size={15} />
+                                  </button>
+                                  <button
+                                    onClick={() => handleDeleteToken(t)}
+                                    className="p-1.5 text-red-500 hover:bg-red-50 dark:hover:bg-red-900/30 rounded"
                                   >
                                     <Trash2 size={15} />
                                   </button>
-                                )}
-                              </>
-                            )}
-                          </div>
+                                </>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                    {seasonTokens.length === 0 && (
+                      <tr>
+                        <td colSpan={9} className="p-8 text-center text-slate-400">
+                          अद्याप टोकन नोंदी नाहीत. वरील &quot;+ नवीन टोकन नोंद&quot; किंवा &quot;महामंडळ यादी Import&quot; वापरा.
                         </td>
                       </tr>
-                    );
-                  })}
-                  {farmerAggregates.length === 0 && (
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </>
+          ) : (
+            <>
+              {/* Mobile Compact List (Members-page style with Farmer ID below name) */}
+              <div className="sm:hidden divide-y divide-slate-100 dark:divide-slate-700/70">
+                {paginatedFarmers.map(f => {
+                  const pending = Math.max(0, f.totalGross - f.totalPaid);
+                  const maxQtl = seasonLimitPerHa > 0 && f.totalPaddyAreaHa > 0 ? Number((f.totalPaddyAreaHa * seasonLimitPerHa).toFixed(2)) : 0;
+                  const isOverLimit = maxQtl > 0 && f.totalWeightQtl > maxQtl;
+                  const linkedM = f.memberId ? memberById.get(f.memberId) : undefined;
+                  const farmerDisplayName = getLocalizedText(
+                    farmerNameLang,
+                    f.name,
+                    f.nameEn || (farmerNameLang === 'en' ? linkedM?.name : '')
+                  );
+                  const farmerDisplayVillage = getLocalizedText(
+                    farmerNameLang,
+                    f.village,
+                    f.villageEn || (farmerNameLang === 'en' ? linkedM?.village : '')
+                  );
+                  return (
+                    <div key={f.key} className="px-3 py-2.5 hover:bg-blue-50/50 dark:hover:bg-blue-900/20 transition-colors">
+                      <div className="flex items-start gap-3">
+                        <button
+                          type="button"
+                          onClick={() => openFarmerProfilePage(f.season, f.paddyFarmerId, f.memberId)}
+                          className="shrink-0 group mt-0.5"
+                          aria-label={`${farmerDisplayName} प्रोफाईल उघडा`}
+                        >
+                          {renderFarmerAvatar(linkedM?.photoUrl, farmerDisplayName, 'md')}
+                        </button>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-start justify-between gap-2">
+                            <button
+                              type="button"
+                              onClick={() => openFarmerProfilePage(f.season, f.paddyFarmerId, f.memberId)}
+                              className="font-bold text-[15px] text-slate-800 dark:text-white hover:text-blue-600 dark:hover:text-blue-400 leading-snug break-words text-left min-w-0"
+                            >
+                              {farmerDisplayName}
+                            </button>
+                            {f.memberId ? (
+                              <button
+                                type="button"
+                                onClick={() => navigate(`/members/${f.memberId}?sub=paddy`)}
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300 shrink-0"
+                              >
+                                <BadgeCheck size={10} /> #{f.memberNo}
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => openFarmerProfilePage(f.season, f.paddyFarmerId)}
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border border-amber-300 dark:border-amber-700 text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/30 shrink-0"
+                              >
+                                <UserX size={10} /> बिगर
+                              </button>
+                            )}
+                          </div>
+
+                          <div className="text-[11px] leading-tight mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                            {f.paddyFarmerId && (
+                              <span className="font-mono font-semibold text-indigo-700 dark:text-indigo-300">
+                                {f.paddyFarmerId}
+                              </span>
+                            )}
+                            {farmerDisplayVillage && (
+                              <span className="text-slate-500 dark:text-slate-400">
+                                {f.paddyFarmerId ? `| ${farmerDisplayVillage}` : farmerDisplayVillage}
+                              </span>
+                            )}
+                            {f.mobile && (
+                              <span className="text-slate-400 dark:text-slate-500 font-mono">
+                                • {f.mobile}
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="text-[11px] text-slate-600 dark:text-slate-300 mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                            <span>टोकन: <b>{f.tokenCount}</b></span>
+                            <span>पोती: <b className="font-mono">{f.totalBags.toLocaleString()}</b></span>
+                            <span className={isOverLimit ? 'text-red-600 dark:text-red-400 font-bold' : ''}>
+                              वजन: <b className="font-mono">{f.totalWeightQtl.toFixed(2)} Qtl</b>
+                            </span>
+                          </div>
+
+                          <div className="flex flex-wrap items-center justify-between gap-2 mt-1.5">
+                            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] font-mono">
+                              <span className="font-bold text-slate-800 dark:text-white">₹{f.totalGross.toLocaleString()}</span>
+                              <span className="text-emerald-600 dark:text-emerald-400 font-semibold">जमा ₹{f.totalPaid.toLocaleString()}</span>
+                              {pending > 0 && (
+                                <span className="text-amber-600 dark:text-amber-400 font-semibold">बाकी ₹{pending.toLocaleString()}</span>
+                              )}
+                            </div>
+
+                            <div className="flex items-center gap-1 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => openNewTokenForFarmer(f)}
+                                className="px-2 py-1 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300 rounded text-[10px] font-bold flex items-center gap-0.5"
+                              >
+                                <Plus size={11} /> टोकन
+                              </button>
+                              {isAdminUser && (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => openFarmerEditModal(f)}
+                                    className="p-1.5 text-indigo-600 hover:bg-indigo-50 dark:text-indigo-400 dark:hover:bg-indigo-900/30 rounded"
+                                    aria-label="शेतकरी माहिती Edit करा"
+                                  >
+                                    <Edit size={14} />
+                                  </button>
+                                  {f.tokenCount === 0 && f.profileId && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleDeleteFarmerProfile({
+                                        profileId: f.profileId,
+                                        season: f.season,
+                                        paddyFarmerId: f.paddyFarmerId,
+                                        name: f.name,
+                                        village: f.village,
+                                        satbaraList: f.satbaraList,
+                                        tokenCount: f.tokenCount
+                                      })}
+                                      className="p-1.5 text-red-500 hover:bg-red-50 dark:hover:bg-red-900/30 rounded"
+                                      aria-label="शेतकरी नोंद Delete करा"
+                                    >
+                                      <Trash2 size={14} />
+                                    </button>
+                                  )}
+                                </>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+                {farmerAggregates.length === 0 && (
+                  <div className="p-8 text-center text-slate-400 text-sm">
+                    शेतकरी माहिती आढळली नाही.
+                  </div>
+                )}
+              </div>
+
+              {/* Desktop / Tablet Table (Farmer ID merged below name -> 11 columns) */}
+              <div ref={tableScrollRef} className="hidden sm:block overflow-x-auto max-h-[65vh]">
+                <table className="w-full text-sm text-left border-collapse">
+                  <thead className="bg-slate-50 dark:bg-slate-900 sticky top-0 text-xs text-slate-500 uppercase">
                     <tr>
-                      <td colSpan={12} className="p-8 text-center text-slate-400">
-                        शेतकरी माहिती आढळली नाही.
-                      </td>
+                      <th className="px-3 py-2.5 whitespace-nowrap">{colLabel('शेतकऱ्याचे नाव')}</th>
+                      <th className="px-3 py-2.5 whitespace-nowrap">{colLabel('गांव')}</th>
+                      <th className="px-3 py-2.5 whitespace-nowrap">{colLabel('मोबाईल क्र.')}</th>
+                      <th className="px-3 py-2.5 whitespace-nowrap">{colLabel('सभासद प्रोफाईल')}</th>
+                      <th className="px-3 py-2.5 text-center whitespace-nowrap">{colLabel('टोकन')}</th>
+                      <th className="px-3 py-2.5 text-right whitespace-nowrap">{colLabel('एकूण पोती')}</th>
+                      <th className="px-3 py-2.5 text-right whitespace-nowrap">{colLabel('एकूण वजन (Qtl)')}</th>
+                      <th className="px-3 py-2.5 text-right whitespace-nowrap">{colLabel('एकूण देय (₹)')}</th>
+                      <th className="px-3 py-2.5 text-right whitespace-nowrap">{colLabel('जमा (₹)')}</th>
+                      <th className="px-3 py-2.5 text-right whitespace-nowrap">{colLabel('बाकी (₹)')}</th>
+                      <th className="px-3 py-2.5 text-right whitespace-nowrap">{colLabel('कृती')}</th>
                     </tr>
-                  )}
-                </tbody>
-              </table>
-            </div>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-700">
+                    {paginatedFarmers.map(f => {
+                      const pending = Math.max(0, f.totalGross - f.totalPaid);
+                      const maxQtl = seasonLimitPerHa > 0 && f.totalPaddyAreaHa > 0 ? Number((f.totalPaddyAreaHa * seasonLimitPerHa).toFixed(2)) : 0;
+                      const isOverLimit = maxQtl > 0 && f.totalWeightQtl > maxQtl;
+                      const linkedM = f.memberId ? memberById.get(f.memberId) : undefined;
+                      const farmerDisplayName = getLocalizedText(
+                        farmerNameLang,
+                        f.name,
+                        f.nameEn || (farmerNameLang === 'en' ? linkedM?.name : '')
+                      );
+                      const farmerDisplayVillage = getLocalizedText(
+                        farmerNameLang,
+                        f.village,
+                        f.villageEn || (farmerNameLang === 'en' ? linkedM?.village : '')
+                      );
+                      return (
+                        <tr key={f.key} className="hover:bg-slate-50 dark:hover:bg-slate-700/40">
+                          <td className="px-3 py-2.5 whitespace-nowrap">
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <button
+                                type="button"
+                                onClick={() => openFarmerProfilePage(f.season, f.paddyFarmerId, f.memberId)}
+                                className="shrink-0 group"
+                                title={f.memberId ? 'सभासद प्रोफाईल उघडा' : 'बिगर-सभासद शेतकरी प्रोफाईल उघडा'}
+                              >
+                                {renderFarmerAvatar(linkedM?.photoUrl, farmerDisplayName, 'sm')}
+                              </button>
+                              <div className="min-w-0">
+                                <button
+                                  type="button"
+                                  onClick={() => openFarmerProfilePage(f.season, f.paddyFarmerId, f.memberId)}
+                                  className="font-semibold text-blue-600 dark:text-blue-400 hover:underline text-left leading-snug block"
+                                  title={f.memberId ? 'सभासद प्रोफाईल उघडा' : 'बिगर-सभासद शेतकरी प्रोफाईल उघडा'}
+                                >
+                                  {farmerDisplayName}
+                                </button>
+                                {f.paddyFarmerId && (
+                                  <div className="font-mono text-[11px] font-medium text-indigo-700 dark:text-indigo-300 leading-tight mt-0.5">
+                                    {f.paddyFarmerId}
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+                          </td>
+                          <td className="px-3 py-2.5 text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                            {farmerDisplayVillage || '-'}
+                          </td>
+                          <td className="px-3 py-2.5 font-mono text-xs text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                            {f.mobile || '-'}
+                          </td>
+                          <td className="px-3 py-2.5 whitespace-nowrap">
+                            {f.memberId ? (
+                              <button
+                                onClick={() => navigate(`/members/${f.memberId}?sub=paddy`)}
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300 hover:underline"
+                                title="सभासद प्रोफाईल उघडा"
+                              >
+                                <BadgeCheck size={12} /> सभासद #{f.memberNo}
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => openFarmerProfilePage(f.season, f.paddyFarmerId)}
+                                className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold border border-amber-300 dark:border-amber-700 text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/30 hover:bg-amber-100 dark:hover:bg-amber-900/40 transition"
+                                title="बिगर-सभासद शेतकरी प्रोफाईल उघडा"
+                              >
+                                <UserX size={11} /> बिगर-सभासद
+                              </button>
+                            )}
+                          </td>
+                          <td className="px-3 py-2.5 text-center font-bold">{f.tokenCount}</td>
+                          <td className="px-3 py-2.5 text-right font-mono">{f.totalBags.toLocaleString()}</td>
+                          <td
+                            className={`px-3 py-2.5 text-right font-mono font-bold whitespace-nowrap ${
+                              isOverLimit ? 'text-red-600 dark:text-red-400' : ''
+                            }`}
+                            title={isOverLimit ? `७/१२ मर्यादा (${maxQtl.toFixed(1)} Qtl) पेक्षा जास्त` : undefined}
+                          >
+                            {f.totalWeightQtl.toFixed(2)}
+                          </td>
+                          <td className="px-3 py-2.5 text-right font-mono font-bold whitespace-nowrap">₹{f.totalGross.toLocaleString()}</td>
+                          <td className="px-3 py-2.5 text-right font-mono text-emerald-600 font-bold whitespace-nowrap">₹{f.totalPaid.toLocaleString()}</td>
+                          <td className="px-3 py-2.5 text-right font-mono text-amber-600 font-bold whitespace-nowrap">₹{pending.toLocaleString()}</td>
+                          <td className="px-3 py-2.5 text-right whitespace-nowrap">
+                            <div className="flex items-center justify-end gap-1">
+                              <button
+                                type="button"
+                                onClick={() => openNewTokenForFarmer(f)}
+                                className="px-2 py-1 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300 rounded text-[11px] font-bold flex items-center gap-0.5"
+                                title="या शेतकऱ्याची नवीन टोकन नोंद करा"
+                              >
+                                <Plus size={12} /> टोकन
+                              </button>
+                              {isAdminUser && (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => openFarmerEditModal(f)}
+                                    className="p-1.5 text-indigo-600 hover:bg-indigo-50 dark:text-indigo-400 dark:hover:bg-indigo-900/30 rounded"
+                                    title="शेतकरी माहिती Edit / सभासद लिंक करा"
+                                  >
+                                    <Edit size={15} />
+                                  </button>
+                                  {f.tokenCount === 0 && f.profileId && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleDeleteFarmerProfile({
+                                        profileId: f.profileId,
+                                        season: f.season,
+                                        paddyFarmerId: f.paddyFarmerId,
+                                        name: f.name,
+                                        village: f.village,
+                                        satbaraList: f.satbaraList,
+                                        tokenCount: f.tokenCount
+                                      })}
+                                      className="p-1.5 text-red-500 hover:bg-red-50 dark:hover:bg-red-900/30 rounded"
+                                      title="ही ०-टोकन शेतकरी नोंद काढून टाका"
+                                    >
+                                      <Trash2 size={15} />
+                                    </button>
+                                  )}
+                                </>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                    {farmerAggregates.length === 0 && (
+                      <tr>
+                        <td colSpan={11} className="p-8 text-center text-slate-400">
+                          शेतकरी माहिती आढळली नाही.
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </>
           )}
 
           {tokenView !== 'notices' && activeListLength > 0 && (
