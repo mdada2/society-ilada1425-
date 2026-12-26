@@ -112,12 +112,19 @@ function ReportTable<T extends { id?: string | number }>({
         return data.some((item) => Boolean(resolveMemberForRow(item)));
     }, [data, nameCol, resolveMemberForRow]);
 
-    // Visually hide the separate memberNo column when merged beneath the member name;
+    // Visually hide the separate memberNo and village columns when merged beneath the member name;
     // Excel/CSV export still uses the original `columns` array.
     const hideMemberNoCol = Boolean(nameCol && hasMemberNoCol && hasLinkedMemberRows);
+    const hideVillageCol = Boolean(nameCol && hasVillageCol && hasLinkedMemberRows);
     const displayColumns = React.useMemo(
-        () => (hideMemberNoCol ? columns.filter((c) => c.accessorKey !== 'memberNo') : columns),
-        [columns, hideMemberNoCol]
+        () =>
+            columns.filter((c) => {
+                const k = String(c.accessorKey || '').toLowerCase();
+                if (hideMemberNoCol && c.accessorKey === 'memberNo') return false;
+                if (hideVillageCol && (k === 'village' || k === 'gaon')) return false;
+                return true;
+            }),
+        [columns, hideMemberNoCol, hideVillageCol]
     );
 
     // Filter Data
@@ -492,33 +499,34 @@ function ReportTable<T extends { id?: string | number }>({
                                                 const rawNameStr = String((item as any)[col.accessorKey] ?? linkedMember.name ?? '').trim();
                                                 const initial = rawNameStr.charAt(0);
                                                 const subMemberNo = (item as any).memberNo ?? linkedMember.memberNo;
-                                                const subVillage = !hasVillageCol
-                                                    ? ((item as any).village || linkedMember.village || '')
-                                                    : '';
+                                                const subVillage = (item as any).village || linkedMember.village || '';
+                                                const colClass = col.className || '';
+                                                const hasTextColor = /\btext-/.test(colClass);
+                                                const needsDarkBlue = /\btext-blue-600\b/.test(colClass) && !/\bdark:text-/.test(colClass);
 
                                                 return (
                                                     <td
                                                         key={colIdx}
-                                                        className="px-3 py-2.5 text-sm whitespace-normal min-w-[180px]"
+                                                        className="px-3 py-2.5 text-sm whitespace-normal min-w-[175px] sm:min-w-[205px]"
                                                     >
                                                         <div className="flex items-center gap-2.5 min-w-0">
-                                                            <div className="w-8 h-8 rounded-full bg-slate-200 dark:bg-slate-700 flex items-center justify-center font-bold text-xs text-slate-600 dark:text-slate-200 shrink-0 overflow-hidden group-hover:bg-blue-600 group-hover:text-white transition-colors">
+                                                            <div className="w-9 h-9 sm:w-8 sm:h-8 rounded-full bg-slate-200 dark:bg-slate-700 flex items-center justify-center font-bold text-sm sm:text-xs text-slate-600 dark:text-slate-200 shrink-0 overflow-hidden group-hover:bg-blue-600 group-hover:text-white transition-colors">
                                                                 {linkedMember.photoUrl ? (
                                                                     <img src={linkedMember.photoUrl} alt="" loading="lazy" className="w-full h-full object-cover" />
                                                                 ) : initial ? (
                                                                     <span>{initial}</span>
                                                                 ) : (
-                                                                    <User size={14} />
+                                                                    <User size={15} />
                                                                 )}
                                                             </div>
                                                             <div className="min-w-0">
-                                                                <div className={`leading-snug ${/\btext-/.test(col.className || '') ? '' : 'text-slate-800 dark:text-slate-100'} ${col.className || ''}`}>
+                                                                <div className={`text-[15px] leading-snug ${hasTextColor ? '' : 'text-slate-800 dark:text-slate-100'} ${colClass} ${needsDarkBlue ? 'dark:text-blue-400' : ''}`}>
                                                                     {rawContent}
                                                                 </div>
                                                                 {(subMemberNo || subVillage) && (
-                                                                    <div className="text-[11px] font-mono font-medium text-slate-500 dark:text-slate-400 leading-tight mt-0.5">
-                                                                        {subMemberNo ? `#${subMemberNo}` : ''}
-                                                                        {subVillage ? `${subMemberNo ? ' | ' : ''}${subVillage}` : ''}
+                                                                    <div className="text-xs font-medium text-slate-500 dark:text-slate-400 leading-tight mt-0.5 truncate">
+                                                                        {subMemberNo && <span className="font-mono">#{subMemberNo}</span>}
+                                                                        {subVillage && <span>{subMemberNo ? ' | ' : ''}{subVillage}</span>}
                                                                     </div>
                                                                 )}
                                                             </div>
@@ -573,7 +581,7 @@ function ReportTable<T extends { id?: string | number }>({
                                         content = `एकूण (${sortedData.length})`;
                                     } else if (idx === 0 || col.accessorKey === 'memberNo' || col.accessorKey === 'id' || col.header.toLowerCase() === 'no.') {
                                         content = `${sortedData.length}`;
-                                    } else if (col.accessorKey === 'name' || col.accessorKey === 'memberDisplayName' || col.accessorKey === 'monthName' || (!hideMemberNoCol && idx === 1)) {
+                                    } else if (col.accessorKey === 'name' || col.accessorKey === 'memberDisplayName' || col.accessorKey === 'monthName' || (!hideMemberNoCol && !hideVillageCol && idx === 1)) {
                                         content = 'एकूण (Total)';
                                     } else if (col.accessorKey === 'recoveryPercentage') {
                                         const totalDisb = getColumnTotal('disbAmount');

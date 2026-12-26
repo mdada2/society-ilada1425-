@@ -3798,15 +3798,15 @@ const Reports = () => {
     const currentVal = `${currentRange.start}_${currentRange.end}`;
 
     return (
-      <div className="flex items-center gap-2 bg-slate-100 dark:bg-slate-800 p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 w-full sm:w-auto self-start print:hidden mb-2">
-        <span className="text-xs font-bold text-slate-600 dark:text-slate-400">आर्थिक वर्ष निवडा (FY):</span>
+      <div className="flex flex-col sm:flex-row sm:items-center gap-1.5 sm:gap-2 bg-slate-100 dark:bg-slate-800 p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 w-full sm:w-auto self-start print:hidden mb-2">
+        <span className="text-xs font-bold text-slate-600 dark:text-slate-400 whitespace-nowrap">आर्थिक वर्ष निवडा (FY):</span>
         <select
           value={currentVal}
           onChange={(e) => {
             const [start, end] = e.target.value.split('_');
             setSelectedFYRange({ start, end });
           }}
-          className="px-3 py-1.5 text-xs font-bold border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-900 text-slate-800 dark:text-white outline-none focus:ring-1 focus:ring-blue-500"
+          className="w-full sm:w-auto px-3 py-2 sm:py-1.5 text-xs font-bold border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-900 text-slate-800 dark:text-white outline-none focus:ring-1 focus:ring-blue-500"
         >
           {options.map(opt => (
             <option key={`${opt.start}_${opt.end}`} value={`${opt.start}_${opt.end}`}>
