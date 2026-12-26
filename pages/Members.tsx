@@ -4,7 +4,7 @@ import { useApp } from '../context/AppContext';
 import { useDialog } from '../context/DialogContext';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useScrollRestoration } from '../utils/useScrollRestoration';
-import { Plus, User, UserCheck, Trash2, X, AlertTriangle, Download, Upload, Image as ImageIcon, FileSpreadsheet, Edit3, RotateCcw, ScanLine, Loader2, Camera, Share2, Filter, ChevronLeft, ChevronRight, ArrowLeft, FileText } from 'lucide-react';
+import { Plus, User, UserCheck, Trash2, X, AlertTriangle, Download, Upload, Image as ImageIcon, FileSpreadsheet, Edit3, RotateCcw, ScanLine, Loader2, Camera, Share2, Filter, ChevronLeft, ChevronRight, ArrowLeft, FileText, MoreVertical } from 'lucide-react';
 import SearchInput from '../components/SearchInput';
 import StickyPageHeader from '../components/StickyPageHeader';
 import { Member, AccountType, TransactionType } from '../types';
@@ -72,6 +72,35 @@ const Members = () => {
 
   // OCR State
   const [isScanning, setIsScanning] = useState(false);
+
+  // Mobile compact actions dropdown menu
+  const [showMobileActionsMenu, setShowMobileActionsMenu] = useState(false);
+  const mobileActionsMenuRef = useRef<HTMLDivElement>(null);
+  const mobileImportInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!showMobileActionsMenu) return;
+    const handlePointerDown = (e: MouseEvent | TouchEvent) => {
+      if (mobileActionsMenuRef.current && !mobileActionsMenuRef.current.contains(e.target as Node)) {
+        setShowMobileActionsMenu(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowMobileActionsMenu(false);
+    };
+    const handleScroll = () => setShowMobileActionsMenu(false);
+
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('touchstart', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('scroll', handleScroll, { passive: true });
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('touchstart', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('scroll', handleScroll);
+    };
+  }, [showMobileActionsMenu]);
 
   // Search debouncing - 300ms delay (skip initial hydration so restored page number isn't wiped)
   useEffect(() => {
@@ -1134,6 +1163,23 @@ const Members = () => {
     } else { alert("Sharing not supported on this device/browser."); }
   };
 
+  const handleExportMembersExcel = async () => {
+    const result = exportMembersToExcel(filteredMembers, true);
+    if (result && 'blob' in result) {
+      await downloadBlob(result.blob, result.fileName);
+    }
+    await showConfirm({
+      title: 'Export Successful!',
+      titleMr: 'एक्सपोर्ट यशस्वी झाले!',
+      message: `Successfully exported ${filteredMembers.length} members to Excel file.`,
+      messageMr: `${filteredMembers.length} सभासद एक्सेल फाईलमध्ये यशस्वीपणे एक्सपोर्ट झाले.`,
+      icon: '✅',
+      confirmText: 'OK',
+      confirmTextMr: 'ठीक आहे',
+      confirmColor: 'green'
+    });
+  };
+
   const handleDownloadTemplate = () => {
     const headers = ["MemberNo", "Name", "NameEn", "Designation", "Gender", "Village", "VillageEn", "MembershipDate", "Mobile", "Category", "DOB", "Aadhar", "FarmerId", "OriginalLoanPrincipal", "OriginalLoanDate", "LastLoanPrincipal", "LastPaymentDate", "LoanInterestDue", "LoanAccountNo", "LoanType", "BankAccountNo", "IFSCCode", "LandArea", "SavingsBalance", "ShareBalance", "FDBalance", "खाते पान क्र."];
     const sampleRow = ["101", "Sample Name (मराठीत)", "Sample Name (English)", "शेतकरी", "Male", "इळदा", "Ilada", "01-01-2022", "9999999999", "OPEN", "01-01-1990", "123456789012", "987654321098", "50000", "01-04-2024", "50000", "01-04-2024", "0", "LN001", "Short Term", "BANK001", "SBIN0001234", "2.5", "0", "0", "0", "45"];
@@ -1671,7 +1717,8 @@ const Members = () => {
         }
       `}</style>
       <StickyPageHeader
-        className="-mx-3 sm:-mx-4 md:-mx-6 px-3 sm:px-4 md:px-6 py-2.5 mb-2.5 sm:mb-3 flex flex-col md:flex-row justify-between items-start md:items-center gap-2 md:gap-3"
+        stickyOnMobile={false}
+        className="-mx-3 sm:-mx-4 md:-mx-6 px-3 sm:px-4 md:px-6 py-2 sm:py-2.5 mb-2 sm:mb-3 flex flex-col md:flex-row justify-between items-start md:items-center gap-2 md:gap-3"
         scrolledClassName="bg-slate-50/75 dark:bg-slate-900/75 backdrop-blur-lg border-b border-slate-200/80 dark:border-slate-700/80 shadow-md"
       >
         <div className="flex items-center justify-between gap-2 w-full md:w-auto shrink-0">
@@ -1679,33 +1726,148 @@ const Members = () => {
             <button
               onClick={() => navigate(-1)}
               className="flex items-center gap-1 p-1 sm:px-2 sm:py-1.5 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 hover:text-blue-600 dark:hover:text-blue-400 transition-colors shrink-0"
+              aria-label="Back"
             >
               <ArrowLeft size={18} />
               <span className="hidden lg:inline text-sm font-medium">Back</span>
             </button>
-            <h2 className="text-base sm:text-xl lg:text-2xl font-bold text-slate-800 dark:text-white whitespace-nowrap">Members Management</h2>
+            <h2 className="text-base sm:text-xl lg:text-2xl font-bold text-slate-800 dark:text-white whitespace-nowrap truncate">
+              <span className="sm:hidden">Members</span>
+              <span className="hidden sm:inline">Members Management</span>
+            </h2>
           </div>
 
-          <Link
-            to="/paddy-farmers"
-            className="md:hidden shrink-0 px-2 py-0.5 rounded-xl bg-amber-50 hover:bg-amber-100 dark:bg-amber-900/30 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-700 text-[10px] font-bold flex items-center gap-1 shadow-sm"
-          >
-            <UserCheck size={12} />
-            <span>धान शेतकरी</span>
-            <span className="px-1.5 py-0.2 rounded-full bg-amber-200/80 dark:bg-amber-800 text-[10px] font-black">
-              {paddyFarmerCount}
-            </span>
-          </Link>
+          {/* Mobile Compact Actions Row (Option 1: Single Row + Dropdown Menu) */}
+          <div className="flex sm:hidden items-center gap-1.5 shrink-0">
+            <Link
+              to="/paddy-farmers"
+              title="धान शेतकरी यादी"
+              className="shrink-0 px-2 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 dark:bg-amber-900/30 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-700 text-[11px] font-bold flex items-center gap-1 shadow-sm"
+            >
+              <UserCheck size={12} />
+              <span>धान</span>
+              <span className="px-1 rounded-full bg-amber-200/80 dark:bg-amber-800 text-[10px] font-black leading-tight">
+                {paddyFarmerCount}
+              </span>
+            </Link>
+
+            <button
+              onClick={() => setShowAddModal(true)}
+              className="bg-blue-600 text-white px-2.5 py-1.5 rounded-lg flex items-center justify-center gap-1 hover:bg-blue-700 active:scale-95 transition shadow-sm text-xs font-semibold whitespace-nowrap"
+            >
+              <Plus size={14} className="shrink-0" />
+              <span>जोडा</span>
+            </button>
+
+            <div className="relative" ref={mobileActionsMenuRef}>
+              <button
+                type="button"
+                onClick={() => setShowMobileActionsMenu(prev => !prev)}
+                aria-label="Excel आणि अधिक पर्याय"
+                aria-expanded={showMobileActionsMenu}
+                aria-haspopup="menu"
+                className={`p-1.5 rounded-lg border transition shadow-sm ${
+                  showMobileActionsMenu
+                    ? 'bg-slate-200 dark:bg-slate-600 border-slate-300 dark:border-slate-500 text-slate-900 dark:text-white'
+                    : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700'
+                }`}
+              >
+                <MoreVertical size={18} />
+              </button>
+
+              {showMobileActionsMenu && (
+                <div
+                  role="menu"
+                  className="absolute right-0 mt-1.5 w-52 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shadow-xl py-1.5 z-50 animate-fade-in-up"
+                >
+                  <div className="px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+                    Excel पर्याय
+                  </div>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setShowMobileActionsMenu(false);
+                      handleDownloadTemplate();
+                    }}
+                    className="w-full px-3 py-2 text-left text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 flex items-center gap-2.5"
+                  >
+                    <FileSpreadsheet size={15} className="text-slate-500 dark:text-slate-400 shrink-0" />
+                    <span>Template डाउनलोड</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setShowMobileActionsMenu(false);
+                      mobileImportInputRef.current?.click();
+                    }}
+                    className="w-full px-3 py-2 text-left text-xs font-medium text-indigo-700 dark:text-indigo-300 hover:bg-indigo-50 dark:hover:bg-indigo-900/30 flex items-center gap-2.5"
+                  >
+                    <Upload size={15} className="text-indigo-600 dark:text-indigo-400 shrink-0" />
+                    <span>Import Excel / CSV</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setShowMobileActionsMenu(false);
+                      handleShareMembersExcel();
+                    }}
+                    className="w-full px-3 py-2 text-left text-xs font-medium text-purple-700 dark:text-purple-300 hover:bg-purple-50 dark:hover:bg-purple-900/30 flex items-center gap-2.5"
+                  >
+                    <Share2 size={15} className="text-purple-600 dark:text-purple-400 shrink-0" />
+                    <span>Share Excel</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setShowMobileActionsMenu(false);
+                      handleExportMembersExcel();
+                    }}
+                    className="w-full px-3 py-2 text-left text-xs font-medium text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-900/30 flex items-center gap-2.5"
+                  >
+                    <Download size={15} className="text-emerald-600 dark:text-emerald-400 shrink-0" />
+                    <span>Export Excel</span>
+                  </button>
+                  <div className="my-1 border-t border-slate-100 dark:border-slate-700" />
+                  <Link
+                    to="/paddy-farmers"
+                    role="menuitem"
+                    onClick={() => setShowMobileActionsMenu(false)}
+                    className="w-full px-3 py-2 text-left text-xs font-semibold text-amber-800 dark:text-amber-300 hover:bg-amber-50 dark:hover:bg-amber-900/30 flex items-center justify-between gap-2"
+                  >
+                    <span className="flex items-center gap-2.5">
+                      <UserCheck size={15} className="text-amber-600 dark:text-amber-400 shrink-0" />
+                      <span>धान शेतकरी यादी</span>
+                    </span>
+                    <span className="px-1.5 py-0.5 rounded-full bg-amber-200/80 dark:bg-amber-800 text-[10px] font-black">
+                      {paddyFarmerCount}
+                    </span>
+                  </Link>
+                </div>
+              )}
+            </div>
+
+            <input
+              ref={mobileImportInputRef}
+              type="file"
+              accept=".xlsx,.xls,.csv"
+              onChange={handleImportExcel}
+              className="hidden"
+            />
+          </div>
         </div>
 
-        <div className="grid grid-cols-2 sm:flex sm:flex-wrap md:flex-nowrap gap-1.5 w-full md:w-auto justify-end">
+        {/* Tablet & Desktop Action Bar (unchanged) */}
+        <div className="hidden sm:flex sm:flex-wrap md:flex-nowrap gap-1.5 w-full md:w-auto justify-end">
           <button
             onClick={() => setShowAddModal(true)}
-            className="col-span-2 sm:col-span-1 sm:order-5 bg-blue-600 text-white px-2.5 lg:px-3 py-2 md:py-1.5 lg:py-2 rounded-lg flex items-center justify-center gap-1.5 hover:bg-blue-700 transition shadow-sm text-xs lg:text-sm font-semibold whitespace-nowrap"
+            className="sm:order-5 bg-blue-600 text-white px-2.5 lg:px-3 py-1.5 lg:py-2 rounded-lg flex items-center justify-center gap-1.5 hover:bg-blue-700 transition shadow-sm text-xs lg:text-sm font-semibold whitespace-nowrap"
           >
             <Plus size={15} className="shrink-0" />
-            <span className="sm:hidden">नवीन सभासद जोडा (+ Add Member)</span>
-            <span className="hidden sm:inline">Add Member</span>
+            <span>Add Member</span>
           </button>
 
           <button
@@ -1718,8 +1880,7 @@ const Members = () => {
 
           <label className="sm:order-2 bg-indigo-600 text-white px-2.5 lg:px-3 py-1.5 lg:py-2 rounded-lg flex items-center justify-center gap-1.5 hover:bg-indigo-700 transition shadow-sm cursor-pointer text-xs lg:text-sm font-medium whitespace-nowrap">
             <Upload size={15} className="shrink-0" />
-            <span className="sm:hidden">Import Excel</span>
-            <span className="hidden sm:inline">Import Excel/CSV</span>
+            <span>Import Excel/CSV</span>
             <input type="file" accept=".xlsx,.xls,.csv" onChange={handleImportExcel} className="hidden" />
           </label>
 
@@ -1732,22 +1893,7 @@ const Members = () => {
           </button>
 
           <button
-            onClick={async () => {
-              const result = exportMembersToExcel(filteredMembers, true);
-              if (result && 'blob' in result) {
-                await downloadBlob(result.blob, result.fileName);
-              }
-              await showConfirm({
-                title: 'Export Successful!',
-                titleMr: 'एक्सपोर्ट यशस्वी झाले!',
-                message: `Successfully exported ${filteredMembers.length} members to Excel file.`,
-                messageMr: `${filteredMembers.length} सभासद एक्सेल फाईलमध्ये यशस्वीपणे एक्सपोर्ट झाले.`,
-                icon: '✅',
-                confirmText: 'OK',
-                confirmTextMr: 'ठीक आहे',
-                confirmColor: 'green'
-              });
-            }}
+            onClick={handleExportMembersExcel}
             className="sm:order-4 bg-emerald-600 text-white px-2.5 lg:px-3 py-1.5 lg:py-2 rounded-lg flex items-center justify-center gap-1.5 hover:bg-emerald-700 transition shadow-sm text-xs lg:text-sm font-medium whitespace-nowrap"
           >
             <Download size={15} className="shrink-0" />
@@ -1757,7 +1903,7 @@ const Members = () => {
       </StickyPageHeader>
 
       {/* Smart Search & Filters */}
-      <div className="bg-white dark:bg-slate-800 p-2.5 sm:p-4 rounded-xl shadow-sm border dark:border-slate-700 mb-2 flex gap-2 sm:gap-3 items-center">
+      <div className="bg-white dark:bg-slate-800 p-2 sm:p-4 rounded-xl shadow-sm border dark:border-slate-700 mb-1.5 sm:mb-2 flex gap-2 sm:gap-3 items-center">
         <SearchInput
           placeholder="Search Name, No, Mobile..."
           value={searchInput}

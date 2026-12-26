@@ -48,10 +48,10 @@ const firebaseConfig = {
 // Initialize Firebase App
 const app = initializeApp(firebaseConfig);
 
-// Initialize Firestore with adaptive Long Polling + multi-tab offline persistence
-// Auto-detection uses fast WebChannel where healthy and falls back cleanly on strict networks
+// Initialize Firestore with forced Long Polling + multi-tab offline persistence
+// experimentalForceLongPolling prevents unavailable / ERR_CONNECTION_CLOSED errors on strict mobile networks
 const db = initializeFirestore(app, {
-  experimentalAutoDetectLongPolling: true,
+  experimentalForceLongPolling: true,
   localCache: typeof window !== 'undefined'
     ? persistentLocalCache({
         cacheSizeBytes: 40000000, // 40 MB cache

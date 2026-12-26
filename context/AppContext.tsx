@@ -17,7 +17,7 @@ import {
   signInWithPhone, verifyOTP, clearRecaptcha,
   signInWithGooglePopup, signInWithGoogleRedirect, checkGoogleRedirectResult, signInWithGoogleIdToken
 } from '../services/firebase';
-import { doc, setDoc, getDoc, onSnapshot } from 'firebase/firestore';
+import { doc, setDoc, getDoc, onSnapshot, enableNetwork } from 'firebase/firestore';
 import { onAuthStateChanged, User, ConfirmationResult, ApplicationVerifier } from 'firebase/auth';
 import { Capacitor } from '@capacitor/core';
 import { SocialLogin } from '@capgo/capacitor-social-login';
@@ -1490,38 +1490,73 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       showAppToast('Cloud Restore फक्त Admin करू शकतात.', 'error', 'प्रवेश नाकारला');
       return false;
     }
-    if (!navigator.onLine) { alert("इंटरनेट आवश्यक आहे."); return false; }
+    if (!navigator.onLine) {
+      showAppToast('इंटरनेट कनेक्शन उपलब्ध नाही. कृपया इंटरनेट तपासा.', 'error', 'ऑफलाईन');
+      return false;
+    }
+
+    const withRestoreTimeout = <T,>(promise: Promise<T>, label: string, ms = 30000): Promise<T> =>
+      new Promise<T>((resolve, reject) => {
+        const timer = setTimeout(() => {
+          const err: any = new Error(`${label} timeout (${Math.round(ms / 1000)}s)`);
+          err.code = 'timeout';
+          reject(err);
+        }, ms);
+        promise.then(
+          (val) => { clearTimeout(timer); resolve(val); },
+          (err) => { clearTimeout(timer); reject(err); }
+        );
+      });
+
     try {
+      // Force Firestore out of offline backoff if the mobile WebView/Custom Tab stalled
+      await withRestoreTimeout(enableNetwork(db), 'enableNetwork', 5000).catch(() => {});
+
       const chunkPromises = Array.from({ length: MEMBER_CHUNK_SLOTS }, (_, i) =>
         getDoc(doc(db, "societies", `ilada_main_members_${i}`))
       );
 
-      const [coreSnap, membersSnap, txnSnap, archiveSnap, paddySnap, ...chunkSnaps] = await Promise.all([
-        getDoc(doc(db, "societies", "ilada_main")),
-        getDoc(doc(db, "societies", "ilada_main_members")), // legacy
-        getDoc(doc(db, "societies", "ilada_main_txn")),
-        getDoc(doc(db, "societies", "ilada_main_txn_archive")),
-        getDoc(doc(db, "societies", "ilada_main_paddy")),
-        ...chunkPromises
-      ]);
-      
+      const [coreSnap, membersSnap, txnSnap, archiveSnap, paddySnap, ...chunkSnaps] = await withRestoreTimeout(
+        Promise.all([
+          getDoc(doc(db, "societies", "ilada_main")),
+          getDoc(doc(db, "societies", "ilada_main_members")), // legacy
+          getDoc(doc(db, "societies", "ilada_main_txn")),
+          getDoc(doc(db, "societies", "ilada_main_txn_archive")),
+          getDoc(doc(db, "societies", "ilada_main_paddy")),
+          ...chunkPromises
+        ]),
+        'Firebase Restore'
+      );
+
       isRestoring.current = true;
       let restoredSettings = settings;
+      let hasAnyData = false;
+
       if (coreSnap.exists()) {
+        hasAnyData = true;
         const data = coreSnap.data();
         lastAppliedDocTsRef.current['core'] = Math.max(0, Number(data.lastUpdated) || 0);
-        setSocietyBanks(markCloudOriginated(data.societyBanks || []));
-        setMeetings(markCloudOriginated(data.meetings || []));
-        setAuditNotes(markCloudOriginated(data.auditNotes || []));
-        setOfficialLetters(markCloudOriginated(data.officialLetters || []));
+        const banks = data.societyBanks || [];
+        const mtgs = data.meetings || [];
+        const notes = data.auditNotes || [];
+        const letters = data.officialLetters || [];
+        setSocietyBanks(markCloudOriginated(banks));
+        setMeetings(markCloudOriginated(mtgs));
+        setAuditNotes(markCloudOriginated(notes));
+        setOfficialLetters(markCloudOriginated(letters));
+        safeLocalStorageSet('societyBanks', JSON.stringify(banks));
+        safeLocalStorageSet('meetings', JSON.stringify(mtgs));
+        safeLocalStorageSet('auditNotes', JSON.stringify(notes));
+        safeLocalStorageSet('officialLetters', JSON.stringify(letters));
         if (data.settings) {
           const markedSettings = markCloudOriginated(data.settings);
           settingsRef.current = markedSettings;
           setSettings(markedSettings);
           restoredSettings = markedSettings;
+          safeLocalStorageSet('settings', JSON.stringify(data.settings));
         }
       }
-      
+
       let loadedChunkedMembers: Member[] = [];
       chunkSnaps.forEach((snap, idx) => {
         if (snap.exists()) {
@@ -1534,45 +1569,79 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         }
       });
 
+      let finalMembers = members;
       if (loadedChunkedMembers.length > 0) {
+        hasAnyData = true;
+        finalMembers = loadedChunkedMembers;
         setMembers(markCloudOriginated(loadedChunkedMembers));
+        safeLocalStorageSet('members', JSON.stringify(loadedChunkedMembers));
       } else if (membersSnap.exists()) {
+        hasAnyData = true;
         const data = membersSnap.data();
         lastAppliedDocTsRef.current['members_legacy'] = Math.max(0, Number(data.lastUpdated) || 0);
-        setMembers(markCloudOriginated(data.members || []));
+        finalMembers = data.members || [];
+        setMembers(markCloudOriginated(finalMembers));
+        safeLocalStorageSet('members', JSON.stringify(finalMembers));
       }
+
       if (txnSnap.exists()) {
+        hasAnyData = true;
         const txnData = txnSnap.data();
         lastAppliedDocTsRef.current['txn'] = Math.max(0, Number(txnData.lastUpdated) || 0);
-        const loadedTxns = await loadActiveTxnFromCloudData(txnData);
+        const loadedTxns = await withRestoreTimeout(loadActiveTxnFromCloudData(txnData), 'Active Transactions');
         setActiveTransactions(markCloudOriginated(loadedTxns));
+        safeLocalStorageSet('transactions', JSON.stringify(loadedTxns));
       }
       if (archiveSnap.exists()) {
+        hasAnyData = true;
         const arcData = archiveSnap.data();
         lastAppliedDocTsRef.current['archive'] = Math.max(0, Number(arcData.lastUpdated) || 0);
-        const loadedArchive = await loadArchiveFromCloudData(arcData);
+        const loadedArchive = await withRestoreTimeout(loadArchiveFromCloudData(arcData), 'Archived Transactions');
         setArchivedTransactions(markCloudOriginated(loadedArchive));
+        safeLocalStorageSet('archived_transactions', JSON.stringify(loadedArchive));
       }
       let restoredSeasons = paddySeasons;
       if (paddySnap.exists()) {
+        hasAnyData = true;
         const paddyRaw = paddySnap.data();
         lastAppliedDocTsRef.current['paddyOps'] = Math.max(0, Number(paddyRaw.lastUpdated) || 0);
-        const data = await loadPaddyOpsFromCloudData(paddyRaw);
-        setPaddyPurchases(markCloudOriginated(data.paddyPurchases || []));
+        const data = await withRestoreTimeout(loadPaddyOpsFromCloudData(paddyRaw), 'Paddy Data');
+        const nextPurchases = data.paddyPurchases || [];
+        const nextDispatches = data.dispatches || [];
+        const nextDOs = data.paddyDOs || [];
+        const nextInv = data.inventoryAdjustments || [];
+        const nextSalaries = data.staffSalaries || [];
+        const nextNcl = data.nclRecords || [];
+        const nextRegisters = data.customRegisters || [];
+        const nextNotices = data.paddyNotices || [];
+        const nextConfigs = data.paddyCommissionConfigs || [];
+        const nextBills = data.paddySocietyBills || [];
+        setPaddyPurchases(markCloudOriginated(nextPurchases));
+        safeLocalStorageSet('paddyPurchases', JSON.stringify(nextPurchases));
         if (data.paddySeasons) {
           const ms = markCloudOriginated(data.paddySeasons);
           setPaddySeasons(ms);
           restoredSeasons = ms;
+          safeLocalStorageSet('paddySeasons', JSON.stringify(data.paddySeasons));
         }
-        setDispatches(markCloudOriginated(data.dispatches || []));
-        setPaddyDOs(markCloudOriginated(data.paddyDOs || []));
-        setInventoryAdjustments(markCloudOriginated(data.inventoryAdjustments || []));
-        setStaffSalaries(markCloudOriginated(data.staffSalaries || []));
-        setNclRecords(markCloudOriginated(data.nclRecords || []));
-        setCustomRegisters(markCloudOriginated(data.customRegisters || []));
-        setPaddyNotices(markCloudOriginated(data.paddyNotices || []));
-        setPaddyCommissionConfigs(markCloudOriginated(data.paddyCommissionConfigs || []));
-        setPaddySocietyBills(markCloudOriginated(data.paddySocietyBills || []));
+        setDispatches(markCloudOriginated(nextDispatches));
+        setPaddyDOs(markCloudOriginated(nextDOs));
+        setInventoryAdjustments(markCloudOriginated(nextInv));
+        setStaffSalaries(markCloudOriginated(nextSalaries));
+        setNclRecords(markCloudOriginated(nextNcl));
+        setCustomRegisters(markCloudOriginated(nextRegisters));
+        setPaddyNotices(markCloudOriginated(nextNotices));
+        setPaddyCommissionConfigs(markCloudOriginated(nextConfigs));
+        setPaddySocietyBills(markCloudOriginated(nextBills));
+        safeLocalStorageSet('dispatches', JSON.stringify(nextDispatches));
+        safeLocalStorageSet('paddyDOs', JSON.stringify(nextDOs));
+        safeLocalStorageSet('inventoryAdjustments', JSON.stringify(nextInv));
+        safeLocalStorageSet('staffSalaries', JSON.stringify(nextSalaries));
+        safeLocalStorageSet('nclRecords', JSON.stringify(nextNcl));
+        safeLocalStorageSet('customRegisters', JSON.stringify(nextRegisters));
+        safeLocalStorageSet('paddyNotices', JSON.stringify(nextNotices));
+        safeLocalStorageSet('paddyCommissionConfigs', JSON.stringify(nextConfigs));
+        safeLocalStorageSet('paddySocietyBills', JSON.stringify(nextBills));
       }
 
       // Restore season-isolated & sharded farmer profiles + tokens
@@ -1585,19 +1654,23 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       rawPaddyTokens.forEach(t => { if (t.season) seasonCodes.add(sanitizeSeasonCode(t.season)); });
       if (seasonCodes.size > 0) {
         const codesArr = Array.from(seasonCodes);
-        const seasonSnaps = await Promise.all(
-          codesArr.map(code => getDoc(doc(db, "societies", `ilada_paddy_season_${code}`)))
+        const seasonSnaps = await withRestoreTimeout(
+          Promise.all(codesArr.map(code => getDoc(doc(db, "societies", `ilada_paddy_season_${code}`)))),
+          'Paddy Seasons'
         );
         const restoredProfiles: PaddyFarmerProfile[] = [];
         const restoredTokens: PaddyTokenRecord[] = [];
-        const seasonDataList = await Promise.all(
-          seasonSnaps.map((snap, idx) => {
-            if (snap.exists()) {
-              lastAppliedDocTsRef.current[`season_${codesArr[idx]}`] = Math.max(0, Number(snap.data().lastUpdated) || 0);
-              return loadSeasonFromCloudData(codesArr[idx], snap.data());
-            }
-            return Promise.resolve({ profiles: [], tokens: [] });
-          })
+        const seasonDataList = await withRestoreTimeout(
+          Promise.all(
+            seasonSnaps.map((snap, idx) => {
+              if (snap.exists()) {
+                lastAppliedDocTsRef.current[`season_${codesArr[idx]}`] = Math.max(0, Number(snap.data().lastUpdated) || 0);
+                return loadSeasonFromCloudData(codesArr[idx], snap.data());
+              }
+              return Promise.resolve({ profiles: [], tokens: [] });
+            })
+          ),
+          'Paddy Season Chunks'
         );
         seasonDataList.forEach(loaded => {
           if (loaded.profiles.length > 0) restoredProfiles.push(...loaded.profiles);
@@ -1609,6 +1682,9 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         rawTokensRef.current = markedTokens;
         setRawPaddyFarmerProfiles(markedProfiles);
         setRawPaddyTokens(markedTokens);
+        const compactedForLocal = compactPaddySeasonForStorage(restoredProfiles, restoredTokens, finalMembers);
+        safeLocalStorageSet('paddyFarmerProfiles', JSON.stringify(compactedForLocal.profiles));
+        safeLocalStorageSet('paddyTokens', JSON.stringify(compactedForLocal.tokens));
       }
 
       syncedVersionsRef.current = {
@@ -1616,9 +1692,46 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         seasons: { ...domainVersionsRef.current.seasons }
       };
       isRestoring.current = false;
+
+      if (!hasAnyData) {
+        setIsCloudSynced(false);
+        showAppToast('Firebase Cloud वर कोणताही डेटा मिळाला नाही किंवा cache रिकामा आहे.', 'error', 'डेटा सापडला नाही', 5000);
+        return false;
+      }
+
       setIsCloudSynced(true);
-      return coreSnap.exists() || membersSnap.exists() || txnSnap.exists() || archiveSnap.exists() || paddySnap.exists();
-    } catch (e) { console.error("Restore from cloud failed:", e); isRestoring.current = false; return false; }
+      return true;
+    } catch (e: any) {
+      console.error("Restore from cloud failed:", e);
+      isRestoring.current = false;
+      const code = e?.code || 'unknown';
+      let detail =
+        code === 'permission-denied'
+          ? 'Firebase Rules ने परवानगी नाकारली (permission-denied).'
+          : code === 'timeout'
+            ? 'इंटरनेट खूप हळू आहे किंवा Firebase ला वेळ लागला (timeout).'
+            : code === 'unavailable'
+              ? `Firebase सर्व्हरशी संपर्क होऊ शकला नाही (unavailable): ${e?.message || 'client offline'}`
+              : `Firebase error (${code}): ${e?.message || 'अज्ञात त्रुटी'}`;
+
+      if (code === 'unavailable') {
+        try {
+          const controller = new AbortController();
+          const probeTimer = setTimeout(() => controller.abort(), 5000);
+          const res = await fetch(
+            'https://firestore.googleapis.com/v1/projects/society-ilada/databases/(default)/documents/societies/ilada_main',
+            { method: 'GET', cache: 'no-store', signal: controller.signal }
+          );
+          clearTimeout(probeTimer);
+          detail = `REST HTTP ${res.status} उपलब्ध आहे, पण Firestore SDK/IndexedDB ऑफलाईन अडकला आहे. कृपया या साइटचे Cache/Site data साफ करून पुन्हा उघडा.`;
+        } catch (probeErr: any) {
+          detail = `firestore.googleapis.com पोहोचत नाही (${probeErr?.name === 'AbortError' ? 'timeout' : probeErr?.message || 'blocked'}). नेटवर्क, Private DNS, VPN किंवा AdBlocker तपासा.`;
+        }
+      }
+
+      showAppToast(detail, 'error', 'Cloud Restore अयशस्वी', 9000);
+      return false;
+    }
   };
 
   useEffect(() => {
