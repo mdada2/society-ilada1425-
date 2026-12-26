@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import * as XLSX from 'xlsx';
 import XLSXStyle from 'xlsx-js-style';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
@@ -22,7 +23,9 @@ import {
   BadgeCheck,
   Receipt,
   ChevronLeft,
-  ChevronRight
+  ChevronRight,
+  Info,
+  MoreVertical
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { useDialog } from '../context/DialogContext';
@@ -119,6 +122,40 @@ const PaddyFarmers: React.FC = () => {
     const val = searchParams.get('link');
     return val === 'linked' || val === 'non_member' ? val : 'ALL';
   });
+
+  // Mobile compact actions dropdown menu & collapsible ID protection note
+  const [showMobileActionsMenu, setShowMobileActionsMenu] = useState(false);
+  const [mobileMenuPos, setMobileMenuPos] = useState({ top: 116, right: 12 });
+  const mobileActionsButtonRef = useRef<HTMLButtonElement>(null);
+  const [showMobileIdInfo, setShowMobileIdInfo] = useState(false);
+
+  useEffect(() => {
+    if (!showMobileActionsMenu) return;
+    const updatePosition = () => {
+      const btn = mobileActionsButtonRef.current;
+      if (!btn) return;
+      const rect = btn.getBoundingClientRect();
+      setMobileMenuPos({
+        top: Math.max(68, Math.min(rect.bottom + 6, window.innerHeight - 160)),
+        right: Math.max(12, window.innerWidth - rect.right),
+      });
+    };
+
+    updatePosition();
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowMobileActionsMenu(false);
+    };
+    const handleScroll = () => setShowMobileActionsMenu(false);
+
+    document.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('resize', updatePosition);
+    window.addEventListener('scroll', handleScroll, { passive: true });
+    return () => {
+      document.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('resize', updatePosition);
+      window.removeEventListener('scroll', handleScroll);
+    };
+  }, [showMobileActionsMenu]);
 
   // Sync state if URL query params change externally (e.g., navigation shortcut / Back button)
   useEffect(() => {
@@ -947,33 +984,156 @@ const PaddyFarmers: React.FC = () => {
 
   return (
     <>
-      <div className="p-4 md:p-6 pb-28 md:pb-24 space-y-5">
+      <div className="p-3 sm:p-4 md:p-6 pb-28 md:pb-24 space-y-3 sm:space-y-5">
         {/* Page Header */}
         <StickyPageHeader
-          className="-mx-4 md:-mx-6 px-4 md:px-6 -mt-4 md:-mt-6 pt-3 md:pt-4 pb-3 flex flex-col md:flex-row md:items-center justify-between gap-3"
+          className="-mx-3 sm:-mx-4 md:-mx-6 px-3 sm:px-4 md:px-6 -mt-3 sm:-mt-4 md:-mt-6 py-2 sm:pt-3 sm:pb-3 md:pt-4 flex flex-row sm:flex-col md:flex-row items-center sm:items-stretch md:items-center justify-between gap-2 sm:gap-3"
           defaultClassName="bg-white dark:bg-slate-800 border-b border-slate-200 dark:border-slate-700 shadow-sm"
-          scrolledClassName="bg-white/75 dark:bg-slate-800/75 backdrop-blur-lg border-b border-slate-200/80 dark:border-slate-700/80 shadow-md"
+          scrolledClassName="bg-white/90 dark:bg-slate-800/90 backdrop-blur-lg border-b border-slate-200/80 dark:border-slate-700/80 shadow-md"
         >
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
             <button
               onClick={() => navigate('/paddy-purchase')}
-              className="p-2 rounded-xl bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 transition"
+              className="p-1.5 sm:p-2 rounded-xl bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 transition shrink-0"
               title="धान खरेदीकडे परत जा"
+              aria-label="धान खरेदीकडे परत जा"
             >
               <ArrowLeft size={18} />
             </button>
-            <div>
-              <h1 className="text-xl md:text-2xl font-bold text-slate-800 dark:text-white flex items-center gap-2">
-                <Users className="text-amber-600" />
-                धान शेतकरी व टोकन ट्रॅकर
+            <div className="min-w-0">
+              <h1 className="text-base sm:text-xl md:text-2xl font-bold text-slate-800 dark:text-white flex items-center gap-1.5 sm:gap-2 truncate">
+                <Users className="text-amber-600 shrink-0" size={19} />
+                <span className="sm:hidden truncate">धान व टोकन</span>
+                <span className="hidden sm:inline">धान शेतकरी व टोकन ट्रॅकर</span>
               </h1>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
+              <p className="hidden sm:block text-xs text-slate-500 dark:text-slate-400">
                 महामंडळ Farmer ID नुसार हंगामनिहाय शेतकरीनिहाय गोषवारा, ७/१२ प्रोफाईल व टोकन पेमेंट
               </p>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5">
+          {/* Mobile Compact Actions (+ टोकन + Frosted-Glass Blur ⋮ Menu) */}
+          <div className="flex sm:hidden items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={openNewTokenModal}
+              className="bg-blue-600 hover:bg-blue-700 active:scale-95 text-white px-2.5 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1 shadow-sm whitespace-nowrap transition"
+            >
+              <Plus size={14} className="shrink-0" />
+              <span>टोकन</span>
+            </button>
+
+            <button
+              ref={mobileActionsButtonRef}
+              type="button"
+              onClick={() => {
+                if (!showMobileActionsMenu && mobileActionsButtonRef.current) {
+                  const rect = mobileActionsButtonRef.current.getBoundingClientRect();
+                  setMobileMenuPos({
+                    top: Math.max(68, Math.min(rect.bottom + 6, window.innerHeight - 160)),
+                    right: Math.max(12, window.innerWidth - rect.right),
+                  });
+                }
+                setShowMobileActionsMenu(prev => !prev);
+              }}
+              aria-label="धान आणि Excel पर्याय"
+              aria-expanded={showMobileActionsMenu}
+              aria-haspopup="menu"
+              className={`p-1.5 rounded-lg border transition shadow-sm ${
+                showMobileActionsMenu
+                  ? 'bg-slate-200 dark:bg-slate-600 border-slate-300 dark:border-slate-500 text-slate-900 dark:text-white'
+                  : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700'
+              }`}
+            >
+              <MoreVertical size={18} />
+            </button>
+
+            {showMobileActionsMenu && typeof document !== 'undefined' && createPortal(
+              <>
+                <div
+                  className="fixed inset-0 z-[10001] bg-slate-900/20 dark:bg-black/40 backdrop-blur-[3px] sm:hidden"
+                  onClick={() => setShowMobileActionsMenu(false)}
+                  aria-hidden="true"
+                />
+                <div
+                  role="menu"
+                  style={{ top: mobileMenuPos.top, right: mobileMenuPos.right }}
+                  className="fixed z-[10002] w-72 max-w-[calc(100vw-24px)] rounded-2xl bg-white/80 dark:bg-slate-800/80 backdrop-blur-xl backdrop-saturate-150 border border-white/70 dark:border-slate-600/60 shadow-2xl ring-1 ring-black/5 dark:ring-white/10 py-2 sm:hidden"
+                >
+                  <div className="px-4 py-1.5 text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                    धान व Excel पर्याय
+                  </div>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setShowMobileActionsMenu(false);
+                      handleDownloadTokenTemplate();
+                    }}
+                    className="w-full px-4 py-2.5 text-left text-[15px] font-medium text-blue-700 dark:text-blue-300 hover:bg-blue-500/10 dark:hover:bg-blue-400/20 flex items-center gap-3 whitespace-nowrap transition-colors"
+                  >
+                    <Download size={19} className="text-blue-600 dark:text-blue-400 shrink-0" />
+                    <span>Template डाउनलोड</span>
+                  </button>
+                  {isAdminUser && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setShowMobileActionsMenu(false);
+                        setImportSummary(null);
+                        setShowImportModal(true);
+                      }}
+                      className="w-full px-4 py-2.5 text-left text-[15px] font-medium text-indigo-700 dark:text-indigo-300 hover:bg-indigo-500/10 dark:hover:bg-indigo-400/20 flex items-center gap-3 whitespace-nowrap transition-colors"
+                    >
+                      <Upload size={19} className="text-indigo-600 dark:text-indigo-400 shrink-0" />
+                      <span>महामंडळ यादी / टोकन Import</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setShowMobileActionsMenu(false);
+                      handleExportTokensExcel();
+                    }}
+                    className="w-full px-4 py-2.5 text-left text-[15px] font-medium text-teal-700 dark:text-teal-300 hover:bg-teal-500/10 dark:hover:bg-teal-400/20 flex items-center gap-3 whitespace-nowrap transition-colors"
+                  >
+                    <FileSpreadsheet size={19} className="text-teal-600 dark:text-teal-400 shrink-0" />
+                    <span>Excel Export</span>
+                  </button>
+                  {isAdminUser && selectedSeason !== 'ALL' && otherSeasonsWithProfiles.length > 0 && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setShowMobileActionsMenu(false);
+                        handleCarryForwardFromPreviousSeason();
+                      }}
+                      className="w-full px-4 py-2.5 text-left text-[15px] font-medium text-amber-800 dark:text-amber-300 hover:bg-amber-500/15 dark:hover:bg-amber-400/20 flex items-center gap-3 whitespace-nowrap transition-colors"
+                    >
+                      <Users size={19} className="text-amber-600 dark:text-amber-400 shrink-0" />
+                      <span>{otherSeasonsWithProfiles[0].code} मधून शेतकरी घ्या</span>
+                    </button>
+                  )}
+                  <div className="my-1.5 border-t border-slate-200/70 dark:border-slate-600/60" />
+                  <Link
+                    to="/paddy-billing"
+                    role="menuitem"
+                    onClick={() => setShowMobileActionsMenu(false)}
+                    className="w-full px-4 py-2.5 text-left text-[15px] font-semibold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/10 dark:hover:bg-emerald-400/20 flex items-center gap-3 whitespace-nowrap transition-colors"
+                  >
+                    <Receipt size={19} className="text-emerald-600 dark:text-emerald-400 shrink-0" />
+                    <span>कमिशन व बिले</span>
+                  </Link>
+                </div>
+              </>,
+              document.body
+            )}
+          </div>
+
+          {/* Desktop / Tablet Season Selector & Billing Link (unchanged) */}
+          <div className="hidden sm:flex flex-wrap items-center gap-2.5">
             <div className="flex items-center gap-2 bg-slate-50 dark:bg-slate-900 px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700">
               <span className="text-xs font-bold text-slate-500 dark:text-slate-400">हंगाम:</span>
               <select
@@ -1005,10 +1165,55 @@ const PaddyFarmers: React.FC = () => {
           </div>
         </StickyPageHeader>
 
-        {/* Info Banner & Quick Actions */}
-        <div className="bg-blue-50 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-800 rounded-xl p-3.5 text-xs text-blue-900 dark:text-blue-200 flex flex-wrap items-center justify-between gap-3">
+        {/* Mobile Non-Sticky Season Bar & Collapsible ID Protection Info */}
+        <div className="sm:hidden space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex-1 min-w-0 flex items-center gap-1.5 bg-white dark:bg-slate-800 px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 shadow-sm">
+              <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400 shrink-0">हंगाम:</span>
+              <select
+                value={selectedSeason}
+                onChange={(e) => { setSelectedSeason(e.target.value); setCurrentPage(1); }}
+                aria-label="हंगाम निवडा"
+                className="bg-transparent text-xs font-bold text-slate-800 dark:text-white outline-none w-full min-w-0 truncate"
+              >
+                {paddySeasons.map(s => (
+                  <option key={s.id} value={s.code} className="bg-white dark:bg-slate-800">
+                    {s.name} ({s.code})
+                  </option>
+                ))}
+                {!paddySeasons.some(s => s.code === defaultSeasonCode) && (
+                  <option value={defaultSeasonCode} className="bg-white dark:bg-slate-800">
+                    {defaultSeasonCode}
+                  </option>
+                )}
+                <option value="ALL" className="bg-white dark:bg-slate-800">सर्व हंगाम (All)</option>
+              </select>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowMobileIdInfo(prev => !prev)}
+              aria-expanded={showMobileIdInfo}
+              className={`shrink-0 px-2.5 py-1.5 rounded-xl border text-[11px] font-bold flex items-center gap-1 shadow-sm transition ${
+                showMobileIdInfo
+                  ? 'bg-blue-600 text-white border-blue-600'
+                  : 'bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 border-blue-200 dark:border-blue-800'
+              }`}
+            >
+              <Info size={13} />
+              <span>ID माहिती</span>
+            </button>
+          </div>
+          {showMobileIdInfo && (
+            <div className="bg-blue-50 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-800 rounded-xl p-3 text-xs text-blue-900 dark:text-blue-200 leading-relaxed">
+              <b>महामंडळ Farmer ID स्वतंत्र संरक्षण:</b> हा विभाग फक्त <b>धान खरेदीसाठी महामंडळाने दिलेला Farmer ID</b> (<code className="px-1 py-0.5 rounded bg-blue-100 dark:bg-blue-900/60 font-mono text-[11px]">paddyFarmerId</code>) वापरतो — आपल्या सभासद प्रोफाईलवरील <b>शासकीय ७/१२ Farmer ID</b> (<code className="px-1 py-0.5 rounded bg-blue-100 dark:bg-blue-900/60 font-mono text-[11px]">farmerId</code>) ला कोणताही बदल होत नाही.
+            </div>
+          )}
+        </div>
+
+        {/* Desktop / Tablet Info Banner & Quick Actions (unchanged) */}
+        <div className="hidden sm:flex bg-blue-50 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-800 rounded-xl p-3.5 text-xs text-blue-900 dark:text-blue-200 flex-wrap items-center justify-between gap-3">
           <div>
-            <b>महामंडळ Farmer ID स्वतंत्र संरक्षण:</b> हा विभाग फक्त <b>धान खरेदीसाठी महामंडळाने दिलेला Farmer ID</b> (`paddyFarmerId`) वापरतो — आपल्या सभासद प्रोफाईलवरील <b>शासकीय ७/१२ Farmer ID</b> (`farmerId`) ला कोणताही बदल होत नाही.
+            <b>महामंडळ Farmer ID स्वतंत्र संरक्षण:</b> हा विभाग फक्त <b>धान खरेदीसाठी महामंडळाने दिलेला Farmer ID</b> (<code className="px-1 py-0.5 rounded bg-blue-100 dark:bg-blue-900/60 font-mono text-[11px]">paddyFarmerId</code>) वापरतो — आपल्या सभासद प्रोफाईलवरील <b>शासकीय ७/१२ Farmer ID</b> (<code className="px-1 py-0.5 rounded bg-blue-100 dark:bg-blue-900/60 font-mono text-[11px]">farmerId</code>) ला कोणताही बदल होत नाही.
           </div>
           <div className="flex flex-wrap gap-2">
             <button
