@@ -23,7 +23,8 @@ import {
   Edit,
   Save,
   Lock,
-  X
+  X,
+  MoreVertical
 } from 'lucide-react';
 import ReportTable, { Column } from '../components/ReportTable';
 import StickyPageHeader from '../components/StickyPageHeader';
@@ -157,6 +158,13 @@ const REPORT_CATEGORIES: ReportCategory[] = [
   }
 ];
 
+const MOBILE_SUBTAB_MENU_CATEGORIES = new Set<CategoryId>([
+  'financial',
+  'inventory',
+  'loan',
+  'membership',
+]);
+
 const Reports = () => {
   const {
     members, transactions, deleteTransaction, settings, updateSettings, updateMembers, setTransactions,
@@ -176,6 +184,35 @@ const Reports = () => {
       return rawSubTab;
     }
   })();
+
+  // Mobile compact sub-tab dropdown menu (matches Members page Excel menu)
+  const [showMobileSubTabMenu, setShowMobileSubTabMenu] = useState(false);
+  const mobileSubTabMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    setShowMobileSubTabMenu(false);
+  }, [categoryId, activeSubTab]);
+
+  useEffect(() => {
+    if (!showMobileSubTabMenu) return;
+    const handlePointerDown = (e: MouseEvent | TouchEvent) => {
+      if (mobileSubTabMenuRef.current && !mobileSubTabMenuRef.current.contains(e.target as Node)) {
+        setShowMobileSubTabMenu(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowMobileSubTabMenu(false);
+    };
+
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('touchstart', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('touchstart', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [showMobileSubTabMenu]);
 
   // Shares Import Mode States
   const [showImportModeModal, setShowImportModeModal] = useState(false);
@@ -8177,31 +8214,142 @@ const Reports = () => {
 
   // Details View
   const currentCategory = REPORT_CATEGORIES.find(c => c.id === selectedCategory);
+  const useMobileSubTabMenu = Boolean(selectedCategory && MOBILE_SUBTAB_MENU_CATEGORIES.has(selectedCategory));
+
+  const getSubTabLabel = (tab: string): string => {
+    if (settings.memberNameLanguage === 'en') return tab;
+    switch (tab) {
+      case 'Daybook': return 'रोजकीर्द (Daybook)';
+      case 'Receipt & Payment': return 'जमा-खर्च पत्रक';
+      case 'Profit & Loss': return 'नफा-तोटा पत्रक';
+      case 'General Ledger': return 'खातेवही (Ledger)';
+      case 'Balance Sheet': return 'ताळेबंद (Balance Sheet)';
+      case 'All Outstanding': return 'सर्व थकबाकी';
+      case 'Regular (FY)': return 'नियमित कर्ज (चालू वर्ष)';
+      case 'Recovery Report': return 'वसुली अहवाल';
+      case 'Repaid (FY)': return 'परतफेड कर्ज (चालू वर्ष)';
+      case 'Overdue Recoveries': return 'थकीत वसुली';
+      case 'NPA List': return 'एनपीए (NPA) यादी';
+      case 'Summary': return 'गोषवारा';
+      case 'Loan Recovery Analysis': return 'कर्ज वसुली विश्लेषण';
+      case 'Demand Register': return 'कर्ज मागणी यादी';
+      case 'Paddy Stock': return 'धान शिल्लक साठा';
+      case 'Gunny Bags': return 'बारदाना (पोती) साठा';
+      case 'Paddy Season Report': return 'हंगामनिहाय साठा व घट';
+      case 'Purchase Storage Report': return 'खरेदी साठवणूक विभागणी';
+      case 'Form A Report': return 'अ नमुना (Form A)';
+      case 'Form F Report': return 'फ नमुना (Form F)';
+      case 'Form G Report': return 'ग नमुना (Form G)';
+      default: return tab;
+    }
+  };
 
   return (
     <div className="flex flex-col min-h-screen">
       {/* Top Navigation Bar (Sticky + auto frosted blur on scroll) */}
       <StickyPageHeader
-        className="p-2.5 sm:p-3 md:px-5 md:py-3"
+        className="p-2 sm:p-3 md:px-5 md:py-3"
         defaultClassName="bg-white dark:bg-slate-800 border-b border-slate-200 dark:border-slate-700 shadow-sm"
-        scrolledClassName="bg-white/75 dark:bg-slate-800/75 backdrop-blur-lg border-b border-slate-200/80 dark:border-slate-700/80 shadow-md"
+        scrolledClassName="bg-white/90 dark:bg-slate-800/90 backdrop-blur-lg border-b border-slate-200/80 dark:border-slate-700/80 shadow-md"
       >
         <div className="flex flex-col gap-2">
-          <div className="flex flex-wrap items-center justify-between gap-2 sm:gap-3">
+          <div className="flex items-center justify-between gap-2 sm:gap-3">
             <div className="flex items-center gap-2 sm:gap-3 min-w-0">
-              <button onClick={handleBack} className="p-1.5 sm:p-2 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-full transition text-slate-600 dark:text-slate-300 shrink-0">
+              <button
+                onClick={handleBack}
+                aria-label="Back"
+                className="p-1.5 sm:p-2 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-full transition text-slate-600 dark:text-slate-300 shrink-0"
+              >
                 <ArrowLeft size={19} />
               </button>
               <div className={`p-1.5 sm:p-2 rounded-lg ${currentCategory?.color} text-white shrink-0`}>
                 {currentCategory?.icon}
               </div>
-              <h1 className="text-base sm:text-xl font-bold text-slate-800 dark:text-white truncate">
-                {currentCategory?.title}
-              </h1>
+              <div className="min-w-0">
+                <h1 className="text-[15px] sm:text-xl font-bold text-slate-800 dark:text-white leading-tight truncate">
+                  {currentCategory?.title}
+                </h1>
+                {useMobileSubTabMenu && activeSubTab && (
+                  <p className="sm:hidden text-[11px] font-semibold text-blue-600 dark:text-blue-400 leading-tight truncate mt-0.5">
+                    {getSubTabLabel(activeSubTab)}
+                  </p>
+                )}
+              </div>
             </div>
+
+            {useMobileSubTabMenu && (
+              <div className="relative sm:hidden shrink-0" ref={mobileSubTabMenuRef}>
+                <button
+                  type="button"
+                  onClick={() => setShowMobileSubTabMenu(prev => !prev)}
+                  aria-label="रिपोर्ट आणि अधिक पर्याय"
+                  aria-expanded={showMobileSubTabMenu}
+                  aria-haspopup="menu"
+                  className={`p-2 rounded-xl border transition shadow-sm ${
+                    showMobileSubTabMenu
+                      ? 'bg-slate-200 dark:bg-slate-600 border-slate-300 dark:border-slate-500 text-slate-900 dark:text-white'
+                      : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700'
+                  }`}
+                >
+                  <MoreVertical size={20} />
+                </button>
+
+                {showMobileSubTabMenu && (
+                  <div
+                    role="menu"
+                    className="absolute right-0 mt-1.5 w-72 max-w-[calc(100vw-24px)] rounded-2xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shadow-2xl py-2 z-50 animate-fade-in-up"
+                  >
+                    <div className="px-4 py-1.5 flex items-center justify-between text-xs font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+                      <span>रिपोर्ट पर्याय</span>
+                      <span className="px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300 text-xs font-bold">
+                        {currentCategory?.subTabs.length}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setShowMobileSubTabMenu(false);
+                        handleExportCategoryCombinedExcel();
+                      }}
+                      className="w-full px-4 py-2.5 text-left text-[15px] font-semibold text-teal-700 dark:text-teal-300 hover:bg-teal-50 dark:hover:bg-teal-900/30 flex items-center gap-3 whitespace-nowrap"
+                    >
+                      <FileSpreadsheet size={19} className="text-teal-600 dark:text-teal-400 shrink-0" />
+                      <span>Combined Excel (सर्व शीट्स)</span>
+                    </button>
+                    <div className="my-1.5 border-t border-slate-100 dark:border-slate-700" />
+                    <div className="max-h-[55vh] overflow-y-auto">
+                      {currentCategory?.subTabs.map((tab) => {
+                        const isActive = activeSubTab === tab;
+                        return (
+                          <button
+                            key={tab}
+                            type="button"
+                            role="menuitem"
+                            onClick={() => {
+                              setShowMobileSubTabMenu(false);
+                              navigate(`/reports/${categoryId}/${encodeURIComponent(tab)}`);
+                            }}
+                            className={`w-full px-4 py-2.5 text-left text-[15px] flex items-center justify-between gap-3 transition ${
+                              isActive
+                                ? 'bg-blue-50 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300 font-semibold'
+                                : 'text-slate-700 dark:text-slate-200 font-medium hover:bg-slate-100 dark:hover:bg-slate-700'
+                            }`}
+                          >
+                            <span className="leading-snug">{getSubTabLabel(tab)}</span>
+                            {isActive && <Check size={18} className="text-blue-600 dark:text-blue-400 shrink-0" />}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
             <button
               onClick={handleExportCategoryCombinedExcel}
-              className="px-2.5 sm:px-4 py-1.5 sm:py-2 rounded-lg text-xs sm:text-sm font-semibold transition-all shadow bg-teal-600 hover:bg-teal-700 text-white flex items-center gap-1.5 sm:gap-2 shrink-0"
+              className={`${useMobileSubTabMenu ? 'hidden sm:flex' : 'flex'} px-2.5 sm:px-4 py-1.5 sm:py-2 rounded-lg text-xs sm:text-sm font-semibold transition-all shadow bg-teal-600 hover:bg-teal-700 text-white items-center gap-1.5 sm:gap-2 shrink-0`}
               title="या विभागातील सर्व अहवाल एकाच Excel फाईलमध्ये वेगवेगळ्या शीट्सवर डाउनलोड करा"
             >
               <FileSpreadsheet size={15} />
@@ -8210,8 +8358,8 @@ const Reports = () => {
             </button>
           </div>
 
-          {/* Sub-Tabs Scroller */}
-          <div className="flex gap-2 overflow-x-auto pb-1 scrollbar-none">
+          {/* Sub-Tabs Scroller (Desktop for all categories; Mobile for small categories) */}
+          <div className={`${useMobileSubTabMenu ? 'hidden sm:flex' : 'flex'} gap-2 overflow-x-auto pb-1 scrollbar-none`}>
             {currentCategory?.subTabs.map((tab) => (
               <button
                 key={tab}
@@ -8223,32 +8371,7 @@ const Reports = () => {
                     : 'bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-600'}
                 `}
               >
-                {settings.memberNameLanguage === 'en' ? tab : (() => {
-                  switch (tab) {
-                    case 'Daybook': return 'रोजकीर्द (Daybook)';
-                    case 'Receipt & Payment': return 'जमा-खर्च पत्रक';
-                    case 'Profit & Loss': return 'नफा-तोटा पत्रक';
-                    case 'General Ledger': return 'खातेवही (Ledger)';
-                    case 'Balance Sheet': return 'ताळेबंद (Balance Sheet)';
-                    case 'All Outstanding': return 'सर्व थकबाकी';
-                    case 'Regular (FY)': return 'नियमित कर्ज (चालू वर्ष)';
-                    case 'Recovery Report': return 'वसुली अहवाल';
-                    case 'Repaid (FY)': return 'परतफेड कर्ज (चालू वर्ष)';
-                    case 'Overdue Recoveries': return 'थकीत वसुली';
-                    case 'NPA List': return 'एनपीए (NPA) यादी';
-                    case 'Summary': return 'गोषवारा';
-                    case 'Loan Recovery Analysis': return 'कर्ज वसुली विश्लेषण';
-                    case 'Demand Register': return 'कर्ज मागणी यादी';
-                    case 'Paddy Stock': return 'धान शिल्लक साठा';
-                    case 'Gunny Bags': return 'बारदाना (पोती) साठा';
-                    case 'Paddy Season Report': return 'हंगामनिहाय साठा व घट';
-                    case 'Purchase Storage Report': return 'खरेदी साठवणूक विभागणी';
-                    case 'Form A Report': return 'अ नमुना (Form A)';
-                    case 'Form F Report': return 'फ नमुना (Form F)';
-                    case 'Form G Report': return 'ग नमुना (Form G)';
-                    default: return tab;
-                  }
-                })()}
+                {getSubTabLabel(tab)}
               </button>
             ))}
           </div>
