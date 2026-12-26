@@ -1255,7 +1255,8 @@ const PaddyFarmers: React.FC = () => {
           </div>
         </div>
 
-        {/* KPI Cards */}
+        {/* KPI Cards (hidden on Notices tab across desktop and mobile) */}
+        {tokenView !== 'notices' && (
         <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
           <div className="bg-white dark:bg-slate-800 p-4 rounded-xl border border-slate-200 dark:border-slate-700 shadow-sm">
             <div className="text-[11px] font-bold text-slate-500 uppercase">शेतकरी व टोकन</div>
@@ -1303,6 +1304,7 @@ const PaddyFarmers: React.FC = () => {
             </div>
           </div>
         </div>
+        )}
 
         {/* Main Card: Sub-tabs, Filters & Tables */}
         <div className="bg-white dark:bg-slate-800 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm overflow-hidden">
