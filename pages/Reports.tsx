@@ -134,7 +134,7 @@ const REPORT_CATEGORIES: ReportCategory[] = [
     title: 'Loan Reports',
     icon: <Wallet size={24} />,
     color: 'bg-amber-500',
-    subTabs: ['All Outstanding', 'Regular (FY)', 'Recovery Report', 'Repaid (FY)', 'Overdue Recoveries', 'NPA List', 'Summary', 'Loan Recovery Analysis', 'Demand Register', 'Crop-wise 7/12']
+    subTabs: ['All Outstanding', 'Regular (FY)', 'Recovery Report', 'Repaid (FY)', 'Overdue Recoveries', 'NPA List', 'Loan Recovery Analysis', 'Demand Register', 'Crop-wise 7/12']
   },
   {
     id: 'membership',
@@ -241,6 +241,7 @@ const Reports = () => {
     return `${fyYear}-10-31`;
   });
   const [showDemandSummary, setShowDemandSummary] = useState(false);
+  const [showNPASummary, setShowNPASummary] = useState(false);
   const [demandFilter, setDemandFilter] = useState<'all' | 'current' | 'overdue'>('all');
   const [paddyReportSeasonFilter, setPaddyReportSeasonFilter] = useState<string>('All');
   const [formAOrgHeader, setFormAOrgHeader] = useState<string>(
@@ -3762,7 +3763,7 @@ const Reports = () => {
     } catch { return dateStr; }
   };
 
-  const renderFYSelector = (allowAllTime = false) => {
+  const renderFYSelector = (allowAllTime = false, inline = false) => {
     const currentStartYear = new Date(settings.financialYearStart || '2026-04-01').getFullYear();
     const yearSet = new Set<number>([currentStartYear, currentStartYear - 1, currentStartYear - 2]);
     if (allowAllTime) {
@@ -3798,7 +3799,13 @@ const Reports = () => {
     const currentVal = `${currentRange.start}_${currentRange.end}`;
 
     return (
-      <div className="flex flex-col sm:flex-row sm:items-center gap-1.5 sm:gap-2 bg-slate-100 dark:bg-slate-800 p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 w-full sm:w-auto self-start print:hidden mb-2">
+      <div
+        className={
+          inline
+            ? 'flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-2 w-full sm:w-auto print:hidden'
+            : 'flex flex-col sm:flex-row sm:items-center gap-1.5 sm:gap-2 bg-slate-100 dark:bg-slate-800 p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 w-full sm:w-auto self-start print:hidden mb-2'
+        }
+      >
         <span className="text-xs font-bold text-slate-600 dark:text-slate-400 whitespace-nowrap">आर्थिक वर्ष निवडा (FY):</span>
         <select
           value={currentVal}
@@ -3806,7 +3813,7 @@ const Reports = () => {
             const [start, end] = e.target.value.split('_');
             setSelectedFYRange({ start, end });
           }}
-          className="w-full sm:w-auto px-3 py-2 sm:py-1.5 text-xs font-bold border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-900 text-slate-800 dark:text-white outline-none focus:ring-1 focus:ring-blue-500"
+          className="w-full sm:w-auto px-3 py-2 sm:py-1.5 text-xs font-bold border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-900 text-slate-800 dark:text-white outline-none focus:ring-2 focus:ring-blue-500"
         >
           {options.map(opt => (
             <option key={`${opt.start}_${opt.end}`} value={`${opt.start}_${opt.end}`}>
@@ -4131,9 +4138,21 @@ const Reports = () => {
       );
     }
 
-    if (activeSubTab === 'NPA List') {
-      const unpaidLoans = getFYLoans(activeStart, activeEnd, true).filter(item => !item.isRepaid);
-      const { npaData } = computeNPAReportData(unpaidLoans, activeEnd, npaCategoryFilter);
+    if (activeSubTab === 'NPA List' || activeSubTab === 'Summary') {
+      const isEmbeddedSummary = activeSubTab === 'NPA List' && showNPASummary;
+      const isSummaryView = activeSubTab === 'Summary' || isEmbeddedSummary;
+      const timePeriods = NPA_TIME_PERIODS;
+      const activeUnpaid = getFYLoans(activeStart, activeEnd, true).filter(item => !item.isRepaid);
+      const {
+        npaData,
+        summaryData,
+        largeFarmerTotal,
+        smallFarmerTotal,
+        tribalTotal,
+        generalTotal,
+        grandTotal,
+        yearwiseData
+      } = computeNPAReportData(activeUnpaid, activeEnd, activeSubTab === 'Summary' ? 'ALL' : npaCategoryFilter);
 
       const handleExportNPADetailedExcel = async () => {
         const wb = XLSXStyle.utils.book_new();
@@ -4177,67 +4196,6 @@ const Reports = () => {
         { header: 'एकूण थकीत व्याज (अमु)', accessorKey: 'stOverdueInt', render: (i) => i.stOverdueInt > 0 ? i.stOverdueInt.toLocaleString() : '-' },
         { header: 'एकूण थकीत व्याज (ममु)', accessorKey: 'mtOverdueInt', render: (i) => i.mtOverdueInt > 0 ? i.mtOverdueInt.toLocaleString() : '-' },
       ];
-
-      return (
-        <div className="flex flex-col gap-4 h-full w-full max-w-full min-w-0">
-          <div className="flex items-center gap-4 flex-wrap">
-            {renderFYSelector()}
-            <div className="flex items-center gap-2 bg-slate-100 dark:bg-slate-800 p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 w-full sm:w-auto self-start print:hidden mb-2">
-              <span className="text-xs font-bold text-slate-600 dark:text-slate-400">प्रवर्ग निवडा (Category):</span>
-              <select
-                value={npaCategoryFilter}
-                onChange={(e) => setNpaCategoryFilter(e.target.value)}
-                className="px-3 py-1.5 text-xs font-bold border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-900 text-slate-800 dark:text-white outline-none focus:ring-1 focus:ring-blue-500"
-              >
-                <option value="ALL">सर्व (ALL)</option>
-                <option value="LARGE_TRIBAL">मोठे कृषक आदिवासी</option>
-                <option value="LARGE_NON_TRIBAL">मोठे कृषक गैर आदिवासी</option>
-                <option value="SMALL_TRIBAL">लघु कृषक आदिवासी</option>
-                <option value="SMALL_NON_TRIBAL">लघु कृषक गैर आदिवासी</option>
-              </select>
-            </div>
-            <div className="flex flex-wrap items-center gap-2 print:hidden mb-2">
-              <button
-                onClick={handleExportNPADetailedExcel}
-                className="px-3.5 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-all shadow bg-emerald-600 hover:bg-emerald-700 text-white flex items-center gap-2"
-              >
-                <Download size={16} />
-                Export Excel
-              </button>
-              <button
-                onClick={() => handleExportNPACombinedExcel(npaCategoryFilter)}
-                className="px-3.5 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-all shadow bg-teal-600 hover:bg-teal-700 text-white flex items-center gap-2"
-                title="वर्ष निहाय NPA यादी व गोषवारा दोन्ही एकाच Excel फाईलमध्ये डाउनलोड करा"
-              >
-                <FileSpreadsheet size={16} />
-                Combined Excel (NPA यादी + गोषवारा)
-              </button>
-            </div>
-          </div>
-          <ReportTable
-            title={`दिनांक ${activeEnd.split('-').reverse().join('.')} ची थकीत कर्जदार व चालू कर्ज बाकी यादी`}
-            columns={npaColumns}
-            data={npaData}
-            onRowClick={(item) => handleMemberClick(item.id)}
-            enableDateFilter={false}
-          />
-        </div>
-      );
-    }
-
-    if (activeSubTab === 'Summary') {
-      const categories = NPA_SUMMARY_CATEGORIES;
-      const timePeriods = NPA_TIME_PERIODS;
-      const activeUnpaid = getFYLoans(activeStart, activeEnd, true).filter(item => !item.isRepaid);
-      const {
-        summaryData,
-        largeFarmerTotal,
-        smallFarmerTotal,
-        tribalTotal,
-        generalTotal,
-        grandTotal,
-        yearwiseData
-      } = computeNPAReportData(activeUnpaid, activeEnd, 'ALL');
 
       const handleNPAYearwiseCSV = async () => {
         const wb = XLSXStyle.utils.book_new();
@@ -4299,26 +4257,99 @@ const Reports = () => {
         }
       };
 
+      const renderNPAControlCard = () => (
+        <div className="bg-white dark:bg-slate-800 p-3 rounded-xl shadow-sm border dark:border-slate-700 flex flex-col gap-2.5 print:hidden">
+          <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2.5 sm:gap-4">
+            {renderFYSelector(false, true)}
+            <div className="flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-2 w-full sm:w-auto">
+              <span className="text-xs font-bold text-slate-600 dark:text-slate-400 whitespace-nowrap">प्रवर्ग निवडा (Category):</span>
+              <select
+                value={npaCategoryFilter}
+                onChange={(e) => setNpaCategoryFilter(e.target.value)}
+                disabled={showNPASummary}
+                className={`w-full sm:w-auto px-3 py-2 sm:py-1.5 text-xs font-bold border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-900 text-slate-800 dark:text-white outline-none focus:ring-2 focus:ring-blue-500 ${showNPASummary ? 'opacity-60 cursor-not-allowed' : ''}`}
+              >
+                <option value="ALL">सर्व (ALL)</option>
+                <option value="LARGE_TRIBAL">मोठे कृषक आदिवासी</option>
+                <option value="LARGE_NON_TRIBAL">मोठे कृषक गैर आदिवासी</option>
+                <option value="SMALL_TRIBAL">लघु कृषक आदिवासी</option>
+                <option value="SMALL_NON_TRIBAL">लघु कृषक गैर आदिवासी</option>
+              </select>
+            </div>
+          </div>
+          <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2">
+            <button
+              onClick={() => setShowNPASummary(prev => !prev)}
+              className="w-full sm:w-auto justify-center px-3.5 py-2 sm:py-1.5 rounded-lg text-xs sm:text-sm font-semibold transition-all shadow bg-indigo-600 hover:bg-indigo-700 text-white flex items-center gap-2"
+            >
+              <FileText size={16} />
+              {showNPASummary ? 'तपशीलवार यादी (Detailed)' : 'गोषवारा अहवाल (Summary)'}
+            </button>
+            <div className="grid grid-cols-2 sm:flex sm:items-center gap-2">
+              <button
+                onClick={showNPASummary ? (summaryViewType === 'yearwise' ? handleNPAYearwiseCSV : handleNPASummaryCSV) : handleExportNPADetailedExcel}
+                className="justify-center px-3 sm:px-3.5 py-2 sm:py-1.5 rounded-lg text-xs sm:text-sm font-semibold transition-all shadow bg-emerald-600 hover:bg-emerald-700 text-white flex items-center gap-1.5 sm:gap-2 whitespace-nowrap"
+              >
+                <Download size={16} />
+                Excel Export
+              </button>
+              <button
+                onClick={() => handleExportNPACombinedExcel(showNPASummary ? 'ALL' : npaCategoryFilter)}
+                className="justify-center px-3 sm:px-3.5 py-2 sm:py-1.5 rounded-lg text-xs sm:text-sm font-semibold transition-all shadow bg-teal-600 hover:bg-teal-700 text-white flex items-center gap-1.5 sm:gap-2 whitespace-nowrap"
+                title="वर्ष निहाय NPA यादी व गोषवारा दोन्ही एकाच Excel फाईलमध्ये डाउनलोड करा"
+              >
+                <FileSpreadsheet size={16} />
+                <span>Combined Excel</span>
+                <span className="hidden sm:inline"> (NPA यादी + गोषवारा)</span>
+              </button>
+            </div>
+          </div>
+          {showNPASummary && (
+            <div className="text-[11px] leading-snug text-slate-500 dark:text-slate-400">
+              * गोषवारा अहवालात सर्व प्रवर्गांचा एकत्रित तपशील दर्शवला जातो.
+            </div>
+          )}
+        </div>
+      );
+
+      const renderSummaryViewSwitcher = () => (
+        <div className="grid grid-cols-2 sm:inline-flex gap-1.5 p-1 bg-slate-100 dark:bg-slate-700/50 rounded-xl w-full sm:w-auto self-start">
+          <button
+            onClick={() => setSummaryViewType('category')}
+            className={`px-3 sm:px-4 py-2 text-xs font-bold rounded-lg transition-all text-center ${summaryViewType === 'category' ? 'bg-blue-600 text-white shadow-sm' : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'}`}
+          >
+            कृषकानुसार (Default)
+          </button>
+          <button
+            onClick={() => setSummaryViewType('yearwise')}
+            className={`px-3 sm:px-4 py-2 text-xs font-bold rounded-lg transition-all text-center ${summaryViewType === 'yearwise' ? 'bg-blue-600 text-white shadow-sm' : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'}`}
+          >
+            थकीत सभासदांची वर्षवार माहिती
+          </button>
+        </div>
+      );
+
+      if (!isSummaryView) {
+        return (
+          <div className="flex flex-col gap-3 h-full w-full max-w-full min-w-0">
+            {renderNPAControlCard()}
+            <ReportTable
+              title={`दिनांक ${activeEnd.split('-').reverse().join('.')} ची थकीत कर्जदार व चालू कर्ज बाकी यादी`}
+              columns={npaColumns}
+              data={npaData}
+              onRowClick={(item) => handleMemberClick(item.id)}
+              enableDateFilter={false}
+            />
+          </div>
+        );
+      }
+
       // Render custom table
       if (summaryViewType === 'yearwise') {
         return (
-          <div className="flex flex-col gap-4 h-full w-full max-w-full min-w-0">
-            {renderFYSelector()}
-            
-            <div className="flex gap-2 p-1.5 bg-slate-100 dark:bg-slate-700/50 rounded-xl max-w-md self-start">
-              <button 
-                onClick={() => setSummaryViewType('category')} 
-                className={`px-4 py-2 text-xs font-bold rounded-lg transition-all ${summaryViewType === 'category' ? 'bg-blue-600 text-white shadow-sm' : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'}`}
-              >
-                कृषकानुसार (Default)
-              </button>
-              <button 
-                onClick={() => setSummaryViewType('yearwise')} 
-                className={`px-4 py-2 text-xs font-bold rounded-lg transition-all ${summaryViewType === 'yearwise' ? 'bg-blue-600 text-white shadow-sm' : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'}`}
-              >
-                थकीत सभासदांची वर्षवार माहिती
-              </button>
-            </div>
+          <div className="flex flex-col gap-3 h-full w-full max-w-full min-w-0">
+            {isEmbeddedSummary ? renderNPAControlCard() : renderFYSelector()}
+            {renderSummaryViewSwitcher()}
 
             <div className="bg-white dark:bg-slate-800 rounded-2xl shadow-lg border border-slate-100 dark:border-slate-700 overflow-hidden flex flex-col h-full animate-in fade-in zoom-in duration-300">
               <div className="bg-blue-900 text-white p-4 flex flex-col md:flex-row justify-between items-center gap-4">
@@ -4326,21 +4357,23 @@ const Reports = () => {
                   <h2 className="text-xl font-bold text-center md:text-left">थकीत सभासदांची वर्षवार माहिती</h2>
                   <p className="text-sm text-center md:text-left opacity-80 mt-1">आदिवासी विविध कार्यकारी सहकारी संस्था मर्यादित ईळदा र. नं.1425</p>
                 </div>
-                <div className="flex flex-wrap gap-2">
-                  <button
-                    onClick={handleNPAYearwiseCSV}
-                    className="flex items-center gap-2 px-3 py-2 bg-green-500/20 hover:bg-green-500/40 text-green-100 rounded-lg transition text-sm font-medium border border-green-400/30"
-                  >
-                    <Download size={16} /> Export Excel
-                  </button>
-                  <button
-                    onClick={() => handleExportNPACombinedExcel('ALL')}
-                    className="flex items-center gap-2 px-3 py-2 bg-teal-500/30 hover:bg-teal-500/50 text-white rounded-lg transition text-sm font-medium border border-teal-300/40"
-                    title="वर्ष निहाय NPA यादी व गोषवारा दोन्ही एकाच Excel फाईलमध्ये डाउनलोड करा"
-                  >
-                    <FileSpreadsheet size={16} /> Combined Excel (NPA यादी + गोषवारा)
-                  </button>
-                </div>
+                {!isEmbeddedSummary && (
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      onClick={handleNPAYearwiseCSV}
+                      className="flex items-center gap-2 px-3 py-2 bg-green-500/20 hover:bg-green-500/40 text-green-100 rounded-lg transition text-sm font-medium border border-green-400/30"
+                    >
+                      <Download size={16} /> Export Excel
+                    </button>
+                    <button
+                      onClick={() => handleExportNPACombinedExcel('ALL')}
+                      className="flex items-center gap-2 px-3 py-2 bg-teal-500/30 hover:bg-teal-500/50 text-white rounded-lg transition text-sm font-medium border border-teal-300/40"
+                      title="वर्ष निहाय NPA यादी व गोषवारा दोन्ही एकाच Excel फाईलमध्ये डाउनलोड करा"
+                    >
+                      <FileSpreadsheet size={16} /> Combined Excel (NPA यादी + गोषवारा)
+                    </button>
+                  </div>
+                )}
               </div>
 
               <div className="flex-1 overflow-auto p-4 min-h-[400px]">
@@ -4420,23 +4453,9 @@ const Reports = () => {
       }
 
       return (
-        <div className="flex flex-col gap-4 h-full w-full max-w-full min-w-0">
-          {renderFYSelector()}
-          
-          <div className="flex gap-2 p-1.5 bg-slate-100 dark:bg-slate-700/50 rounded-xl max-w-md self-start">
-            <button 
-              onClick={() => setSummaryViewType('category')} 
-              className={`px-4 py-2 text-xs font-bold rounded-lg transition-all ${summaryViewType === 'category' ? 'bg-blue-600 text-white shadow-sm' : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'}`}
-            >
-              कृषकानुसार (Default)
-            </button>
-            <button 
-              onClick={() => setSummaryViewType('yearwise')} 
-              className={`px-4 py-2 text-xs font-bold rounded-lg transition-all ${summaryViewType === 'yearwise' ? 'bg-blue-600 text-white shadow-sm' : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'}`}
-            >
-              थकीत सभासदांची वर्षवार माहिती
-            </button>
-          </div>
+        <div className="flex flex-col gap-3 h-full w-full max-w-full min-w-0">
+          {isEmbeddedSummary ? renderNPAControlCard() : renderFYSelector()}
+          {renderSummaryViewSwitcher()}
 
           <div className="bg-white dark:bg-slate-800 rounded-2xl shadow-lg border border-slate-100 dark:border-slate-700 overflow-hidden flex flex-col h-full animate-in fade-in zoom-in duration-300">
           <div className="bg-blue-900 text-white p-4 flex flex-col md:flex-row justify-between items-center gap-4">
@@ -4451,19 +4470,23 @@ const Reports = () => {
               >
                 <Share2 size={16} /> Share
               </button>
-              <button
-                onClick={handleNPASummaryCSV}
-                className="flex items-center gap-2 px-3 py-2 bg-green-500/20 hover:bg-green-500/40 text-green-100 rounded-lg transition text-sm font-medium border border-green-400/30"
-              >
-                <Download size={16} /> CSV
-              </button>
-              <button
-                onClick={() => handleExportNPACombinedExcel('ALL')}
-                className="flex items-center gap-2 px-3 py-2 bg-teal-500/30 hover:bg-teal-500/50 text-white rounded-lg transition text-sm font-medium border border-teal-300/40"
-                title="वर्ष निहाय NPA यादी व गोषवारा दोन्ही एकाच Excel फाईलमध्ये डाउनलोड करा"
-              >
-                <FileSpreadsheet size={16} /> Combined Excel (NPA यादी + गोषवारा)
-              </button>
+              {!isEmbeddedSummary && (
+                <>
+                  <button
+                    onClick={handleNPASummaryCSV}
+                    className="flex items-center gap-2 px-3 py-2 bg-green-500/20 hover:bg-green-500/40 text-green-100 rounded-lg transition text-sm font-medium border border-green-400/30"
+                  >
+                    <Download size={16} /> CSV
+                  </button>
+                  <button
+                    onClick={() => handleExportNPACombinedExcel('ALL')}
+                    className="flex items-center gap-2 px-3 py-2 bg-teal-500/30 hover:bg-teal-500/50 text-white rounded-lg transition text-sm font-medium border border-teal-300/40"
+                    title="वर्ष निहाय NPA यादी व गोषवारा दोन्ही एकाच Excel फाईलमध्ये डाउनलोड करा"
+                  >
+                    <FileSpreadsheet size={16} /> Combined Excel (NPA यादी + गोषवारा)
+                  </button>
+                </>
+              )}
             </div>
           </div>
 
@@ -5269,23 +5292,23 @@ const Reports = () => {
 
       return (
         <div className="flex flex-col gap-3 min-h-0">
-          <div className="bg-white dark:bg-slate-800 p-3 rounded-xl shadow-sm border dark:border-slate-700 flex flex-wrap items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-4">
-              <div className="flex items-center gap-3">
-                <span className="text-sm font-bold text-slate-700 dark:text-slate-300">मागणी यादी तारीख (Report Date):</span>
-                <input 
-                  type="date" 
-                  value={demandDate} 
-                  onChange={(e) => setDemandDate(e.target.value)} 
-                  className="p-1.5 border dark:border-slate-600 rounded text-sm bg-white dark:bg-slate-700 text-slate-900 dark:text-white"
+          <div className="bg-white dark:bg-slate-800 p-3 rounded-xl shadow-sm border dark:border-slate-700 flex flex-col gap-2.5 print:hidden">
+            <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2.5 sm:gap-4">
+              <div className="flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-2 w-full sm:w-auto">
+                <span className="text-xs font-bold text-slate-600 dark:text-slate-400 whitespace-nowrap">मागणी यादी तारीख (Report Date):</span>
+                <input
+                  type="date"
+                  value={demandDate}
+                  onChange={(e) => setDemandDate(e.target.value)}
+                  className="w-full sm:w-auto px-3 py-2 sm:py-1.5 text-xs font-bold border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-900 text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-blue-500"
                 />
               </div>
-              <div className="flex items-center gap-2">
-                <span className="text-sm font-bold text-slate-700 dark:text-slate-300">सभासद प्रकार (Filter):</span>
+              <div className="flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-2 w-full sm:w-auto">
+                <span className="text-xs font-bold text-slate-600 dark:text-slate-400 whitespace-nowrap">सभासद प्रकार (Filter):</span>
                 <select
                   value={demandFilter}
                   onChange={(e) => setDemandFilter(e.target.value as 'all' | 'current' | 'overdue')}
-                  className="p-1.5 border dark:border-slate-600 rounded text-sm bg-white dark:bg-slate-700 text-slate-900 dark:text-white font-bold text-indigo-600 dark:text-indigo-400 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  className="w-full sm:w-auto px-3 py-2 sm:py-1.5 text-xs font-bold border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 outline-none focus:ring-2 focus:ring-indigo-500"
                 >
                   <option value="all">सर्व कर्जदार सभासद (All)</option>
                   <option value="current">फक्त चालू सभासद - चालू आर्थिक वर्ष (Current FY)</option>
@@ -5293,31 +5316,34 @@ const Reports = () => {
                 </select>
               </div>
             </div>
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2">
               <button
                 onClick={() => setShowDemandSummary(!showDemandSummary)}
-                className="px-4 py-1.5 rounded-lg text-sm font-semibold transition-all shadow bg-indigo-600 hover:bg-indigo-700 text-white flex items-center gap-2"
+                className="w-full sm:w-auto justify-center px-3.5 py-2 sm:py-1.5 rounded-lg text-xs sm:text-sm font-semibold transition-all shadow bg-indigo-600 hover:bg-indigo-700 text-white flex items-center gap-2"
               >
                 <FileText size={16} />
                 {showDemandSummary ? 'तपशीलवार यादी (Detailed)' : 'गोषवारा अहवाल (Summary)'}
               </button>
-              <button
-                onClick={showDemandSummary ? handleExportDemandSummaryExcel : handleExportDemandDetailedExcel}
-                className="px-4 py-1.5 rounded-lg text-sm font-semibold transition-all shadow bg-emerald-600 hover:bg-emerald-700 text-white flex items-center gap-2"
-              >
-                <Download size={16} />
-                Excel Export
-              </button>
-              <button
-                onClick={handleExportDemandCombinedExcel}
-                className="px-4 py-1.5 rounded-lg text-sm font-semibold transition-all shadow bg-teal-600 hover:bg-teal-700 text-white flex items-center gap-2"
-                title="कर्ज मागणी यादी आणि गोषवारा दोन्ही शीट्स एकाच Excel फाईलमध्ये डाउनलोड करा"
-              >
-                <FileSpreadsheet size={16} />
-                Combined Excel (यादी + गोषवारा)
-              </button>
+              <div className="grid grid-cols-2 sm:flex sm:items-center gap-2">
+                <button
+                  onClick={showDemandSummary ? handleExportDemandSummaryExcel : handleExportDemandDetailedExcel}
+                  className="justify-center px-3 sm:px-3.5 py-2 sm:py-1.5 rounded-lg text-xs sm:text-sm font-semibold transition-all shadow bg-emerald-600 hover:bg-emerald-700 text-white flex items-center gap-1.5 sm:gap-2 whitespace-nowrap"
+                >
+                  <Download size={16} />
+                  Excel Export
+                </button>
+                <button
+                  onClick={handleExportDemandCombinedExcel}
+                  className="justify-center px-3 sm:px-3.5 py-2 sm:py-1.5 rounded-lg text-xs sm:text-sm font-semibold transition-all shadow bg-teal-600 hover:bg-teal-700 text-white flex items-center gap-1.5 sm:gap-2 whitespace-nowrap"
+                  title="कर्ज मागणी यादी आणि गोषवारा दोन्ही शीट्स एकाच Excel फाईलमध्ये डाउनलोड करा"
+                >
+                  <FileSpreadsheet size={16} />
+                  <span>Combined Excel</span>
+                  <span className="hidden sm:inline"> (यादी + गोषवारा)</span>
+                </button>
+              </div>
             </div>
-            <div className="text-xs text-slate-500 max-w-md">
+            <div className="text-[11px] leading-snug text-slate-500 dark:text-slate-400">
               * ही कर्ज मागणी यादी निवडलेल्या तारखेपर्यंतची आर्थिक वर्षानुसार थकबाकी व चालू कर्जाचा तपशील दर्शवते.
             </div>
           </div>
