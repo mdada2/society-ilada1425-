@@ -1,5 +1,5 @@
 import React, { useState, useRef } from 'react';
-import { Download, Share2, Calendar, ChevronDown, ChevronUp, Trash2, ArrowUp } from 'lucide-react';
+import { Download, Share2, Calendar, ChevronDown, ChevronUp, Trash2, ArrowUp, User } from 'lucide-react';
 import SearchInput from './SearchInput';
 import { format } from 'date-fns';
 import { downloadBlob } from '../utils/downloadUtils';
@@ -57,6 +57,69 @@ function ReportTable<T extends { id?: string | number }>({
 
     const { members, settings } = useApp();
 
+    const { memberById, memberByNo } = React.useMemo(() => {
+        const byId = new Map<string, typeof members[number]>();
+        const byNo = new Map<string, typeof members[number]>();
+        members.forEach((m) => {
+            if (m.id !== undefined && m.id !== null) byId.set(String(m.id), m);
+            if (m.memberNo !== undefined && m.memberNo !== null && String(m.memberNo).trim() !== '') {
+                byNo.set(String(m.memberNo).trim(), m);
+            }
+        });
+        return { memberById: byId, memberByNo: byNo };
+    }, [members]);
+
+    const isTotalOrSummaryRow = (item: any) =>
+        item?.id === 0 ||
+        String(item?.name || '').includes('एकूण') ||
+        String(item?.memberDisplayName || '').includes('एकूण') ||
+        String(item?.limit || '').includes('एकूण') ||
+        String(item?.category || '').includes('एकूण');
+
+    const resolveMemberForRow = React.useCallback((item: any) => {
+        if (!item || isTotalOrSummaryRow(item)) return null;
+        const candidateIds = [item.memberId, item.realId, item.id];
+        for (const cid of candidateIds) {
+            if (cid !== undefined && cid !== null && String(cid).trim() !== '') {
+                const match = memberById.get(String(cid));
+                if (match) return match;
+            }
+        }
+        const candidateNo = item.memberNo;
+        if (candidateNo !== undefined && candidateNo !== null && String(candidateNo).trim() !== '') {
+            return memberByNo.get(String(candidateNo).trim()) || null;
+        }
+        return null;
+    }, [memberById, memberByNo]);
+
+    const nameCol = React.useMemo(
+        () => columns.find((c) => c.accessorKey === 'name' || c.accessorKey === 'memberDisplayName'),
+        [columns]
+    );
+    const hasMemberNoCol = React.useMemo(
+        () => columns.some((c) => c.accessorKey === 'memberNo'),
+        [columns]
+    );
+    const hasVillageCol = React.useMemo(
+        () => columns.some((c) => {
+            const k = String(c.accessorKey || '').toLowerCase();
+            return k === 'village' || k === 'gaon';
+        }),
+        [columns]
+    );
+    const hasLinkedMemberRows = React.useMemo(() => {
+        if (!nameCol) return false;
+        return data.some((item) => Boolean(resolveMemberForRow(item)));
+    }, [data, nameCol, resolveMemberForRow]);
+
+    // Visually hide the separate memberNo column when merged beneath the member name;
+    // Excel/CSV export still uses the original `columns` array.
+    const hideMemberNoCol = Boolean(nameCol && hasMemberNoCol && hasLinkedMemberRows);
+    const displayColumns = React.useMemo(
+        () => (hideMemberNoCol ? columns.filter((c) => c.accessorKey !== 'memberNo') : columns),
+        [columns, hideMemberNoCol]
+    );
+
     // Filter Data
     const filteredData = data.filter((item) => {
         // Local Date Range Filter
@@ -75,15 +138,7 @@ function ReportTable<T extends { id?: string | number }>({
                 String(val).toLowerCase().includes(searchStr)
             );
             if (!matches) {
-                // Check if this row maps to a member with matching English name or village
-                const itemId = (item as any).id || (item as any).memberId || (item as any).realId;
-                const itemNo = (item as any).memberNo;
-                
-                const member = members.find(m => 
-                    (itemId && String(m.id) === String(itemId)) || 
-                    (itemNo && String(m.memberNo) === String(itemNo))
-                );
-                
+                const member = resolveMemberForRow(item);
                 if (member) {
                     const nameEnMatch = member.nameEn && member.nameEn.toLowerCase().includes(searchStr);
                     const villageEnMatch = member.villageEn && member.villageEn.toLowerCase().includes(searchStr);
@@ -398,7 +453,7 @@ function ReportTable<T extends { id?: string | number }>({
                 <table className="w-full min-w-max text-left border-collapse">
                     <thead className="bg-slate-50 dark:bg-slate-900 sticky top-0 z-10">
                         <tr>
-                            {columns.map((col, idx) => (
+                            {displayColumns.map((col, idx) => (
                                 <th
                                     key={idx}
                                     onClick={() => handleSort(col.accessorKey as string)}
@@ -418,43 +473,90 @@ function ReportTable<T extends { id?: string | number }>({
                     </thead>
                     <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                         {sortedData.length > 0 ? (
-                            sortedData.map((item, rowIdx) => (
-                                <tr
-                                    key={rowIdx}
-                                    onClick={() => onRowClick && onRowClick(item)}
-                                    className={`
+                            sortedData.map((item, rowIdx) => {
+                                const linkedMember = hasLinkedMemberRows ? resolveMemberForRow(item) : null;
+                                return (
+                                    <tr
+                                        key={rowIdx}
+                                        onClick={() => onRowClick && onRowClick(item)}
+                                        className={`
                     group hover:bg-blue-50/50 dark:hover:bg-blue-900/10 transition-colors
                     ${onRowClick ? 'cursor-pointer' : ''}
                   `}
-                                >
-                                    {columns.map((col, colIdx) => (
-                                        <td
-                                            key={colIdx}
-                                            className={`px-3 py-2.5 text-sm text-slate-700 dark:text-slate-300 ${col.accessorKey === 'name' ? 'whitespace-normal min-w-[120px]' : 'whitespace-nowrap'} ${col.className || ''}`}
-                                        >
-                                            {col.render ? col.render(item) : (item as any)[col.accessorKey]}
-                                        </td>
-                                    ))}
+                                    >
+                                        {displayColumns.map((col, colIdx) => {
+                                            const isNameCol = col.accessorKey === 'name' || col.accessorKey === 'memberDisplayName';
+                                            const rawContent = col.render ? col.render(item) : (item as any)[col.accessorKey];
 
-                                    {onDelete && (
-                                        <td className="px-3 py-2.5 w-16 sticky right-0 bg-white dark:bg-slate-800 group-hover:bg-blue-50/50 dark:group-hover:bg-slate-800/50 shadow-[-10px_0_15px_-3px_rgba(0,0,0,0.05)] dark:shadow-none transition-colors text-center">
-                                            <button
-                                                onClick={(e) => {
-                                                    e.stopPropagation();
-                                                    onDelete(item);
-                                                }}
-                                                className="p-1.5 text-red-500 hover:bg-red-50 dark:hover:bg-red-900/30 rounded-lg transition"
-                                                title="Delete Record"
-                                            >
-                                                <Trash2 size={18} />
-                                            </button>
-                                        </td>
-                                    )}
-                                </tr>
-                            ))
+                                            if (isNameCol && linkedMember) {
+                                                const rawNameStr = String((item as any)[col.accessorKey] ?? linkedMember.name ?? '').trim();
+                                                const initial = rawNameStr.charAt(0);
+                                                const subMemberNo = (item as any).memberNo ?? linkedMember.memberNo;
+                                                const subVillage = !hasVillageCol
+                                                    ? ((item as any).village || linkedMember.village || '')
+                                                    : '';
+
+                                                return (
+                                                    <td
+                                                        key={colIdx}
+                                                        className="px-3 py-2.5 text-sm whitespace-normal min-w-[180px]"
+                                                    >
+                                                        <div className="flex items-center gap-2.5 min-w-0">
+                                                            <div className="w-8 h-8 rounded-full bg-slate-200 dark:bg-slate-700 flex items-center justify-center font-bold text-xs text-slate-600 dark:text-slate-200 shrink-0 overflow-hidden group-hover:bg-blue-600 group-hover:text-white transition-colors">
+                                                                {linkedMember.photoUrl ? (
+                                                                    <img src={linkedMember.photoUrl} alt="" loading="lazy" className="w-full h-full object-cover" />
+                                                                ) : initial ? (
+                                                                    <span>{initial}</span>
+                                                                ) : (
+                                                                    <User size={14} />
+                                                                )}
+                                                            </div>
+                                                            <div className="min-w-0">
+                                                                <div className={`leading-snug ${/\btext-/.test(col.className || '') ? '' : 'text-slate-800 dark:text-slate-100'} ${col.className || ''}`}>
+                                                                    {rawContent}
+                                                                </div>
+                                                                {(subMemberNo || subVillage) && (
+                                                                    <div className="text-[11px] font-mono font-medium text-slate-500 dark:text-slate-400 leading-tight mt-0.5">
+                                                                        {subMemberNo ? `#${subMemberNo}` : ''}
+                                                                        {subVillage ? `${subMemberNo ? ' | ' : ''}${subVillage}` : ''}
+                                                                    </div>
+                                                                )}
+                                                            </div>
+                                                        </div>
+                                                    </td>
+                                                );
+                                            }
+
+                                            return (
+                                                <td
+                                                    key={colIdx}
+                                                    className={`px-3 py-2.5 text-sm text-slate-700 dark:text-slate-300 ${isNameCol ? 'whitespace-normal min-w-[120px]' : 'whitespace-nowrap'} ${col.className || ''}`}
+                                                >
+                                                    {rawContent}
+                                                </td>
+                                            );
+                                        })}
+
+                                        {onDelete && (
+                                            <td className="px-3 py-2.5 w-16 sticky right-0 bg-white dark:bg-slate-800 group-hover:bg-blue-50/50 dark:group-hover:bg-slate-800/50 shadow-[-10px_0_15px_-3px_rgba(0,0,0,0.05)] dark:shadow-none transition-colors text-center">
+                                                <button
+                                                    onClick={(e) => {
+                                                        e.stopPropagation();
+                                                        onDelete(item);
+                                                    }}
+                                                    className="p-1.5 text-red-500 hover:bg-red-50 dark:hover:bg-red-900/30 rounded-lg transition"
+                                                    title="Delete Record"
+                                                >
+                                                    <Trash2 size={18} />
+                                                </button>
+                                            </td>
+                                        )}
+                                    </tr>
+                                );
+                            })
                         ) : (
                             <tr>
-                                <td colSpan={columns.length + (onDelete ? 1 : 0)} className="text-center p-8 text-slate-400">
+                                <td colSpan={displayColumns.length + (onDelete ? 1 : 0)} className="text-center p-8 text-slate-400">
                                     No records found matching your criteria.
                                 </td>
                             </tr>
@@ -463,13 +565,15 @@ function ReportTable<T extends { id?: string | number }>({
                     {!hasTotalsRow && sortedData.length > 0 && (
                         <tfoot className="bg-slate-50 dark:bg-slate-900 border-t-2 border-slate-200 dark:border-slate-700 sticky bottom-0 z-10 font-bold text-slate-800 dark:text-white">
                             <tr>
-                                {columns.map((col, idx) => {
+                                {displayColumns.map((col, idx) => {
                                     const totalVal = getColumnTotal(col.accessorKey as string);
                                     let content: React.ReactNode = '';
 
-                                    if (idx === 0 || col.accessorKey === 'memberNo' || col.accessorKey === 'id' || col.header.toLowerCase() === 'no.') {
+                                    if (hideMemberNoCol && idx === 0 && (col.accessorKey === 'name' || col.accessorKey === 'memberDisplayName')) {
+                                        content = `एकूण (${sortedData.length})`;
+                                    } else if (idx === 0 || col.accessorKey === 'memberNo' || col.accessorKey === 'id' || col.header.toLowerCase() === 'no.') {
                                         content = `${sortedData.length}`;
-                                    } else if (col.accessorKey === 'name' || col.accessorKey === 'monthName' || idx === 1) {
+                                    } else if (col.accessorKey === 'name' || col.accessorKey === 'memberDisplayName' || col.accessorKey === 'monthName' || (!hideMemberNoCol && idx === 1)) {
                                         content = 'एकूण (Total)';
                                     } else if (col.accessorKey === 'recoveryPercentage') {
                                         const totalDisb = getColumnTotal('disbAmount');
