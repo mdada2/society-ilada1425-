@@ -1,5 +1,6 @@
 
 import React, { useState, useMemo, useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { useApp } from '../context/AppContext';
 import { useDialog } from '../context/DialogContext';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
@@ -75,29 +76,36 @@ const Members = () => {
 
   // Mobile compact actions dropdown menu
   const [showMobileActionsMenu, setShowMobileActionsMenu] = useState(false);
+  const [mobileMenuPos, setMobileMenuPos] = useState({ top: 116, right: 12 });
   const mobileActionsMenuRef = useRef<HTMLDivElement>(null);
+  const mobileActionsButtonRef = useRef<HTMLButtonElement>(null);
   const mobileImportInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (!showMobileActionsMenu) return;
-    const handlePointerDown = (e: MouseEvent | TouchEvent) => {
-      if (mobileActionsMenuRef.current && !mobileActionsMenuRef.current.contains(e.target as Node)) {
-        setShowMobileActionsMenu(false);
-      }
+
+    const updatePosition = () => {
+      const btn = mobileActionsButtonRef.current;
+      if (!btn) return;
+      const rect = btn.getBoundingClientRect();
+      setMobileMenuPos({
+        top: Math.max(68, Math.min(rect.bottom + 6, window.innerHeight - 160)),
+        right: Math.max(12, window.innerWidth - rect.right),
+      });
     };
+
+    updatePosition();
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setShowMobileActionsMenu(false);
     };
     const handleScroll = () => setShowMobileActionsMenu(false);
 
-    document.addEventListener('mousedown', handlePointerDown);
-    document.addEventListener('touchstart', handlePointerDown);
     document.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('resize', updatePosition);
     window.addEventListener('scroll', handleScroll, { passive: true });
     return () => {
-      document.removeEventListener('mousedown', handlePointerDown);
-      document.removeEventListener('touchstart', handlePointerDown);
       document.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('resize', updatePosition);
       window.removeEventListener('scroll', handleScroll);
     };
   }, [showMobileActionsMenu]);
@@ -1767,8 +1775,18 @@ const Members = () => {
 
             <div className="relative" ref={mobileActionsMenuRef}>
               <button
+                ref={mobileActionsButtonRef}
                 type="button"
-                onClick={() => setShowMobileActionsMenu(prev => !prev)}
+                onClick={() => {
+                  if (!showMobileActionsMenu && mobileActionsButtonRef.current) {
+                    const rect = mobileActionsButtonRef.current.getBoundingClientRect();
+                    setMobileMenuPos({
+                      top: Math.max(68, Math.min(rect.bottom + 6, window.innerHeight - 160)),
+                      right: Math.max(12, window.innerWidth - rect.right),
+                    });
+                  }
+                  setShowMobileActionsMenu(prev => !prev);
+                }}
                 aria-label="Excel आणि अधिक पर्याय"
                 aria-expanded={showMobileActionsMenu}
                 aria-haspopup="menu"
@@ -1781,78 +1799,87 @@ const Members = () => {
                 <MoreVertical size={18} />
               </button>
 
-              {showMobileActionsMenu && (
-                <div
-                  role="menu"
-                  className="absolute right-0 mt-1.5 w-64 rounded-2xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shadow-2xl py-2 z-50 animate-fade-in-up"
-                >
-                  <div className="px-4 py-1.5 text-xs font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">
-                    Excel पर्याय
-                  </div>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setShowMobileActionsMenu(false);
-                      handleDownloadTemplate();
-                    }}
-                    className="w-full px-4 py-2.5 text-left text-[15px] font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 flex items-center gap-3 whitespace-nowrap"
-                  >
-                    <FileSpreadsheet size={19} className="text-slate-500 dark:text-slate-400 shrink-0" />
-                    <span>Template डाउनलोड</span>
-                  </button>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setShowMobileActionsMenu(false);
-                      mobileImportInputRef.current?.click();
-                    }}
-                    className="w-full px-4 py-2.5 text-left text-[15px] font-medium text-indigo-700 dark:text-indigo-300 hover:bg-indigo-50 dark:hover:bg-indigo-900/30 flex items-center gap-3 whitespace-nowrap"
-                  >
-                    <Upload size={19} className="text-indigo-600 dark:text-indigo-400 shrink-0" />
-                    <span>Import Excel / CSV</span>
-                  </button>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setShowMobileActionsMenu(false);
-                      handleShareMembersExcel();
-                    }}
-                    className="w-full px-4 py-2.5 text-left text-[15px] font-medium text-purple-700 dark:text-purple-300 hover:bg-purple-50 dark:hover:bg-purple-900/30 flex items-center gap-3 whitespace-nowrap"
-                  >
-                    <Share2 size={19} className="text-purple-600 dark:text-purple-400 shrink-0" />
-                    <span>Share Excel</span>
-                  </button>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setShowMobileActionsMenu(false);
-                      handleExportMembersExcel();
-                    }}
-                    className="w-full px-4 py-2.5 text-left text-[15px] font-medium text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-900/30 flex items-center gap-3 whitespace-nowrap"
-                  >
-                    <Download size={19} className="text-emerald-600 dark:text-emerald-400 shrink-0" />
-                    <span>Export Excel</span>
-                  </button>
-                  <div className="my-1.5 border-t border-slate-100 dark:border-slate-700" />
-                  <Link
-                    to="/paddy-farmers"
-                    role="menuitem"
+              {showMobileActionsMenu && typeof document !== 'undefined' && createPortal(
+                <>
+                  <div
+                    className="fixed inset-0 z-[10001] bg-slate-900/20 dark:bg-black/40 backdrop-blur-[3px] sm:hidden"
                     onClick={() => setShowMobileActionsMenu(false)}
-                    className="w-full px-4 py-2.5 text-left text-[15px] font-semibold text-amber-800 dark:text-amber-300 hover:bg-amber-50 dark:hover:bg-amber-900/30 flex items-center justify-between gap-2 whitespace-nowrap"
+                    aria-hidden="true"
+                  />
+                  <div
+                    role="menu"
+                    style={{ top: mobileMenuPos.top, right: mobileMenuPos.right }}
+                    className="fixed z-[10002] w-64 max-w-[calc(100vw-24px)] rounded-2xl bg-white/80 dark:bg-slate-800/80 backdrop-blur-xl backdrop-saturate-150 border border-white/70 dark:border-slate-600/60 shadow-2xl ring-1 ring-black/5 dark:ring-white/10 py-2 sm:hidden"
                   >
-                    <span className="flex items-center gap-3">
-                      <UserCheck size={19} className="text-amber-600 dark:text-amber-400 shrink-0" />
-                      <span>धान शेतकरी यादी</span>
-                    </span>
-                    <span className="px-2 py-0.5 rounded-full bg-amber-200/80 dark:bg-amber-800 text-xs font-black">
-                      {paddyFarmerCount}
-                    </span>
-                  </Link>
-                </div>
+                    <div className="px-4 py-1.5 text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                      Excel पर्याय
+                    </div>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setShowMobileActionsMenu(false);
+                        handleDownloadTemplate();
+                      }}
+                      className="w-full px-4 py-2.5 text-left text-[15px] font-medium text-slate-800 dark:text-slate-100 hover:bg-slate-200/60 dark:hover:bg-slate-700/60 active:bg-slate-200/80 flex items-center gap-3 whitespace-nowrap transition-colors"
+                    >
+                      <FileSpreadsheet size={19} className="text-slate-600 dark:text-slate-300 shrink-0" />
+                      <span>Template डाउनलोड</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setShowMobileActionsMenu(false);
+                        mobileImportInputRef.current?.click();
+                      }}
+                      className="w-full px-4 py-2.5 text-left text-[15px] font-medium text-indigo-700 dark:text-indigo-300 hover:bg-indigo-500/10 dark:hover:bg-indigo-400/20 flex items-center gap-3 whitespace-nowrap transition-colors"
+                    >
+                      <Upload size={19} className="text-indigo-600 dark:text-indigo-400 shrink-0" />
+                      <span>Import Excel / CSV</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setShowMobileActionsMenu(false);
+                        handleShareMembersExcel();
+                      }}
+                      className="w-full px-4 py-2.5 text-left text-[15px] font-medium text-purple-700 dark:text-purple-300 hover:bg-purple-500/10 dark:hover:bg-purple-400/20 flex items-center gap-3 whitespace-nowrap transition-colors"
+                    >
+                      <Share2 size={19} className="text-purple-600 dark:text-purple-400 shrink-0" />
+                      <span>Share Excel</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setShowMobileActionsMenu(false);
+                        handleExportMembersExcel();
+                      }}
+                      className="w-full px-4 py-2.5 text-left text-[15px] font-medium text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/10 dark:hover:bg-emerald-400/20 flex items-center gap-3 whitespace-nowrap transition-colors"
+                    >
+                      <Download size={19} className="text-emerald-600 dark:text-emerald-400 shrink-0" />
+                      <span>Export Excel</span>
+                    </button>
+                    <div className="my-1.5 border-t border-slate-200/70 dark:border-slate-600/60" />
+                    <Link
+                      to="/paddy-farmers"
+                      role="menuitem"
+                      onClick={() => setShowMobileActionsMenu(false)}
+                      className="w-full px-4 py-2.5 text-left text-[15px] font-semibold text-amber-800 dark:text-amber-300 hover:bg-amber-500/15 dark:hover:bg-amber-400/20 flex items-center justify-between gap-2 whitespace-nowrap transition-colors"
+                    >
+                      <span className="flex items-center gap-3">
+                        <UserCheck size={19} className="text-amber-600 dark:text-amber-400 shrink-0" />
+                        <span>धान शेतकरी यादी</span>
+                      </span>
+                      <span className="px-2 py-0.5 rounded-full bg-amber-200/80 dark:bg-amber-800 text-xs font-black">
+                        {paddyFarmerCount}
+                      </span>
+                    </Link>
+                  </div>
+                </>,
+                document.body
               )}
             </div>
 

@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import * as XLSX from 'xlsx';
 import XLSXStyle from 'xlsx-js-style';
 import {
@@ -187,7 +188,9 @@ const Reports = () => {
 
   // Mobile compact sub-tab dropdown menu (matches Members page Excel menu)
   const [showMobileSubTabMenu, setShowMobileSubTabMenu] = useState(false);
+  const [mobileSubTabMenuPos, setMobileSubTabMenuPos] = useState({ top: 118, right: 12 });
   const mobileSubTabMenuRef = useRef<HTMLDivElement>(null);
+  const mobileSubTabButtonRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     setShowMobileSubTabMenu(false);
@@ -195,22 +198,29 @@ const Reports = () => {
 
   useEffect(() => {
     if (!showMobileSubTabMenu) return;
-    const handlePointerDown = (e: MouseEvent | TouchEvent) => {
-      if (mobileSubTabMenuRef.current && !mobileSubTabMenuRef.current.contains(e.target as Node)) {
-        setShowMobileSubTabMenu(false);
-      }
+
+    const updatePosition = () => {
+      const btn = mobileSubTabButtonRef.current;
+      if (!btn) return;
+      const rect = btn.getBoundingClientRect();
+      setMobileSubTabMenuPos({
+        top: Math.max(68, Math.min(rect.bottom + 6, window.innerHeight - 160)),
+        right: Math.max(12, window.innerWidth - rect.right),
+      });
     };
+
+    updatePosition();
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setShowMobileSubTabMenu(false);
     };
 
-    document.addEventListener('mousedown', handlePointerDown);
-    document.addEventListener('touchstart', handlePointerDown);
     document.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('resize', updatePosition);
+    window.addEventListener('scroll', updatePosition, { passive: true });
     return () => {
-      document.removeEventListener('mousedown', handlePointerDown);
-      document.removeEventListener('touchstart', handlePointerDown);
       document.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('resize', updatePosition);
+      window.removeEventListener('scroll', updatePosition);
     };
   }, [showMobileSubTabMenu]);
 
@@ -8280,8 +8290,18 @@ const Reports = () => {
             {useMobileSubTabMenu && (
               <div className="relative sm:hidden shrink-0" ref={mobileSubTabMenuRef}>
                 <button
+                  ref={mobileSubTabButtonRef}
                   type="button"
-                  onClick={() => setShowMobileSubTabMenu(prev => !prev)}
+                  onClick={() => {
+                    if (!showMobileSubTabMenu && mobileSubTabButtonRef.current) {
+                      const rect = mobileSubTabButtonRef.current.getBoundingClientRect();
+                      setMobileSubTabMenuPos({
+                        top: Math.max(68, Math.min(rect.bottom + 6, window.innerHeight - 160)),
+                        right: Math.max(12, window.innerWidth - rect.right),
+                      });
+                    }
+                    setShowMobileSubTabMenu(prev => !prev);
+                  }}
                   aria-label="रिपोर्ट आणि अधिक पर्याय"
                   aria-expanded={showMobileSubTabMenu}
                   aria-haspopup="menu"
@@ -8294,55 +8314,64 @@ const Reports = () => {
                   <MoreVertical size={20} />
                 </button>
 
-                {showMobileSubTabMenu && (
-                  <div
-                    role="menu"
-                    className="absolute right-0 mt-1.5 w-72 max-w-[calc(100vw-24px)] rounded-2xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shadow-2xl py-2 z-50 animate-fade-in-up"
-                  >
-                    <div className="px-4 py-1.5 flex items-center justify-between text-xs font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">
-                      <span>रिपोर्ट पर्याय</span>
-                      <span className="px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300 text-xs font-bold">
-                        {currentCategory?.subTabs.length}
-                      </span>
-                    </div>
-                    <button
-                      type="button"
-                      role="menuitem"
-                      onClick={() => {
-                        setShowMobileSubTabMenu(false);
-                        handleExportCategoryCombinedExcel();
-                      }}
-                      className="w-full px-4 py-2.5 text-left text-[15px] font-semibold text-teal-700 dark:text-teal-300 hover:bg-teal-50 dark:hover:bg-teal-900/30 flex items-center gap-3 whitespace-nowrap"
+                {showMobileSubTabMenu && typeof document !== 'undefined' && createPortal(
+                  <>
+                    <div
+                      className="fixed inset-0 z-[10001] bg-slate-900/20 dark:bg-black/40 backdrop-blur-[3px] sm:hidden"
+                      onClick={() => setShowMobileSubTabMenu(false)}
+                      aria-hidden="true"
+                    />
+                    <div
+                      role="menu"
+                      style={{ top: mobileSubTabMenuPos.top, right: mobileSubTabMenuPos.right }}
+                      className="fixed z-[10002] w-72 max-w-[calc(100vw-24px)] rounded-2xl bg-white/80 dark:bg-slate-800/80 backdrop-blur-xl backdrop-saturate-150 border border-white/70 dark:border-slate-600/60 shadow-2xl ring-1 ring-black/5 dark:ring-white/10 py-2 sm:hidden"
                     >
-                      <FileSpreadsheet size={19} className="text-teal-600 dark:text-teal-400 shrink-0" />
-                      <span>Combined Excel (सर्व शीट्स)</span>
-                    </button>
-                    <div className="my-1.5 border-t border-slate-100 dark:border-slate-700" />
-                    <div className="max-h-[55vh] overflow-y-auto">
-                      {currentCategory?.subTabs.map((tab) => {
-                        const isActive = activeSubTab === tab;
-                        return (
-                          <button
-                            key={tab}
-                            type="button"
-                            role="menuitem"
-                            onClick={() => {
-                              setShowMobileSubTabMenu(false);
-                              navigate(`/reports/${categoryId}/${encodeURIComponent(tab)}`);
-                            }}
-                            className={`w-full px-4 py-2.5 text-left text-[15px] flex items-center justify-between gap-3 transition ${
-                              isActive
-                                ? 'bg-blue-50 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300 font-semibold'
-                                : 'text-slate-700 dark:text-slate-200 font-medium hover:bg-slate-100 dark:hover:bg-slate-700'
-                            }`}
-                          >
-                            <span className="leading-snug">{getSubTabLabel(tab)}</span>
-                            {isActive && <Check size={18} className="text-blue-600 dark:text-blue-400 shrink-0" />}
-                          </button>
-                        );
-                      })}
+                      <div className="px-4 py-1.5 flex items-center justify-between text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                        <span>रिपोर्ट पर्याय</span>
+                        <span className="px-2 py-0.5 rounded-full bg-slate-200/70 dark:bg-slate-700/80 text-slate-700 dark:text-slate-200 text-xs font-bold">
+                          {currentCategory?.subTabs.length}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setShowMobileSubTabMenu(false);
+                          handleExportCategoryCombinedExcel();
+                        }}
+                        className="w-full px-4 py-2.5 text-left text-[15px] font-semibold text-teal-700 dark:text-teal-300 hover:bg-teal-500/10 dark:hover:bg-teal-400/20 flex items-center gap-3 whitespace-nowrap transition-colors"
+                      >
+                        <FileSpreadsheet size={19} className="text-teal-600 dark:text-teal-400 shrink-0" />
+                        <span>Combined Excel (सर्व शीट्स)</span>
+                      </button>
+                      <div className="my-1.5 border-t border-slate-200/70 dark:border-slate-600/60" />
+                      <div className="max-h-[55vh] overflow-y-auto">
+                        {currentCategory?.subTabs.map((tab) => {
+                          const isActive = activeSubTab === tab;
+                          return (
+                            <button
+                              key={tab}
+                              type="button"
+                              role="menuitem"
+                              onClick={() => {
+                                setShowMobileSubTabMenu(false);
+                                navigate(`/reports/${categoryId}/${encodeURIComponent(tab)}`);
+                              }}
+                              className={`w-full px-4 py-2.5 text-left text-[15px] flex items-center justify-between gap-3 transition-colors ${
+                                isActive
+                                  ? 'bg-blue-500/15 dark:bg-blue-400/20 text-blue-700 dark:text-blue-300 font-semibold'
+                                  : 'text-slate-800 dark:text-slate-100 font-medium hover:bg-slate-200/60 dark:hover:bg-slate-700/60'
+                              }`}
+                            >
+                              <span className="leading-snug">{getSubTabLabel(tab)}</span>
+                              {isActive && <Check size={18} className="text-blue-600 dark:text-blue-400 shrink-0" />}
+                            </button>
+                          );
+                        })}
+                      </div>
                     </div>
-                  </div>
+                  </>,
+                  document.body
                 )}
               </div>
             )}
