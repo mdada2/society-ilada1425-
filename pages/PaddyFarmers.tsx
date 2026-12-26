@@ -1304,84 +1304,102 @@ const PaddyFarmers: React.FC = () => {
           </div>
         </div>
 
-        {/* Main Card: Filters, Sub-tabs & Tables */}
+        {/* Main Card: Sub-tabs, Filters & Tables */}
         <div className="bg-white dark:bg-slate-800 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm overflow-hidden">
-          <div className="p-4 border-b dark:border-slate-700 flex flex-wrap items-center justify-between gap-3">
+          <div className="p-3 sm:p-4 border-b dark:border-slate-700 flex flex-col md:flex-row-reverse md:items-center md:justify-between gap-2.5 sm:gap-3">
+            {/* Sub-Tabs: single 3-column row at top on mobile; right-aligned full labels on desktop */}
+            <div className="grid grid-cols-3 md:flex md:flex-wrap p-1 bg-slate-100 dark:bg-slate-900 rounded-xl border dark:border-slate-700 gap-1 md:gap-0.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => { setTokenView('farmers'); setCurrentPage(1); }}
+                className={`px-1.5 sm:px-3 py-1.5 md:py-1 text-[11px] sm:text-xs font-bold rounded-lg md:rounded-md transition whitespace-nowrap flex items-center justify-center gap-0.5 sm:gap-1 ${
+                  tokenView === 'farmers'
+                    ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-900 shadow-sm'
+                    : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-slate-800'
+                }`}
+              >
+                <span className="sm:hidden">शेतकरी</span>
+                <span className="hidden sm:inline">शेतकरीनिहाय गोषवारा</span>
+                <span className={`text-[10px] sm:text-xs ${tokenView === 'farmers' ? 'opacity-85' : 'opacity-70'}`}>
+                  ({farmerAggregates.length})
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => { setTokenView('tokens'); setCurrentPage(1); }}
+                className={`px-1.5 sm:px-3 py-1.5 md:py-1 text-[11px] sm:text-xs font-bold rounded-lg md:rounded-md transition whitespace-nowrap flex items-center justify-center gap-0.5 sm:gap-1 ${
+                  tokenView === 'tokens'
+                    ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-900 shadow-sm'
+                    : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-slate-800'
+                }`}
+              >
+                <span className="sm:hidden">टोकन</span>
+                <span className="hidden sm:inline">टोकन नोंदी</span>
+                <span className={`text-[10px] sm:text-xs ${tokenView === 'tokens' ? 'opacity-85' : 'opacity-70'}`}>
+                  ({seasonTokens.length})
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => { setTokenView('notices'); setCurrentPage(1); }}
+                className={`px-1.5 sm:px-3 py-1.5 md:py-1 text-[11px] sm:text-xs font-bold rounded-lg md:rounded-md transition whitespace-nowrap flex items-center justify-center gap-0.5 sm:gap-1 ${
+                  tokenView === 'notices'
+                    ? 'bg-emerald-600 text-white shadow-sm'
+                    : 'text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/30'
+                }`}
+              >
+                <span className="sm:hidden">नोटीस</span>
+                <span className="hidden sm:inline">नोटीस व दैनिक यादी</span>
+                <span className={`text-[10px] sm:text-xs ${tokenView === 'notices' ? 'opacity-90' : 'opacity-75'}`}>
+                  ({paddyNotices.length})
+                </span>
+              </button>
+            </div>
+
             {tokenView !== 'notices' ? (
-              <div className="flex flex-wrap items-center gap-2 flex-1">
+              <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2 flex-1 min-w-0">
                 <SearchInput
-                  placeholder="Farmer ID, नाव, टोकन क्र., सभासद क्र. शोधा..."
+                  placeholder="नाव, Farmer ID, टोकन क्र. शोधा..."
                   value={searchInput}
                   onChangeValue={setSearchInput}
                   onClear={() => { setSearchInput(''); setTokenSearch(''); setCurrentPage(1); }}
-                  containerClassName="flex-1 min-w-[200px] max-w-xs"
-                  inputClassName="w-full pl-8 pr-8 py-1.5 text-xs border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-900 dark:text-white outline-none"
+                  containerClassName="w-full sm:flex-1 sm:min-w-[200px] sm:max-w-xs"
+                  inputClassName="w-full pl-8 pr-8 py-2 sm:py-1.5 text-xs border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-blue-500/30"
                   leftIconSize={14}
                 />
-                <select
-                  value={tokenStatusFilter}
-                  onChange={e => {
-                    const nextStatus = e.target.value as 'ALL' | 'Pending' | 'Partial' | 'Paid' | 'ZeroTokens';
-                    setTokenStatusFilter(nextStatus);
-                    if (nextStatus === 'ZeroTokens') setTokenView('farmers');
-                    setCurrentPage(1);
-                  }}
-                  className="px-3 py-1.5 text-xs font-bold border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-900 dark:text-white"
-                >
-                  <option value="ALL">सर्व पेमेंट स्थिती</option>
-                  <option value="Pending">बाकी (Pending)</option>
-                  <option value="Partial">अंशतः जमा (Partial)</option>
-                  <option value="Paid">जमा पूर्ण (Paid)</option>
-                  <option value="ZeroTokens">टोकन बाकी (० टोकन)</option>
-                </select>
-                <select
-                  value={tokenLinkFilter}
-                  onChange={e => { setTokenLinkFilter(e.target.value as any); setCurrentPage(1); }}
-                  className="px-3 py-1.5 text-xs font-bold border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-900 dark:text-white"
-                >
-                  <option value="ALL">सर्व शेतकरी</option>
-                  <option value="linked">संस्थेचे सभासद (Linked)</option>
-                  <option value="non_member">बिगर-सभासद (Non-Member)</option>
-                </select>
+                <div className="grid grid-cols-2 sm:flex sm:items-center gap-2">
+                  <select
+                    value={tokenStatusFilter}
+                    onChange={e => {
+                      const nextStatus = e.target.value as 'ALL' | 'Pending' | 'Partial' | 'Paid' | 'ZeroTokens';
+                      setTokenStatusFilter(nextStatus);
+                      if (nextStatus === 'ZeroTokens') setTokenView('farmers');
+                      setCurrentPage(1);
+                    }}
+                    className="w-full sm:w-auto min-w-0 px-2.5 sm:px-3 py-2 sm:py-1.5 text-xs font-bold border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-900 dark:text-white truncate"
+                  >
+                    <option value="ALL">सर्व पेमेंट स्थिती</option>
+                    <option value="Pending">बाकी (Pending)</option>
+                    <option value="Partial">अंशतः जमा (Partial)</option>
+                    <option value="Paid">जमा पूर्ण (Paid)</option>
+                    <option value="ZeroTokens">टोकन बाकी (० टोकन)</option>
+                  </select>
+                  <select
+                    value={tokenLinkFilter}
+                    onChange={e => { setTokenLinkFilter(e.target.value as any); setCurrentPage(1); }}
+                    className="w-full sm:w-auto min-w-0 px-2.5 sm:px-3 py-2 sm:py-1.5 text-xs font-bold border dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-900 dark:text-white truncate"
+                  >
+                    <option value="ALL">सर्व शेतकरी</option>
+                    <option value="linked">संस्थेचे सभासद (Linked)</option>
+                    <option value="non_member">बिगर-सभासद (Non-Member)</option>
+                  </select>
+                </div>
               </div>
             ) : (
               <div className="text-xs font-bold text-emerald-700 dark:text-emerald-300">
                 📢 दैनिक गावनिहाय शेतकरी नोटीस व खरेदी वेळापत्रक नोटीस बिल्डर
               </div>
             )}
-
-            <div className="flex flex-wrap p-1 bg-slate-100 dark:bg-slate-900 rounded-lg border dark:border-slate-700 gap-0.5">
-              <button
-                onClick={() => { setTokenView('farmers'); setCurrentPage(1); }}
-                className={`px-3 py-1 text-xs font-bold rounded-md transition ${
-                  tokenView === 'farmers'
-                    ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-900'
-                    : 'text-slate-600 dark:text-slate-300'
-                }`}
-              >
-                शेतकरीनिहाय गोषवारा ({farmerAggregates.length})
-              </button>
-              <button
-                onClick={() => { setTokenView('tokens'); setCurrentPage(1); }}
-                className={`px-3 py-1 text-xs font-bold rounded-md transition ${
-                  tokenView === 'tokens'
-                    ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-900'
-                    : 'text-slate-600 dark:text-slate-300'
-                }`}
-              >
-                टोकन नोंदी ({seasonTokens.length})
-              </button>
-              <button
-                onClick={() => { setTokenView('notices'); setCurrentPage(1); }}
-                className={`px-3 py-1 text-xs font-bold rounded-md transition ${
-                  tokenView === 'notices'
-                    ? 'bg-emerald-600 text-white'
-                    : 'text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/30'
-                }`}
-              >
-                नोटीस व दैनिक यादी ({paddyNotices.length})
-              </button>
-            </div>
           </div>
 
           {tokenView === 'notices' ? (
