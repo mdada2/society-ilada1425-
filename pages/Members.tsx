@@ -975,6 +975,12 @@ const Members = () => {
     return filteredMembers.slice(startIndex, endIndex);
   }, [filteredMembers, safeCurrentPage, effectiveItemsPerPage]);
 
+  const oneYearAgoStr = useMemo(() => {
+    const d = new Date();
+    d.setFullYear(d.getFullYear() - 1);
+    return d.toISOString().split('T')[0];
+  }, []);
+
   const activeFiltersCount = (filterVillage ? 1 : 0) + (filterCategory ? 1 : 0) + (filterFarmerType ? 1 : 0) + (filterStatus !== 'All' ? 1 : 0);
 
   const clearFilters = () => {
@@ -1717,9 +1723,9 @@ const Members = () => {
         }
       `}</style>
       <StickyPageHeader
-        stickyOnMobile={false}
+        stickyOnMobile={true}
         className="-mx-3 sm:-mx-4 md:-mx-6 px-3 sm:px-4 md:px-6 py-2 sm:py-2.5 mb-2 sm:mb-3 flex flex-col md:flex-row justify-between items-start md:items-center gap-2 md:gap-3"
-        scrolledClassName="bg-slate-50/75 dark:bg-slate-900/75 backdrop-blur-lg border-b border-slate-200/80 dark:border-slate-700/80 shadow-md"
+        scrolledClassName="bg-slate-50/90 dark:bg-slate-900/90 backdrop-blur-lg border-b border-slate-200/80 dark:border-slate-700/80 shadow-md"
       >
         <div className="flex items-center justify-between gap-2 w-full md:w-auto shrink-0">
           <div className="flex items-center gap-1 sm:gap-2 min-w-0">
@@ -1778,9 +1784,9 @@ const Members = () => {
               {showMobileActionsMenu && (
                 <div
                   role="menu"
-                  className="absolute right-0 mt-1.5 w-52 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shadow-xl py-1.5 z-50 animate-fade-in-up"
+                  className="absolute right-0 mt-1.5 w-64 rounded-2xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shadow-2xl py-2 z-50 animate-fade-in-up"
                 >
-                  <div className="px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+                  <div className="px-4 py-1.5 text-xs font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">
                     Excel पर्याय
                   </div>
                   <button
@@ -1790,9 +1796,9 @@ const Members = () => {
                       setShowMobileActionsMenu(false);
                       handleDownloadTemplate();
                     }}
-                    className="w-full px-3 py-2 text-left text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 flex items-center gap-2.5"
+                    className="w-full px-4 py-2.5 text-left text-[15px] font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 flex items-center gap-3 whitespace-nowrap"
                   >
-                    <FileSpreadsheet size={15} className="text-slate-500 dark:text-slate-400 shrink-0" />
+                    <FileSpreadsheet size={19} className="text-slate-500 dark:text-slate-400 shrink-0" />
                     <span>Template डाउनलोड</span>
                   </button>
                   <button
@@ -1802,9 +1808,9 @@ const Members = () => {
                       setShowMobileActionsMenu(false);
                       mobileImportInputRef.current?.click();
                     }}
-                    className="w-full px-3 py-2 text-left text-xs font-medium text-indigo-700 dark:text-indigo-300 hover:bg-indigo-50 dark:hover:bg-indigo-900/30 flex items-center gap-2.5"
+                    className="w-full px-4 py-2.5 text-left text-[15px] font-medium text-indigo-700 dark:text-indigo-300 hover:bg-indigo-50 dark:hover:bg-indigo-900/30 flex items-center gap-3 whitespace-nowrap"
                   >
-                    <Upload size={15} className="text-indigo-600 dark:text-indigo-400 shrink-0" />
+                    <Upload size={19} className="text-indigo-600 dark:text-indigo-400 shrink-0" />
                     <span>Import Excel / CSV</span>
                   </button>
                   <button
@@ -1814,9 +1820,9 @@ const Members = () => {
                       setShowMobileActionsMenu(false);
                       handleShareMembersExcel();
                     }}
-                    className="w-full px-3 py-2 text-left text-xs font-medium text-purple-700 dark:text-purple-300 hover:bg-purple-50 dark:hover:bg-purple-900/30 flex items-center gap-2.5"
+                    className="w-full px-4 py-2.5 text-left text-[15px] font-medium text-purple-700 dark:text-purple-300 hover:bg-purple-50 dark:hover:bg-purple-900/30 flex items-center gap-3 whitespace-nowrap"
                   >
-                    <Share2 size={15} className="text-purple-600 dark:text-purple-400 shrink-0" />
+                    <Share2 size={19} className="text-purple-600 dark:text-purple-400 shrink-0" />
                     <span>Share Excel</span>
                   </button>
                   <button
@@ -1826,23 +1832,23 @@ const Members = () => {
                       setShowMobileActionsMenu(false);
                       handleExportMembersExcel();
                     }}
-                    className="w-full px-3 py-2 text-left text-xs font-medium text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-900/30 flex items-center gap-2.5"
+                    className="w-full px-4 py-2.5 text-left text-[15px] font-medium text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-900/30 flex items-center gap-3 whitespace-nowrap"
                   >
-                    <Download size={15} className="text-emerald-600 dark:text-emerald-400 shrink-0" />
+                    <Download size={19} className="text-emerald-600 dark:text-emerald-400 shrink-0" />
                     <span>Export Excel</span>
                   </button>
-                  <div className="my-1 border-t border-slate-100 dark:border-slate-700" />
+                  <div className="my-1.5 border-t border-slate-100 dark:border-slate-700" />
                   <Link
                     to="/paddy-farmers"
                     role="menuitem"
                     onClick={() => setShowMobileActionsMenu(false)}
-                    className="w-full px-3 py-2 text-left text-xs font-semibold text-amber-800 dark:text-amber-300 hover:bg-amber-50 dark:hover:bg-amber-900/30 flex items-center justify-between gap-2"
+                    className="w-full px-4 py-2.5 text-left text-[15px] font-semibold text-amber-800 dark:text-amber-300 hover:bg-amber-50 dark:hover:bg-amber-900/30 flex items-center justify-between gap-2 whitespace-nowrap"
                   >
-                    <span className="flex items-center gap-2.5">
-                      <UserCheck size={15} className="text-amber-600 dark:text-amber-400 shrink-0" />
+                    <span className="flex items-center gap-3">
+                      <UserCheck size={19} className="text-amber-600 dark:text-amber-400 shrink-0" />
                       <span>धान शेतकरी यादी</span>
                     </span>
-                    <span className="px-1.5 py-0.5 rounded-full bg-amber-200/80 dark:bg-amber-800 text-[10px] font-black">
+                    <span className="px-2 py-0.5 rounded-full bg-amber-200/80 dark:bg-amber-800 text-xs font-black">
                       {paddyFarmerCount}
                     </span>
                   </Link>
@@ -2028,7 +2034,84 @@ const Members = () => {
             </div>
           </div>
 
-          <div ref={listScrollRef} className="overflow-x-auto overflow-y-auto max-h-[54vh] md:max-h-[68vh] will-change-scroll">
+          {/* Mobile Compact List (Daily Transaction Entry style) */}
+          <div className="sm:hidden divide-y divide-slate-100 dark:divide-slate-700/70">
+            {paginatedMembers.length === 0 ? (
+              <div className="p-8 text-center text-slate-500 dark:text-slate-400">No members found.</div>
+            ) : paginatedMembers.map((member) => {
+              const hasLoan = member.loanPrincipal > 0;
+              const isOverdue = hasLoan && Boolean(member.originalLoanDate && member.originalLoanDate < oneYearAgoStr);
+              const isCurrent = hasLoan && (!member.originalLoanDate || member.originalLoanDate >= oneYearAgoStr);
+              const initial = (member.name || '').trim().charAt(0);
+
+              return (
+                <div
+                  key={member.id}
+                  className="flex items-center justify-between gap-2 px-3 py-2.5 hover:bg-blue-50/60 dark:hover:bg-blue-900/20 active:bg-blue-50 dark:active:bg-blue-900/30 transition-colors"
+                >
+                  <Link
+                    to={`/members/${member.id}`}
+                    className="flex items-center gap-3 min-w-0 flex-1 group"
+                  >
+                    <div className="w-10 h-10 rounded-full bg-slate-200 dark:bg-slate-700 flex items-center justify-center font-bold text-base text-slate-600 dark:text-slate-200 shrink-0 overflow-hidden group-hover:bg-blue-600 group-hover:text-white transition-colors">
+                      {member.photoUrl ? (
+                        <img src={member.photoUrl} alt="" loading="lazy" className="w-full h-full object-cover" />
+                      ) : initial ? (
+                        <span>{initial}</span>
+                      ) : (
+                        <User size={18} />
+                      )}
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className={`font-bold text-[15px] leading-snug break-words ${member.isActive ? 'text-slate-800 dark:text-white' : 'text-slate-400 dark:text-slate-500 italic'}`}>
+                          {member.name}{!member.isActive ? ' (Inactive)' : ''}
+                        </span>
+                        {member.isSuccessor && (
+                          <span className="px-1.5 py-0.5 bg-red-500 text-white text-[9px] font-bold rounded shrink-0">
+                            वारस
+                          </span>
+                        )}
+                        {isOverdue && (
+                          <span className="px-1.5 py-0.5 text-[9px] font-extrabold bg-red-100 text-red-600 dark:bg-red-950/40 dark:text-red-400 rounded-md border border-red-200 dark:border-red-900 shrink-0">
+                            थकीत कर्ज (Overdue)
+                          </span>
+                        )}
+                        {isCurrent && (
+                          <span className="px-1.5 py-0.5 text-[9px] font-extrabold bg-green-100 text-green-600 dark:bg-green-950/40 dark:text-green-400 rounded-md border border-green-200 dark:border-green-900 shrink-0">
+                            चालू कर्ज (Current)
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 truncate">
+                        #{member.memberNo} | {member.village}
+                      </p>
+                    </div>
+                  </Link>
+                  {isAdminUser ? (
+                    <button
+                      type="button"
+                      onClick={() => initiateDelete(member.id)}
+                      aria-label={`${member.name} डिलीट करा`}
+                      className="text-red-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-900/20 p-2 rounded-lg transition shrink-0"
+                    >
+                      <Trash2 size={17} />
+                    </button>
+                  ) : (
+                    <Link
+                      to={`/members/${member.id}`}
+                      aria-label={`${member.name} तपशील पहा`}
+                      className="p-2 text-slate-300 dark:text-slate-600 shrink-0"
+                    >
+                      <ChevronRight size={18} />
+                    </Link>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+
+          <div ref={listScrollRef} className="hidden sm:block overflow-x-auto overflow-y-auto max-h-[68vh] will-change-scroll">
             <table className="w-full text-left border-collapse">
               <thead className="sticky top-0 z-10 shadow-sm">
                 <tr>
